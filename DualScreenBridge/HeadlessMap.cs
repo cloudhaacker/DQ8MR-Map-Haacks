@@ -343,39 +343,74 @@ namespace DualScreenBridge
         private readonly System.Collections.Generic.List<Component> iconsOff = new System.Collections.Generic.List<Component>();
         private float iconsAt;
 
-        // The world map only knows which places you have found once it has been opened in the field; opened in a town it shows every place.
-        // So the icons showing during a field visit are remembered, and a town's world map hides the others.
-        private static readonly System.Collections.Generic.HashSet<string> revealedIcons = new System.Collections.Generic.HashSet<string>();
+        // The game hides a world map place icon until the save has visited that place (GUIMapWorld.SetFieldIconPos: GetVisitMap(map_no)).
+        // It reads the list of places from guidmap.save_world_point, which is only filled in the field, so a world map opened in a town
+        // after loading a save showed every icon. The copy applies the same rule itself from the table loaded with the menu data at boot.
+        private static System.Collections.Generic.HashSet<int> worldPlaces;
+        private static bool revealFailed;
         private bool inFieldNow;
         private readonly System.Collections.Generic.List<Component> revealOff = new System.Collections.Generic.List<Component>();
+        private int revealLogs;
 
-        private static string IconKey(Component c)
+        // Map numbers the game lists as world map places (same filter as guidmap.SetSaveWorldPoint: flag below 0 and a known map name).
+        private static System.Collections.Generic.HashSet<int> WorldPlaces()
         {
-            Vector3 p = c.transform.localPosition;
-            return c.transform.name + "@" + Mathf.RoundToInt(p.x) + "," + Mathf.RoundToInt(p.y);
+            if (worldPlaces != null) return worldPlaces;
+            Type guid = GameApi.Find("guidmap"), info = GameApi.Find("dq_mapinfo");
+            object header = GameApi.GetField(null, guid, "p_world_position_info_header");
+            if (header == null) return null;
+            Array data = GameApi.GetField(header, null, "data") as Array;
+            int num = Convert.ToInt32(GameApi.GetField(header, null, "num"));
+            if (data == null) return null;
+            var set = new System.Collections.Generic.HashSet<int>();
+            for (int i = 0; i < num && i < data.Length; i++)
+            {
+                object d = data.GetValue(i);
+                if (d == null) continue;
+                int mapNo = Convert.ToInt32(GameApi.GetField(d, null, "map_no"));
+                if (Convert.ToInt32(GameApi.GetField(d, null, "flag")) >= 0) continue;
+                if (GameApi.Invoke(null, info, "GetMapName", mapNo) == null) continue;
+                set.Add(mapNo);
+            }
+            MelonLogger.Msg("world map: " + set.Count + " places in the game's table");
+            worldPlaces = set;
+            return set;
         }
 
         private void ApplyReveal()
         {
-            if (ownWorld == null || Age < 1.5f) return;
-            Type worldType = GameApi.Find("GUIMapWorld"), widget = GameApi.Find("UIWidget");
-            if (worldType == null || widget == null) return;
+            if (revealFailed || ownWorld == null || Age < 1.5f) return;
+            Type worldType = GameApi.Find("GUIMapWorld"), sprite = GameApi.Find("UISprite");
+            if (worldType == null || sprite == null) return;
             if (Convert.ToBoolean(GameApi.GetField(ownWorld, worldType, "isLocalMap"))) return;
-            GameObject icons = GameApi.GetField(ownWorld, worldType, "smallMapIcon") as GameObject;
-            if (icons == null) return;
-            foreach (Component c in icons.GetComponentsInChildren(widget, false))
+            try
             {
-                string sprite = GameApi.GetField(c, null, "mSpriteName") as string;
-                if (sprite == null || sprite.Contains("cursor") || sprite.Contains("star")) continue;
-                if (inFieldNow)
+                var places = WorldPlaces();
+                if (places == null) return;
+                object save = GameApi.Invoke(null, GameApi.Find("dq_main"), "get_SaveData");
+                if (save == null) return;
+                Array icons = GameApi.GetField(ownWorld, worldType, "mSmallMapIcon") as Array;
+                if (icons == null) return;
+                int hidden = 0;
+                foreach (object icon in icons)
                 {
-                    if (revealedIcons.Add(IconKey(c)) && revealedIcons.Count % 25 == 1) MelonLogger.Msg("world map: " + revealedIcons.Count + " revealed icons remembered");
+                    if (icon == null) continue;
+                    int mapNo = Convert.ToInt32(GameApi.GetField(icon, null, "mapNo"));
+                    GameObject go = GameApi.GetField(icon, null, "gameObject") as GameObject;
+                    if (go == null || !places.Contains(mapNo)) continue;
+                    if (Convert.ToBoolean(GameApi.Invoke(save, null, "GetVisitMap", mapNo))) continue;
+                    foreach (Component c in go.GetComponentsInChildren(sprite, false))
+                    {
+                        Behaviour b = c as Behaviour;
+                        if (b != null && b.enabled) { b.enabled = false; revealOff.Add(c); hidden++; dirty = true; }
+                    }
                 }
-                else if (revealedIcons.Count > 0 && !revealedIcons.Contains(IconKey(c)))
-                {
-                    Behaviour b = c as Behaviour;
-                    if (b != null && b.enabled) { b.enabled = false; revealOff.Add(c); dirty = true; }
-                }
+                if (hidden > 0 && revealLogs < 4) { revealLogs++; MelonLogger.Msg("world map: hid " + hidden + " icons of places not visited yet"); }
+            }
+            catch (Exception e)
+            {
+                revealFailed = true;
+                MelonLogger.Warning("world map icon check failed: " + (e.InnerException ?? e).Message);
             }
         }
 
