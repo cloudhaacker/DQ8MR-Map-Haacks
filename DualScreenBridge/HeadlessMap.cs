@@ -352,7 +352,7 @@ namespace DualScreenBridge
         private readonly System.Collections.Generic.List<Component> revealOff = new System.Collections.Generic.List<Component>();
         private int revealLogs;
 
-        // Map numbers the game lists as world map places (same filter as guidmap.SetSaveWorldPoint: flag below 0 and a known map name).
+        // Map numbers the game lists as world map places (same filter as guidmap.SetSaveWorldPoint: flag above 0 and a known map name).
         private static System.Collections.Generic.HashSet<int> WorldPlaces()
         {
             if (worldPlaces != null) return worldPlaces;
@@ -368,7 +368,7 @@ namespace DualScreenBridge
                 object d = data.GetValue(i);
                 if (d == null) continue;
                 int mapNo = Convert.ToInt32(GameApi.GetField(d, null, "map_no"));
-                if (Convert.ToInt32(GameApi.GetField(d, null, "flag")) >= 0) continue;
+                if (Convert.ToInt32(GameApi.GetField(d, null, "flag")) <= 0) continue;
                 if (GameApi.Invoke(null, info, "GetMapName", mapNo) == null) continue;
                 set.Add(mapNo);
             }
@@ -405,7 +405,7 @@ namespace DualScreenBridge
                         if (b != null && b.enabled) { b.enabled = false; revealOff.Add(c); hidden++; dirty = true; }
                     }
                 }
-                if (hidden > 0 && revealLogs < 4) { revealLogs++; MelonLogger.Msg("world map: hid " + hidden + " icons of places not visited yet"); }
+                if (revealLogs < 4) { revealLogs++; MelonLogger.Msg("world map: " + icons.Length + " icon slots, hid " + hidden + " sprites of places not visited yet"); }
             }
             catch (Exception e)
             {
