@@ -709,3 +709,7 @@ because `monodis` crashes on Assembly-CSharp. Stop-hook messages about unpushed 
 ## Chest icons (APK + viewer, 2026-11-29)
 - The game's loaded menu art has no chest picture, so the app and viewer draw their own (ChestIcon.kt / DualScreenViewer.DrawChest, same 32-unit design): style C, a wooden chest with gold bands and lock; opened = lid up, grey, ~60% opacity. Style A+C (chest inside a navy, gold-rimmed shop-style tile) is kept behind MapFeed.chestBadge (false) for the future map options; the viewer has a "Chest: plain/badge" button so John can screenshot both for Discord.
 - The mod's chest marks (kinds 3/4) are still sent but no longer drawn.
+
+## Rule: commit numbers
+- When telling John which APK to download, copy the commit hash from `gh run view <id> --json headSha` or `git log`, never from memory (two wrong hashes were given on 2026-11-29; the chest-icon APK is 257be4f, the 0.7.4 APK 00b04113).
+- Roadmap doc: https://claude.ai/artifact/N5gwX9JJwRPUvWqmPrR2b8 (Phase 1 next: DLL draws chest icons, star matches arrow, app reports which town pictures it has).
