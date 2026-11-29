@@ -266,6 +266,7 @@ namespace DualScreenBridge
                 StitchTiles();
                 if (stitched && Age > 3f) LiveMapProbe.Run(GameApi.GetField(ownWorld, GameApi.Find("GUIMapWorld"), "bigMapAll") as GameObject);
             }
+            if (Age < 2f) ApplyReveal();
             if (Time.realtimeSinceStartup >= iconsAt)
             {
                 iconsAt = Time.realtimeSinceStartup + 0.5f;
@@ -380,7 +381,7 @@ namespace DualScreenBridge
 
         private void ApplyReveal()
         {
-            if (revealFailed || ownWorld == null || Age < 1.5f) return;
+            if (revealFailed || ownWorld == null) return;
             Type worldType = GameApi.Find("GUIMapWorld"), sprite = GameApi.Find("UISprite");
             if (worldType == null || sprite == null) return;
             if (Convert.ToBoolean(GameApi.GetField(ownWorld, worldType, "isLocalMap"))) return;

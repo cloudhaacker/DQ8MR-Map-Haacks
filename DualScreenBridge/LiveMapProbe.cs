@@ -83,7 +83,8 @@ namespace DualScreenBridge
             {
                 if (c == null) continue;
                 Type t = c.GetType();
-                kind = t.Name;
+                kind = c.GetType().Name;
+                while (t.BaseType != null && t.Name != "UI2DSprite" && t.Name != "UISprite" && t.Name != "UITexture") t = t.BaseType;
                 if (t.Name == "UI2DSprite")
                 {
                     Sprite s = Get(c, "sprite2D") as Sprite;
@@ -95,12 +96,16 @@ namespace DualScreenBridge
                 }
                 if (t.Name == "UISprite")
                 {
-                    tex = Get(c, "mainTexture") as Texture;
-                    object data = Call(c, "GetAtlasSprite");
-                    if (tex == null || data == null) continue;
-                    int x = Convert.ToInt32(Get(data, "x")), y = Convert.ToInt32(Get(data, "y"));
-                    int w = Convert.ToInt32(Get(data, "width")), h = Convert.ToInt32(Get(data, "height"));
-                    uv = new Rect((float)x / tex.width, 1f - (float)(y + h) / tex.height, (float)w / tex.width, (float)h / tex.height);
+                    // Old NGUI (as itemicon.GetItemIconTexXYWH reads it): UIAtlas.Sprite.outer, in pixels from the top unless the atlas uses TexCoords.
+                    object atlas = Get(c, "atlas");
+                    object sprite = Get(c, "sprite");
+                    tex = atlas != null ? Get(atlas, "texture") as Texture : null;
+                    if (tex == null || sprite == null) continue;
+                    Rect o = (Rect)Get(sprite, "outer");
+                    object coords = Get(atlas, "coordinates");
+                    if (coords != null && coords.ToString() == "TexCoords") uv = o;
+                    else uv = new Rect(o.xMin / tex.width, 1f - o.yMax / tex.height, o.width / tex.width, o.height / tex.height);
+                    kind += " (atlas " + coords + ")";
                     return true;
                 }
                 if (t.Name == "UITexture")
