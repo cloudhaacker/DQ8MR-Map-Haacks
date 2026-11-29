@@ -1,0 +1,446 @@
+// DualScreenViewer: a Windows stand-in for DroidDeck's bottom screen, for trying DualScreenBridge with the game on a PC.
+// It listens where the app listens (127.0.0.1:47200) and speaks the same protocol: [4-byte big-endian length][1-byte type][payload].
+// Mod -> viewer: 1 JPEG map picture, 2 status text, 4 idle ("boot" or "place:<name>"), 5 JPEG backdrop,
+// 6 live state ("field x y facing" or "off"), 7 field tile (row, column, JPEG), 8 hero cursor PNG. Viewer -> mod: 3 UTF-8 command.
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace DualScreenViewer
+{
+    internal static class Program
+    {
+        [STAThread]
+        private static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.Run(new ViewerForm());
+        }
+    }
+
+    internal sealed class ViewerForm : Form
+    {
+        private const int Port = 47200;
+        private const int Columns = 7, Rows = 6;
+        private const float TileW = 1024f, TileH = 896f;
+
+        private readonly MapPanel panel = new MapPanel();
+        private readonly Label status = new Label();
+        private readonly Button area = new Button(), world = new Button(), icons = new Button(), live = new Button();
+        private readonly string dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DualScreenViewer");
+        private readonly object sendLock = new object();
+        private NetworkStream stream;
+        private bool connected, iconsHidden, liveOn = true;
+        private int pictures;
+
+        // Shown state (UI thread only).
+        private Bitmap picture, backdrop, cursor;
+        private bool idle = true, boot, areaView = true, liveField;
+        private string place = "", title = "";
+        private float heroX, heroY, facing, shownX = float.NaN, shownY, panX, panY, zoom = 1f;
+        private readonly Dictionary<int, Bitmap> tiles = new Dictionary<int, Bitmap>();
+        private readonly LinkedList<int> tileOrder = new LinkedList<int>();
+        private Point dragFrom;
+        private bool dragging;
+        private float pendingDx, pendingDy;
+        private DateTime lastFrame = DateTime.MinValue;
+        private readonly System.Windows.Forms.Timer glide = new System.Windows.Forms.Timer();
+
+        public ViewerForm()
+        {
+            Text = "DualScreenBridge viewer";
+            ClientSize = new Size(540, 760);
+            BackColor = Color.Black;
+            Directory.CreateDirectory(Path.Combine(dataDir, "field"));
+            string saved = Path.Combine(dataDir, "settings.txt");
+            if (File.Exists(saved)) foreach (string line in File.ReadAllLines(saved)) { if (line == "icons=0") iconsHidden = true; if (line == "live=0") liveOn = false; }
+
+            FlowLayoutPanel bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 40, BackColor = Color.FromArgb(18, 20, 23), Padding = new Padding(4) };
+            foreach (Button b in new[] { area, world, icons, live })
+            {
+                b.FlatStyle = FlatStyle.Flat;
+                b.ForeColor = Color.White;
+                b.Width = 80;
+                b.Height = 30;
+                b.FlatAppearance.BorderColor = Color.FromArgb(52, 58, 67);
+                bar.Controls.Add(b);
+            }
+            area.Text = "Area"; world.Text = "World"; icons.Text = "Icons"; live.Text = "Live";
+            area.Click += delegate { areaView = true; Send("view:area"); panel.Invalidate(); };
+            world.Click += delegate { areaView = false; Send("view:world"); panel.Invalidate(); };
+            icons.Click += delegate { iconsHidden = !iconsHidden; Send(iconsHidden ? "icons:0" : "icons:1"); SaveSettings(); UpdateButtons(); };
+            live.Click += delegate { liveOn = !liveOn; foreach (string c in LiveCommands()) Send(c); SaveSettings(); UpdateButtons(); panel.Invalidate(); };
+
+            status.Dock = DockStyle.Bottom;
+            status.Height = 24;
+            status.ForeColor = Color.Silver;
+            status.BackColor = Color.FromArgb(18, 20, 23);
+            status.TextAlign = ContentAlignment.MiddleLeft;
+
+            panel.Dock = DockStyle.Fill;
+            panel.Paint += PaintMap;
+            panel.MouseDown += (s, e) => { dragging = true; dragFrom = e.Location; };
+            panel.MouseUp += (s, e) => { dragging = false; FlushGesture(); };
+            panel.MouseMove += OnDrag;
+            panel.MouseWheel += OnWheel;
+            panel.DoubleClick += delegate
+            {
+                if (Live()) { panX = panY = 0f; zoom = 1f; panel.Invalidate(); }
+                else Send("view:reset");
+            };
+
+            Controls.Add(panel);
+            Controls.Add(bar);
+            Controls.Add(status);
+            glide.Interval = 16;
+            glide.Tick += delegate { panel.Invalidate(); };
+            UpdateButtons();
+            UpdateStatus();
+
+            Thread server = new Thread(Serve) { IsBackground = true, Name = "bridge" };
+            server.Start();
+        }
+
+        private void SaveSettings()
+        {
+            try { File.WriteAllLines(Path.Combine(dataDir, "settings.txt"), new[] { iconsHidden ? "icons=0" : "icons=1", liveOn ? "live=1" : "live=0" }); }
+            catch (Exception) { }
+        }
+
+        private void UpdateButtons()
+        {
+            Color on = Color.FromArgb(26, 159, 255), off = Color.FromArgb(18, 20, 23);
+            icons.BackColor = iconsHidden ? off : on;
+            live.BackColor = liveOn ? on : off;
+            area.BackColor = world.BackColor = off;
+        }
+
+        private void UpdateStatus()
+        {
+            string state = connected ? "Connected to the mod" : "Waiting for the game on port " + Port + "…";
+            if (connected) state += " · pictures " + pictures + (Live() ? string.Format(CultureInfo.InvariantCulture, " · live {0:0},{1:0} facing {2:0}", heroX, heroY, facing) : "");
+            if (title.Length > 0) state += " · " + title;
+            status.Text = "  " + state;
+        }
+
+        // ---- Bridge ----
+
+        private void Serve()
+        {
+            TcpListener listener;
+            try
+            {
+                listener = new TcpListener(IPAddress.Loopback, Port);
+                listener.Start();
+            }
+            catch (Exception e)
+            {
+                BeginInvoke((Action)delegate { title = "Port " + Port + " is busy: " + e.Message; UpdateStatus(); });
+                return;
+            }
+            while (true)
+            {
+                TcpClient client = null;
+                try
+                {
+                    client = listener.AcceptTcpClient();
+                    client.NoDelay = true;
+                    NetworkStream s = client.GetStream();
+                    lock (sendLock) stream = s;
+                    BeginInvoke((Action)OnConnected);
+                    byte[] head = new byte[5];
+                    while (true)
+                    {
+                        ReadExact(s, head, 5);
+                        int length = (head[0] << 24) | (head[1] << 16) | (head[2] << 8) | head[3];
+                        byte[] payload = new byte[length - 1];
+                        ReadExact(s, payload, payload.Length);
+                        int type = head[4];
+                        BeginInvoke((Action)delegate { Receive(type, payload); });
+                    }
+                }
+                catch (Exception) { }
+                finally
+                {
+                    lock (sendLock) stream = null;
+                    if (client != null) client.Close();
+                    try { BeginInvoke((Action)delegate { connected = false; liveField = false; idle = true; UpdateStatus(); panel.Invalidate(); }); } catch (Exception) { }
+                }
+            }
+        }
+
+        private static void ReadExact(NetworkStream s, byte[] buffer, int count)
+        {
+            int offset = 0;
+            while (offset < count)
+            {
+                int read = s.Read(buffer, offset, count - offset);
+                if (read <= 0) throw new IOException("closed");
+                offset += read;
+            }
+        }
+
+        private void Send(string command)
+        {
+            lock (sendLock)
+            {
+                if (stream == null) return;
+                byte[] payload = Encoding.UTF8.GetBytes(command);
+                byte[] message = new byte[5 + payload.Length];
+                int length = payload.Length + 1;
+                message[0] = (byte)(length >> 24); message[1] = (byte)(length >> 16); message[2] = (byte)(length >> 8); message[3] = (byte)length;
+                message[4] = 3;
+                Buffer.BlockCopy(payload, 0, message, 5, payload.Length);
+                try { stream.Write(message, 0, message.Length); } catch (Exception) { }
+            }
+        }
+
+        private void OnConnected()
+        {
+            connected = true;
+            Send(iconsHidden ? "icons:0" : "icons:1");
+            foreach (string c in LiveCommands()) Send(c);
+            UpdateStatus();
+            panel.Invalidate();
+        }
+
+        private string TilePath(int index) { return Path.Combine(Path.Combine(dataDir, "field"), index + ".jpg"); }
+        private string CursorPath() { return Path.Combine(Path.Combine(dataDir, "field"), "cursor.png"); }
+
+        private IEnumerable<string> LiveCommands()
+        {
+            if (!liveOn) return new[] { "live:off" };
+            List<string> missing = new List<string>();
+            for (int i = 0; i < Columns * Rows; i++) if (!File.Exists(TilePath(i))) missing.Add(i.ToString(CultureInfo.InvariantCulture));
+            return new[] { "live:on", "live:need:" + string.Join(",", missing.ToArray()) + (File.Exists(CursorPath()) ? "" : ";cursor") };
+        }
+
+        private static Bitmap Decode(byte[] bytes)
+        {
+            using (MemoryStream ms = new MemoryStream(bytes))
+            using (Image image = Image.FromStream(ms)) return new Bitmap(image);
+        }
+
+        private void Receive(int type, byte[] payload)
+        {
+            try
+            {
+                switch (type)
+                {
+                    case 1:
+                        Swap(ref picture, Decode(payload));
+                        idle = false;
+                        pictures++;
+                        break;
+                    case 2:
+                        title = Encoding.UTF8.GetString(payload);
+                        break;
+                    case 4:
+                        string text = Encoding.UTF8.GetString(payload);
+                        boot = text == "boot";
+                        place = boot ? "" : (text.StartsWith("place:") ? text.Substring(6) : text);
+                        idle = true;
+                        break;
+                    case 5:
+                        Swap(ref backdrop, Decode(payload));
+                        break;
+                    case 6:
+                        string[] parts = Encoding.UTF8.GetString(payload).Split(' ');
+                        liveField = parts.Length >= 4 && parts[0] == "field";
+                        if (liveField)
+                        {
+                            float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out heroX);
+                            float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out heroY);
+                            float.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out facing);
+                        }
+                        break;
+                    case 7:
+                        if (payload.Length > 2)
+                        {
+                            int index = payload[0] * Columns + payload[1];
+                            byte[] jpg = new byte[payload.Length - 2];
+                            Buffer.BlockCopy(payload, 2, jpg, 0, jpg.Length);
+                            File.WriteAllBytes(TilePath(index), jpg);
+                            Bitmap old;
+                            if (tiles.TryGetValue(index, out old)) { old.Dispose(); tiles.Remove(index); tileOrder.Remove(index); }
+                        }
+                        break;
+                    case 8:
+                        File.WriteAllBytes(CursorPath(), payload);
+                        Swap(ref cursor, Decode(payload));
+                        break;
+                }
+            }
+            catch (Exception e)
+            {
+                title = "Could not read message " + type + ": " + e.Message;
+            }
+            UpdateStatus();
+            panel.Invalidate();
+        }
+
+        private static void Swap(ref Bitmap field, Bitmap value)
+        {
+            Bitmap old = field;
+            field = value;
+            if (old != null) old.Dispose();
+        }
+
+        // ---- Drawing ----
+
+        private bool Live() { return liveOn && areaView && liveField && connected; }
+
+        private float LiveScale() { return panel.Width / 1100f * zoom; }
+
+        private Bitmap Tile(int index)
+        {
+            Bitmap b;
+            if (tiles.TryGetValue(index, out b)) { tileOrder.Remove(index); tileOrder.AddFirst(index); return b; }
+            string path = TilePath(index);
+            if (!File.Exists(path)) return null;
+            try { b = Decode(File.ReadAllBytes(path)); }
+            catch (Exception) { return null; }
+            tiles[index] = b;
+            tileOrder.AddFirst(index);
+            while (tileOrder.Count > 16) { int last = tileOrder.Last.Value; tileOrder.RemoveLast(); tiles[last].Dispose(); tiles.Remove(last); }
+            return b;
+        }
+
+        private void PaintMap(object sender, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(Color.Black);
+            g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+            if (Live()) { PaintLive(g); return; }
+            glide.Stop();
+            if (!connected || idle || picture == null)
+            {
+                if (backdrop != null) Fit(g, backdrop, true);
+                string text = !connected ? "Start the game with DualScreenBridge in its Mods folder." : boot ? "MelonLoader" : place;
+                using (Font font = new Font("Segoe UI", 18f, FontStyle.Bold))
+                using (StringFormat center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                    g.DrawString(text, font, Brushes.White, panel.ClientRectangle, center);
+                return;
+            }
+            Fit(g, picture, false);
+        }
+
+        private RectangleF Fit(Graphics g, Bitmap b, bool cover)
+        {
+            float scale = cover ? Math.Max(panel.Width / (float)b.Width, panel.Height / (float)b.Height) : Math.Min(panel.Width / (float)b.Width, panel.Height / (float)b.Height);
+            float w = b.Width * scale, h = b.Height * scale;
+            RectangleF dest = new RectangleF((panel.Width - w) / 2f, (panel.Height - h) / 2f, w, h);
+            g.DrawImage(b, dest);
+            return dest;
+        }
+
+        private void PaintLive(Graphics g)
+        {
+            DateTime now = DateTime.UtcNow;
+            float dt = lastFrame == DateTime.MinValue ? 0f : Math.Min(0.1f, (float)(now - lastFrame).TotalSeconds);
+            lastFrame = now;
+            if (float.IsNaN(shownX) || Math.Abs(heroX - shownX) + Math.Abs(heroY - shownY) > 1500f) { shownX = heroX; shownY = heroY; }
+            else
+            {
+                float k = Math.Min(1f, dt * 10f);
+                shownX += (heroX - shownX) * k;
+                shownY += (heroY - shownY) * k;
+            }
+            float scale = LiveScale(), cx = shownX + panX, cy = shownY + panY;
+            using (SolidBrush sea = new SolidBrush(Color.FromArgb(46, 74, 66))) g.FillRectangle(sea, panel.ClientRectangle);
+            using (SolidBrush missing = new SolidBrush(Color.FromArgb(36, 52, 50)))
+            {
+                for (int row = 0; row < Rows; row++)
+                    for (int col = 0; col < Columns; col++)
+                    {
+                        float left = (col * TileW - cx) * scale + panel.Width / 2f, top = (row * TileH - cy) * scale + panel.Height / 2f;
+                        RectangleF r = new RectangleF(left, top, TileW * scale, TileH * scale);
+                        if (r.Right < 0 || r.Left > panel.Width || r.Bottom < 0 || r.Top > panel.Height) continue;
+                        Bitmap b = Tile(row * Columns + col);
+                        if (b != null) g.DrawImage(b, r); else g.FillRectangle(missing, r);
+                    }
+            }
+            float sx = (shownX - cx) * scale + panel.Width / 2f, sy = (shownY - cy) * scale + panel.Height / 2f;
+            GraphicsState state = g.Save();
+            g.TranslateTransform(sx, sy);
+            g.RotateTransform(-facing);
+            if (cursor == null && File.Exists(CursorPath())) { try { cursor = Decode(File.ReadAllBytes(CursorPath())); } catch (Exception) { } }
+            if (cursor != null)
+            {
+                float w = 30f, h = w * cursor.Height / cursor.Width;
+                g.DrawImage(cursor, new RectangleF(-w / 2f, -h, w, h));
+            }
+            else
+            {
+                using (SolidBrush red = new SolidBrush(Color.FromArgb(220, 40, 40)))
+                    g.FillPolygon(red, new[] { new PointF(0, -28), new PointF(-14, 0), new PointF(14, 0) });
+            }
+            g.Restore(state);
+            if (Math.Abs(heroX - shownX) > 0.3f || Math.Abs(heroY - shownY) > 0.3f) glide.Start();
+            else { glide.Stop(); lastFrame = DateTime.MinValue; }
+            UpdateStatus();
+        }
+
+        // ---- Mouse ----
+
+        private void OnDrag(object sender, MouseEventArgs e)
+        {
+            if (!dragging) return;
+            float dx = e.X - dragFrom.X, dy = e.Y - dragFrom.Y;
+            dragFrom = e.Location;
+            if (Live())
+            {
+                float scale = LiveScale();
+                panX -= dx / scale;
+                panY -= dy / scale;
+                panel.Invalidate();
+                return;
+            }
+            pendingDx += dx / Math.Max(1, panel.Width);
+            pendingDy += dy / Math.Max(1, panel.Height);
+        }
+
+        private void FlushGesture()
+        {
+            if (pendingDx == 0f && pendingDy == 0f) return;
+            Send(string.Format(CultureInfo.InvariantCulture, "pan:{0:0.0000},{1:0.0000}", pendingDx, pendingDy));
+            pendingDx = pendingDy = 0f;
+        }
+
+        private void OnWheel(object sender, MouseEventArgs e)
+        {
+            float factor = (float)Math.Pow(1.15, e.Delta / 120.0);
+            if (Live())
+            {
+                zoom = Math.Max(0.2f, Math.Min(5f, zoom * factor));
+                panel.Invalidate();
+                return;
+            }
+            Send(string.Format(CultureInfo.InvariantCulture, "zoom:{0:0.000}", factor));
+        }
+    }
+
+    internal sealed class MapPanel : Panel
+    {
+        public MapPanel()
+        {
+            DoubleBuffered = true;
+            ResizeRedraw = true;
+            SetStyle(ControlStyles.Selectable, true);
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            Focus();
+        }
+    }
+}
