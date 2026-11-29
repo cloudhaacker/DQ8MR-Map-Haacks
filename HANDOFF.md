@@ -705,3 +705,7 @@ because `monodis` crashes on Assembly-CSharp. Stop-hook messages about unpushed 
 - Chest art search: no chest-like sprite in the 12 loaded atlases (alphaAtlas 221, alpha02Atlas 95, map_alphaAtlas 29, ...); only textures named "box" (12x12) and "ibox" (512x512, field only). Unknown what ibox shows; next step is either dumping it to a PNG to look at, or the app drawing its own chest icon (solid closed, faded opened).
 - Viewer: town/cave dots jiggled while running on the field because tiles snap to whole pixels (seam fix) and dots did not. The viewer now snaps the whole view to a whole-pixel origin. Android draws everything unrounded and was not reported to jiggle.
 - Ideas logged: day/night tint (game has MAPTIME morning/noon/evening/night; NPCs tagged FLDNPC_PLTIME noon/night/every), optional, for the future options menu; dimming shops closed at night would need mapping shop icons to their shopkeeper NPCs (research).
+
+## Chest icons (APK + viewer, 2026-11-29)
+- The game's loaded menu art has no chest picture, so the app and viewer draw their own (ChestIcon.kt / DualScreenViewer.DrawChest, same 32-unit design): style C, a wooden chest with gold bands and lock; opened = lid up, grey, ~60% opacity. Style A+C (chest inside a navy, gold-rimmed shop-style tile) is kept behind MapFeed.chestBadge (false) for the future map options; the viewer has a "Chest: plain/badge" button so John can screenshot both for Discord.
+- The mod's chest marks (kinds 3/4) are still sent but no longer drawn.

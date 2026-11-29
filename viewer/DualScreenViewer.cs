@@ -36,7 +36,8 @@ namespace DualScreenViewer
 
         private readonly MapPanel panel = new MapPanel();
         private readonly Label status = new Label();
-        private readonly Button area = new Button(), world = new Button(), icons = new Button(), live = new Button();
+        private readonly Button area = new Button(), world = new Button(), icons = new Button(), live = new Button(), chestStyle = new Button();
+        private bool chestBadge;
         private readonly string dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DualScreenViewer");
         private readonly object sendLock = new object();
         private NetworkStream stream;
@@ -78,7 +79,7 @@ namespace DualScreenViewer
             if (File.Exists(saved)) foreach (string line in File.ReadAllLines(saved)) { if (line == "icons=0") iconsHidden = true; if (line == "live=0") liveOn = false; }
 
             FlowLayoutPanel bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 40, BackColor = Color.FromArgb(18, 20, 23), Padding = new Padding(4) };
-            foreach (Button b in new[] { area, world, icons, live })
+            foreach (Button b in new[] { area, world, icons, live, chestStyle })
             {
                 b.FlatStyle = FlatStyle.Flat;
                 b.ForeColor = Color.White;
@@ -87,7 +88,9 @@ namespace DualScreenViewer
                 b.FlatAppearance.BorderColor = Color.FromArgb(52, 58, 67);
                 bar.Controls.Add(b);
             }
-            area.Text = "Area"; world.Text = "World"; icons.Text = "Icons"; live.Text = "Live";
+            area.Text = "Area"; world.Text = "World"; icons.Text = "Icons"; live.Text = "Live"; chestStyle.Text = "Chest: plain";
+            chestStyle.Width = 100;
+            chestStyle.Click += delegate { chestBadge = !chestBadge; chestStyle.Text = chestBadge ? "Chest: badge" : "Chest: plain"; panel.Invalidate(); };
             area.Click += delegate { areaView = true; Send("view:area"); panel.Invalidate(); };
             world.Click += delegate { areaView = false; Send("view:world"); panel.Invalidate(); };
             icons.Click += delegate { iconsHidden = !iconsHidden; Send(iconsHidden ? "icons:0" : "icons:1"); SaveSettings(); UpdateButtons(); panel.Invalidate(); };
@@ -494,15 +497,8 @@ namespace DualScreenViewer
             }
             if (chestSheet == (liveTown ?? "field"))
             {
-                foreach (float[] c in chests)
-                {
-                    int kind = c[2] > 0f ? 4 : 3;
-                    if (marks[kind] == null && File.Exists(MarkPath(kind))) { try { marks[kind] = Decode(File.ReadAllBytes(MarkPath(kind))); } catch (Exception) { } }
-                    Bitmap m = marks[kind];
-                    if (m == null) continue;
-                    float w = 24f, h = w * m.Height / m.Width;
-                    g.DrawImage(m, new RectangleF(ox + c[0] * scale - w / 2f, oy + c[1] * scale - h / 2f, w, h));
-                }
+                float cs = chestBadge ? 24f : 26f;
+                foreach (float[] c in chests) DrawChest(g, ox + c[0] * scale, oy + c[1] * scale, cs, c[2] > 0f, chestBadge);
             }
             float sx = ox + shownX * scale, sy = oy + shownY * scale;
             if (liveTown != null && heroStar)
@@ -535,6 +531,87 @@ namespace DualScreenViewer
             if (Math.Abs(heroX - shownX) > 0.3f || Math.Abs(heroY - shownY) > 0.3f || Math.Abs(turn) > 0.5f) glide.Start();
             else { glide.Stop(); lastFrame = DateTime.MinValue; }
             UpdateStatus();
+        }
+
+        // The chest marker, drawn in a 32-unit box like the app's ChestIcon: a wooden chest with gold bands, or opened (lid up, grey, faded);
+        // badge puts it in a navy, gold-rimmed tile like the town map's shop icons.
+        private static void DrawChest(Graphics g, float x, float y, float size, bool opened, bool badge)
+        {
+            int a = opened ? 150 : 255;
+            Func<int, int, int, Color> C = (r, gr, b) => Color.FromArgb(a, r, gr, b);
+            GraphicsState state = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TranslateTransform(x, y);
+            g.ScaleTransform(size / 32f, size / 32f);
+            if (badge)
+            {
+                using (GraphicsPath tile = RoundRect(-16f, -16f, 32f, 32f, 4f))
+                {
+                    using (SolidBrush b = new SolidBrush(opened ? C(68, 68, 63) : C(31, 42, 92))) g.FillPath(b, tile);
+                    using (Pen p = new Pen(opened ? C(136, 135, 128) : C(217, 174, 66), 2.2f)) g.DrawPath(p, tile);
+                }
+                g.TranslateTransform(0f, 1.5f);
+                g.ScaleTransform(0.66f, 0.66f);
+            }
+            if (!opened)
+            {
+                using (GraphicsPath lid = new GraphicsPath())
+                {
+                    lid.AddLine(-14f, -2f, -14f, -8f);
+                    lid.AddBezier(-14f, -8f, -4.67f, -14f, 4.67f, -14f, 14f, -8f);
+                    lid.AddLine(14f, -8f, 14f, -2f);
+                    lid.CloseFigure();
+                    using (SolidBrush b = new SolidBrush(C(160, 105, 47))) g.FillPath(b, lid);
+                    using (Pen p = new Pen(C(59, 36, 16), 1.2f)) g.DrawPath(p, lid);
+                }
+                Box(g, -14f, -2f, 28f, 14f, C(138, 90, 43), C(59, 36, 16), 1.2f);
+                Box(g, -14f, -3.5f, 28f, 3f, C(217, 174, 66), C(59, 36, 16), 0.6f);
+                Box(g, -10f, -12f, 3f, 24f, C(217, 174, 66), C(59, 36, 16), 0.5f);
+                Box(g, 7f, -12f, 3f, 24f, C(217, 174, 66), C(59, 36, 16), 0.5f);
+                Box(g, -3f, -5f, 6f, 7f, C(240, 207, 99), C(59, 36, 16), 0.8f);
+            }
+            else
+            {
+                using (GraphicsPath lid = new GraphicsPath())
+                {
+                    lid.AddLine(-14f, -2f, -12f, -15f);
+                    lid.AddBezier(-12f, -15f, -4f, -18.33f, 4f, -18.33f, 12f, -15f);
+                    lid.AddLine(12f, -15f, 14f, -2f);
+                    lid.CloseFigure();
+                    using (SolidBrush b = new SolidBrush(C(92, 90, 85))) g.FillPath(b, lid);
+                    using (Pen p = new Pen(C(44, 44, 42), 1.2f)) g.DrawPath(p, lid);
+                }
+                using (GraphicsPath inside = new GraphicsPath())
+                {
+                    inside.AddLine(-12f, -3f, -10.5f, -12f);
+                    inside.AddBezier(-10.5f, -12f, -3.5f, -14.67f, 3.5f, -14.67f, 10.5f, -12f);
+                    inside.AddLine(10.5f, -12f, 12f, -3f);
+                    inside.CloseFigure();
+                    using (SolidBrush b = new SolidBrush(C(44, 44, 42))) g.FillPath(b, inside);
+                }
+                Box(g, -14f, -2f, 28f, 14f, C(136, 135, 128), C(44, 44, 42), 1.2f);
+                Box(g, -14f, -2f, 28f, 3f, C(180, 178, 169), C(44, 44, 42), 0.6f);
+                Box(g, -10f, -2f, 3f, 14f, C(180, 178, 169), C(44, 44, 42), 0.5f);
+                Box(g, 7f, -2f, 3f, 14f, C(180, 178, 169), C(44, 44, 42), 0.5f);
+            }
+            g.Restore(state);
+        }
+
+        private static void Box(Graphics g, float x, float y, float w, float h, Color fill, Color edge, float width)
+        {
+            using (SolidBrush b = new SolidBrush(fill)) g.FillRectangle(b, x, y, w, h);
+            using (Pen p = new Pen(edge, width)) g.DrawRectangle(p, x, y, w, h);
+        }
+
+        private static GraphicsPath RoundRect(float x, float y, float w, float h, float r)
+        {
+            GraphicsPath p = new GraphicsPath();
+            p.AddArc(x, y, 2 * r, 2 * r, 180, 90);
+            p.AddArc(x + w - 2 * r, y, 2 * r, 2 * r, 270, 90);
+            p.AddArc(x + w - 2 * r, y + h - 2 * r, 2 * r, 2 * r, 0, 90);
+            p.AddArc(x, y + h - 2 * r, 2 * r, 2 * r, 90, 90);
+            p.CloseFigure();
+            return p;
         }
 
         // ---- Mouse ----
