@@ -220,7 +220,9 @@ namespace DualScreenBridge
                 T = Mathf.Max(a.y, b.y) - o.y, B = Mathf.Min(a.y, b.y) - o.y,
             };
             if (art.R - art.L < 1f || art.T - art.B < 1f) return;
-            int w = Mathf.Clamp(Mathf.RoundToInt(uv.width * tex.width), 256, 2048);
+            // The atlas reports a small stand-in texture (256x256 for Farebury) while the camera draws far finer art,
+            // so the picture is sized from the map's on-screen size instead: 3.2 pixels per menu unit, 2048 across.
+            int w = Mathf.Clamp(Mathf.RoundToInt((art.R - art.L) * 3.2f), 512, 2048);
             int h = Mathf.RoundToInt(w * (art.T - art.B) / (art.R - art.L));
             if (h > 2048) { w = Mathf.RoundToInt(w * 2048f / h); h = 2048; }
             art.W = w; art.H = h;
