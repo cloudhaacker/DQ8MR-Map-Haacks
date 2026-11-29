@@ -2,7 +2,8 @@
 // It listens where the app listens (127.0.0.1:47200) and speaks the same protocol: [4-byte big-endian length][1-byte type][payload].
 // Mod -> viewer: 1 JPEG map picture, 2 status text, 4 idle ("boot" or "place:<name>"), 5 JPEG backdrop,
 // 6 live state ("field x y facing" or "off"), 7 field tile (row, column, JPEG), 8 hero cursor PNG,
-// 9 field places ("mapNo kind x y" lines), 10 shown place map numbers (comma list), 11 place dot (kind byte, PNG). Viewer -> mod: 3 UTF-8 command.
+// 9 field places ("mapNo kind x y" lines), 10 shown place map numbers (comma list), 11 mark (kind byte, PNG; 2 = interior star),
+// 12 town art ("name variant\n" then JPEG). Live state for towns: "td name x y facing arrow|star". Viewer -> mod: 3 UTF-8 command.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -44,7 +45,11 @@ namespace DualScreenViewer
 
         // Shown state (UI thread only).
         private Bitmap picture, backdrop, cursor;
-        private bool idle = true, boot, areaView = true, liveField;
+        private bool idle = true, boot, areaView = true, liveField, heroStar;
+        private string liveTown, shownSheet, townKey;
+        private Bitmap townArt;
+        private float townZoom = 1f;
+        private readonly HashSet<string> townAsked = new HashSet<string>();
         private string place = "", title = "";
         private float heroX, heroY, facing, shownX = float.NaN, shownY, shownFacing = float.NaN, panX, panY, zoom = 1f;
         // Tile edges sample their own pixels instead of the background, so neighbouring tiles join without lines.
@@ -52,7 +57,7 @@ namespace DualScreenViewer
         private readonly Dictionary<int, Bitmap> tiles = new Dictionary<int, Bitmap>();
         private readonly List<float[]> places = new List<float[]>();
         private readonly HashSet<int> seen = new HashSet<int>();
-        private readonly Bitmap[] marks = new Bitmap[2];
+        private readonly Bitmap[] marks = new Bitmap[3];
         private readonly LinkedList<int> tileOrder = new LinkedList<int>();
         private Point dragFrom;
         private bool dragging;
@@ -66,6 +71,7 @@ namespace DualScreenViewer
             ClientSize = new Size(540, 760);
             BackColor = Color.Black;
             Directory.CreateDirectory(Path.Combine(dataDir, "field"));
+            Directory.CreateDirectory(Path.Combine(dataDir, "town"));
             string saved = Path.Combine(dataDir, "settings.txt");
             if (File.Exists(saved)) foreach (string line in File.ReadAllLines(saved)) { if (line == "icons=0") iconsHidden = true; if (line == "live=0") liveOn = false; }
 
@@ -99,7 +105,7 @@ namespace DualScreenViewer
             panel.MouseWheel += OnWheel;
             panel.DoubleClick += delegate
             {
-                if (Live()) { panX = panY = 0f; zoom = 1f; panel.Invalidate(); }
+                if (Live()) { panX = panY = 0f; if (liveTown != null) townZoom = 1f; else zoom = 1f; panel.Invalidate(); }
                 else Send("view:reset");
             };
 
@@ -226,6 +232,7 @@ namespace DualScreenViewer
         private IEnumerable<string> LiveCommands()
         {
             if (!liveOn) return new[] { "live:off" };
+            townAsked.Clear();
             List<string> missing = new List<string>();
             for (int i = 0; i < Columns * Rows; i++) if (!File.Exists(TilePath(i))) missing.Add(i.ToString(CultureInfo.InvariantCulture));
             string extras = (File.Exists(CursorPath()) ? "" : ";cursor") + ";places" + (File.Exists(MarkPath(0)) && File.Exists(MarkPath(1)) ? "" : ";marks");
@@ -264,6 +271,15 @@ namespace DualScreenViewer
                     case 6:
                         string[] parts = Encoding.UTF8.GetString(payload).Split(' ');
                         liveField = parts.Length >= 4 && parts[0] == "field";
+                        liveTown = parts.Length >= 6 && parts[0] == "td" ? parts[1] : null;
+                        if (liveTown != null)
+                        {
+                            float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out heroX);
+                            float.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out heroY);
+                            float.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out facing);
+                            heroStar = parts[5] == "star";
+                            if ((!File.Exists(TownPath(liveTown, 0)) || !File.Exists(TownPath(liveTown, 1))) && townAsked.Add(liveTown)) Send("live:td:" + liveTown);
+                        }
                         if (liveField)
                         {
                             float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out heroX);
@@ -298,12 +314,24 @@ namespace DualScreenViewer
                         foreach (string n in Encoding.UTF8.GetString(payload).Split(',')) { int v; if (int.TryParse(n, out v)) seen.Add(v); }
                         break;
                     case 11:
-                        if (payload.Length > 1 && payload[0] < 2)
+                        if (payload.Length > 1 && payload[0] < 3)
                         {
                             byte[] png = new byte[payload.Length - 1];
                             Buffer.BlockCopy(payload, 1, png, 0, png.Length);
                             File.WriteAllBytes(MarkPath(payload[0]), png);
                             Swap(ref marks[payload[0]], Decode(png));
+                        }
+                        break;
+                    case 12:
+                        int end = Array.IndexOf(payload, (byte)'\n');
+                        string[] head = end > 0 ? Encoding.UTF8.GetString(payload, 0, end).Split(' ') : new string[0];
+                        int variant;
+                        if (head.Length >= 2 && int.TryParse(head[1], out variant))
+                        {
+                            byte[] jpg = new byte[payload.Length - end - 1];
+                            Buffer.BlockCopy(payload, end + 1, jpg, 0, jpg.Length);
+                            File.WriteAllBytes(TownPath(head[0], variant), jpg);
+                            if (townKey == head[0] + "_" + variant) { Swap(ref townArt, null); townKey = null; }
                         }
                         break;
                     case 8:
@@ -329,9 +357,28 @@ namespace DualScreenViewer
 
         // ---- Drawing ----
 
-        private bool Live() { return liveOn && areaView && liveField && connected; }
+        private bool Live() { return liveOn && areaView && (liveField || liveTown != null) && connected; }
 
-        private float LiveScale() { return panel.Width / 700f * zoom; }
+        // Field: about 700 sheet pixels across at the start. Towns and dungeons: two thirds of the map's width.
+        private float LiveScale()
+        {
+            if (liveTown == null) return panel.Width / 700f * zoom;
+            Bitmap art = TownArt(liveTown);
+            return panel.Width * 1.5f / (art != null ? art.Width : 1024) * townZoom;
+        }
+
+        private string TownPath(string name, int variant) { return Path.Combine(Path.Combine(dataDir, "town"), name + "_" + variant + ".jpg"); }
+
+        private Bitmap TownArt(string name)
+        {
+            int variant = iconsHidden && File.Exists(TownPath(name, 1)) ? 1 : 0;
+            string key = name + "_" + variant;
+            if (key == townKey) return townArt;
+            if (!File.Exists(TownPath(name, variant))) return null;
+            try { Swap(ref townArt, Decode(File.ReadAllBytes(TownPath(name, variant)))); townKey = key; }
+            catch (Exception) { return null; }
+            return townArt;
+        }
 
         private Bitmap Tile(int index)
         {
@@ -380,6 +427,8 @@ namespace DualScreenViewer
             DateTime now = DateTime.UtcNow;
             float dt = lastFrame == DateTime.MinValue ? 0f : Math.Min(0.1f, (float)(now - lastFrame).TotalSeconds);
             lastFrame = now;
+            string sheet = liveTown ?? "field";
+            if (sheet != shownSheet) { shownSheet = sheet; shownX = float.NaN; panX = panY = 0f; }
             if (float.IsNaN(shownX) || Math.Abs(heroX - shownX) + Math.Abs(heroY - shownY) > 1500f) { shownX = heroX; shownY = heroY; }
             else
             {
@@ -391,6 +440,14 @@ namespace DualScreenViewer
             shownFacing = float.IsNaN(shownFacing) ? facing : shownFacing + turn * Math.Min(1f, dt * 12f);
             float scale = LiveScale(), cx = shownX + panX, cy = shownY + panY;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            if (liveTown != null)
+            {
+                g.Clear(Color.Black);
+                Bitmap art = TownArt(liveTown);
+                if (art != null) g.DrawImage(art, new RectangleF(-cx * scale + panel.Width / 2f, -cy * scale + panel.Height / 2f, art.Width * scale, art.Height * scale));
+            }
+            else
+            {
             using (SolidBrush sea = new SolidBrush(Color.FromArgb(46, 74, 66))) g.FillRectangle(sea, panel.ClientRectangle);
             using (SolidBrush missing = new SolidBrush(Color.FromArgb(36, 52, 50)))
             {
@@ -417,7 +474,20 @@ namespace DualScreenViewer
                     g.DrawImage(m, new RectangleF((p[2] - cx) * scale + panel.Width / 2f - w / 2f, (p[3] - cy) * scale + panel.Height / 2f - h / 2f, w, h));
                 }
             }
+            }
             float sx = (shownX - cx) * scale + panel.Width / 2f, sy = (shownY - cy) * scale + panel.Height / 2f;
+            if (liveTown != null && heroStar)
+            {
+                if (marks[2] == null && File.Exists(MarkPath(2))) { try { marks[2] = Decode(File.ReadAllBytes(MarkPath(2))); } catch (Exception) { } }
+                if (marks[2] != null)
+                {
+                    float w = 28f, h = w * marks[2].Height / marks[2].Width;
+                    g.DrawImage(marks[2], new RectangleF(sx - w / 2f, sy - h / 2f, w, h));
+                    if (Math.Abs(heroX - shownX) > 0.3f || Math.Abs(heroY - shownY) > 0.3f) glide.Start(); else { glide.Stop(); lastFrame = DateTime.MinValue; }
+                    UpdateStatus();
+                    return;
+                }
+            }
             GraphicsState state = g.Save();
             g.TranslateTransform(sx, sy);
             g.RotateTransform(-shownFacing);
@@ -469,7 +539,8 @@ namespace DualScreenViewer
             float factor = (float)Math.Pow(1.15, e.Delta / 120.0);
             if (Live())
             {
-                zoom = Math.Max(0.2f, Math.Min(5f, zoom * factor));
+                if (liveTown != null) townZoom = Math.Max(0.5f, Math.Min(5f, townZoom * factor));
+                else zoom = Math.Max(0.08f, Math.Min(5f, zoom * factor));
                 panel.Invalidate();
                 return;
             }

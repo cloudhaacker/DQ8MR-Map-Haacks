@@ -25,6 +25,7 @@ namespace DualScreenBridge
         public const int TypePlaces = 9;
         public const int TypeSeen = 10;
         public const int TypeMark = 11;
+        public const int TypeTownArt = 12;
 
         private readonly object gate = new object();
         private readonly Queue<string> commands = new Queue<string>();

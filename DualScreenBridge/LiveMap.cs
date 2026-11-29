@@ -8,7 +8,7 @@ namespace DualScreenBridge
     // Live field map: the app draws the field area map itself. Once, the 42 field tiles and the hero cursor go to the app (it keeps
     // them on the device); after that only the hero's spot and facing go, about ten times a second, read straight from the scene.
     // Off until the app sends "live:on"; "live:need:<tile indices>[;cursor]" says what the app is missing.
-    internal static class LiveMap
+    internal static partial class LiveMap
     {
         // Field: map 27. GUIMapWorld.GetLocalMapInfo: x + 58000, z + 42000, 16000 world units per tile, 7x6 tiles, row a at the top.
         // Tiles show at 512:448, so the app's sheet is 1024x896 per tile.
@@ -33,7 +33,8 @@ namespace DualScreenBridge
 
         public static void Command(string command)
         {
-            if (command == "live:on") { on = true; lastState = null; lastSeen = null; }
+            if (command == "live:on") { on = true; lastState = null; lastSeen = null; TownReset(); }
+            else if (command.StartsWith("live:td:")) TownWanted(command.Substring(8));
             else if (command == "live:off") { on = false; need.Clear(); needCursor = needPlaces = needMarks = false; }
             else if (command.StartsWith("live:need:"))
             {
@@ -69,6 +70,7 @@ namespace DualScreenBridge
                     string seen = Seen();
                     if (seen != null && seen != lastSeen) { lastSeen = seen; client.Enqueue(BridgeClient.TypeSeen, System.Text.Encoding.UTF8.GetBytes(seen)); }
                 }
+                TownCapture(client);
                 if ((need.Count > 0 || needCursor || needPlaces || needMarks) && now >= nextTile && encoding == 0)
                 {
                     nextTile = now + 0.15f;
@@ -87,11 +89,14 @@ namespace DualScreenBridge
             int map = -1;
             try { map = GameApi.MapNo(); } catch (Exception) { }
             if (map != lastMap) { lastMap = map; skipReads = 2; }
-            if (map != FieldMap || GameApi.InBattle()) return "off";
+            if (GameApi.InBattle()) return "off";
+            bool field = map == FieldMap;
+            if (!field && !TownKnown(map)) return "off";
             Vector3 pos, rot;
             if (!LivePosProbe.Read(out pos, out rot)) return lastState ?? "off";
             // The first reads after a map change can still carry the old map's position.
             if (skipReads > 0) { skipReads--; return lastState ?? "off"; }
+            if (!field) return TownState(map, pos, rot) ?? "off";
             if (Mathf.Max(Mathf.Abs(pos.x), Mathf.Abs(pos.z)) <= 2000f) return "off";
             float x = (pos.x + OriginX) / TileWorld * TileW, y = (pos.z + OriginZ) / TileWorld * TileH;
             float facing = rot.y * Mathf.Rad2Deg - 180f;
@@ -232,58 +237,66 @@ namespace DualScreenBridge
             {
                 GameObject go = icon != null ? GameApi.GetField(icon, null, "gameObject") as GameObject : null;
                 if (go == null || (go.name.Contains("Red") ? 1 : 0) != kind) continue;
-                Component[] parts = go.GetComponentsInChildren(sprite, true);
-                if (parts.Length == 0) continue;
-                const float px = 3f;
-                var rects = new List<Rect>();
-                Rect bounds = new Rect();
-                for (int i = 0; i < parts.Length; i++)
-                {
-                    Transform t = parts[i].transform;
-                    Vector3 c = go.transform.InverseTransformPoint(t.position);
-                    Vector2 rel = (Vector2)GameApi.Invoke(parts[i], null, "get_relativeSize");
-                    Vector3 scale = new Vector3(t.lossyScale.x / go.transform.lossyScale.x, t.lossyScale.y / go.transform.lossyScale.y, 1f);
-                    Rect r = new Rect((c.x - scale.x * rel.x / 2f) * px, (c.y - scale.y * rel.y / 2f) * px, scale.x * rel.x * px, scale.y * rel.y * px);
-                    rects.Add(r);
-                    bounds = i == 0 ? r : Rect.MinMaxRect(Mathf.Min(bounds.xMin, r.xMin), Mathf.Min(bounds.yMin, r.yMin), Mathf.Max(bounds.xMax, r.xMax), Mathf.Max(bounds.yMax, r.yMax));
-                }
-                int w = Mathf.Max(4, Mathf.CeilToInt(bounds.width)), h = Mathf.Max(4, Mathf.CeilToInt(bounds.height));
-                Color32[] result = new Color32[w * h];
-                for (int i = 0; i < parts.Length; i++)
-                {
-                    Texture tex; Rect uv; string kindName;
-                    if (!LiveMapProbe.Source(parts[i].transform, out tex, out uv, out kindName)) continue;
-                    int pw = Mathf.Max(1, Mathf.RoundToInt(rects[i].width)), ph = Mathf.Max(1, Mathf.RoundToInt(rects[i].height));
-                    int ox = Mathf.RoundToInt(rects[i].xMin - bounds.xMin), oy = Mathf.RoundToInt(rects[i].yMin - bounds.yMin);
-                    Color tint = Color.white;
-                    System.Reflection.PropertyInfo prop = parts[i].GetType().GetProperty("color");
-                    if (prop != null && prop.PropertyType == typeof(Color)) tint = (Color)prop.GetValue(parts[i], null);
-                    Texture2D t2 = new Texture2D(pw, ph, TextureFormat.RGBA32, false);
-                    t2.LoadRawTextureData(Grab(tex, uv, pw, ph, TextureFormat.RGBA32));
-                    Color32[] src = t2.GetPixels32();
-                    UnityEngine.Object.Destroy(t2);
-                    for (int y = 0; y < ph; y++)
-                        for (int x = 0; x < pw; x++)
-                        {
-                            int dx = ox + x, dy = oy + y;
-                            if (dx < 0 || dy < 0 || dx >= w || dy >= h) continue;
-                            Color s = src[y * pw + x];
-                            s *= tint;
-                            Color d = result[dy * w + dx];
-                            float a = s.a + d.a * (1f - s.a);
-                            Color o = a > 0f ? (s * s.a + d * d.a * (1f - s.a)) / a : Color.clear;
-                            o.a = a;
-                            result[dy * w + dx] = o;
-                        }
-                }
-                Texture2D png = new Texture2D(w, h, TextureFormat.RGBA32, false);
-                png.SetPixels32(result);
-                png.Apply();
-                byte[] bytes = ImageConversion.EncodeToPNG(png);
-                UnityEngine.Object.Destroy(png);
-                return bytes;
+                byte[] png = Composite(go, 3f);
+                if (png != null) return png;
             }
             return null;
+        }
+
+        // Every sprite under go (a place dot, the interior star), placed and tinted as in the game, as one PNG at px pixels per map unit.
+        private static byte[] Composite(GameObject go, float px)
+        {
+            Type sprite = GameApi.Find("UISprite");
+            if (go == null || sprite == null) return null;
+            Component[] parts = go.GetComponentsInChildren(sprite, true);
+            if (parts.Length == 0) return null;
+            var rects = new List<Rect>();
+            Rect bounds = new Rect();
+            for (int i = 0; i < parts.Length; i++)
+            {
+                Transform t = parts[i].transform;
+                Vector3 c = go.transform.InverseTransformPoint(t.position);
+                Vector2 rel = (Vector2)GameApi.Invoke(parts[i], null, "get_relativeSize");
+                Vector3 scale = new Vector3(t.lossyScale.x / go.transform.lossyScale.x, t.lossyScale.y / go.transform.lossyScale.y, 1f);
+                Rect r = new Rect((c.x - scale.x * rel.x / 2f) * px, (c.y - scale.y * rel.y / 2f) * px, scale.x * rel.x * px, scale.y * rel.y * px);
+                rects.Add(r);
+                bounds = i == 0 ? r : Rect.MinMaxRect(Mathf.Min(bounds.xMin, r.xMin), Mathf.Min(bounds.yMin, r.yMin), Mathf.Max(bounds.xMax, r.xMax), Mathf.Max(bounds.yMax, r.yMax));
+            }
+            int w = Mathf.Max(4, Mathf.CeilToInt(bounds.width)), h = Mathf.Max(4, Mathf.CeilToInt(bounds.height));
+            Color32[] result = new Color32[w * h];
+            for (int i = 0; i < parts.Length; i++)
+            {
+                Texture tex; Rect uv; string kindName;
+                if (!LiveMapProbe.Source(parts[i].transform, out tex, out uv, out kindName)) continue;
+                int pw = Mathf.Max(1, Mathf.RoundToInt(rects[i].width)), ph = Mathf.Max(1, Mathf.RoundToInt(rects[i].height));
+                int ox = Mathf.RoundToInt(rects[i].xMin - bounds.xMin), oy = Mathf.RoundToInt(rects[i].yMin - bounds.yMin);
+                Color tint = Color.white;
+                System.Reflection.PropertyInfo prop = parts[i].GetType().GetProperty("color");
+                if (prop != null && prop.PropertyType == typeof(Color)) tint = (Color)prop.GetValue(parts[i], null);
+                Texture2D t2 = new Texture2D(pw, ph, TextureFormat.RGBA32, false);
+                t2.LoadRawTextureData(Grab(tex, uv, pw, ph, TextureFormat.RGBA32));
+                Color32[] src = t2.GetPixels32();
+                UnityEngine.Object.Destroy(t2);
+                for (int y = 0; y < ph; y++)
+                    for (int x = 0; x < pw; x++)
+                    {
+                        int dx = ox + x, dy = oy + y;
+                        if (dx < 0 || dy < 0 || dx >= w || dy >= h) continue;
+                        Color s = src[y * pw + x];
+                        s *= tint;
+                        Color d = result[dy * w + dx];
+                        float a = s.a + d.a * (1f - s.a);
+                        Color o = a > 0f ? (s * s.a + d * d.a * (1f - s.a)) / a : Color.clear;
+                        o.a = a;
+                        result[dy * w + dx] = o;
+                    }
+            }
+            Texture2D png = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            png.SetPixels32(result);
+            png.Apply();
+            byte[] bytes = ImageConversion.EncodeToPNG(png);
+            UnityEngine.Object.Destroy(png);
+            return bytes;
         }
 
         // The game's red hero arrow: map_cursor_base under map_cursor, each tinted with its widget colour, as one PNG.

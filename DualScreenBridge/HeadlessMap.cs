@@ -352,6 +352,14 @@ namespace DualScreenBridge
         public GameObject LiveTiles { get { return ownWorld != null ? GameApi.GetField(ownWorld, GameApi.Find("GUIMapWorld"), "bigMapAll") as GameObject : null; } }
         public GameObject LiveIcons { get { return ownWorld != null ? GameApi.GetField(ownWorld, GameApi.Find("GUIMapWorld"), "bigMapIcon") as GameObject : null; } }
         public Array LivePlaceIcons { get { return ownWorld != null ? GameApi.GetField(ownWorld, GameApi.Find("GUIMapWorld"), "mBigMapIcon") as Array : null; } }
+        // For LiveMap's town and dungeon art: the copy's town/dungeon window (null for a world map copy), its root and camera.
+        public Component LiveTown { get { return ownTown; } }
+        public GameObject LiveRoot { get { return root; } }
+        public Camera LiveCamera { get { return ownCamera; } }
+        public static bool IsPlaceSprite(string sprite) { return sprite != null && Array.IndexOf(PlaceSprites, sprite) >= 0; }
+        public bool IconSwitchedOff(Component c) { return iconsOff.Contains(c); }
+        // Set while LiveMap photographs the copy's town map, so the icon switch leaves the widgets alone.
+        public static bool CaptureBusy;
 
         private static System.Collections.Generic.HashSet<int> worldPlaces;
         private static bool revealFailed;
@@ -432,6 +440,7 @@ namespace DualScreenBridge
         // Switches the copy's place icons off (or back on) by disabling the sprite widgets; only widgets this switched off are switched back on.
         private void ApplyIcons()
         {
+            if (CaptureBusy) return;
             if (IconsHidden)
             {
                 Type widget = GameApi.Find("UIWidget");
