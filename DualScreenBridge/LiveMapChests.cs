@@ -90,6 +90,7 @@ namespace DualScreenBridge
                 SendChestMark(client, 3, sampleShut);
                 SendChestMark(client, 4, sampleOpen);
             }
+            if (markers.Count > 0) ChestArtProbe.Run(field ? "field" : "town");
             string result = text.ToString();
             if (result == lastChests) return;
             lastChests = result;

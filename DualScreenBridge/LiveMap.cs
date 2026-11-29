@@ -26,7 +26,8 @@ namespace DualScreenBridge
         private static string lastState;
         private static int lastMap = int.MinValue;
         private static int skipReads;
-        private static float holdSince;
+        private static float holdSince, freeSince;
+        private static bool wasFree = true;
         private static volatile int encoding;
         private static readonly JpegEncoder Encoder = new JpegEncoder();
         private static int sentTiles, logs;
@@ -90,17 +91,23 @@ namespace DualScreenBridge
         {
             int map = -1;
             try { map = GameApi.MapNo(); } catch (Exception) { }
-            if (map != lastMap) { lastMap = map; skipReads = 2; holdSince = Time.realtimeSinceStartup; }
+            float now = Time.realtimeSinceStartup;
+            string detail;
+            bool free = GameApi.PlayerFree(out detail);
+            if (map != lastMap) { lastMap = map; skipReads = 2; holdSince = now; freeSince = free ? now : 0f; }
+            // Doors into houses that belong to the town's own map (Kalderasha's house, the well) change no map number,
+            // only the hero's control (a transition), so the moment the hero stops being free also starts a hold.
+            if (wasFree && !free && holdSince <= 0f) holdSince = now;
+            if (free && !wasFree) freeSince = now;
+            wasFree = free;
             if (GameApi.InBattle()) return "off";
             bool field = map == FieldMap;
-            // While a new map loads the game reports a placeholder spot (the map centre, facing north), so the last spot
-            // stays up until the hero can walk and the new map has been measured, or for 10 s at most.
+            // While a map or room loads the game reports a placeholder spot (the map centre, facing north), so the last spot
+            // stays up until the hero has been free for half a second and the map has been measured, or for 10 s at most.
             if (holdSince > 0f)
             {
-                float held = Time.realtimeSinceStartup - holdSince;
-                string detail;
-                bool ready = held >= 0.3f && GameApi.PlayerFree(out detail) && (field || TownKnown(map));
-                if (!ready && held < 10f) return lastState ?? "off";
+                bool ready = free && freeSince > 0f && now - freeSince >= 0.5f && (field || TownKnown(map));
+                if (!ready && now - holdSince < 10f) return lastState ?? "off";
                 holdSince = 0f;
             }
             if (!field && !TownKnown(map)) return "off";
