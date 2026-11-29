@@ -45,7 +45,9 @@ namespace DualScreenViewer
         private Bitmap picture, backdrop, cursor;
         private bool idle = true, boot, areaView = true, liveField;
         private string place = "", title = "";
-        private float heroX, heroY, facing, shownX = float.NaN, shownY, panX, panY, zoom = 1f;
+        private float heroX, heroY, facing, shownX = float.NaN, shownY, shownFacing = float.NaN, panX, panY, zoom = 1f;
+        // Tile edges sample their own pixels instead of the background, so neighbouring tiles join without lines.
+        private readonly System.Drawing.Imaging.ImageAttributes seamless = new System.Drawing.Imaging.ImageAttributes();
         private readonly Dictionary<int, Bitmap> tiles = new Dictionary<int, Bitmap>();
         private readonly LinkedList<int> tileOrder = new LinkedList<int>();
         private Point dragFrom;
@@ -100,6 +102,7 @@ namespace DualScreenViewer
             Controls.Add(panel);
             Controls.Add(bar);
             Controls.Add(status);
+            seamless.SetWrapMode(WrapMode.TileFlipXY);
             glide.Interval = 16;
             glide.Tick += delegate { panel.Invalidate(); };
             UpdateButtons();
@@ -298,7 +301,7 @@ namespace DualScreenViewer
 
         private bool Live() { return liveOn && areaView && liveField && connected; }
 
-        private float LiveScale() { return panel.Width / 1100f * zoom; }
+        private float LiveScale() { return panel.Width / 700f * zoom; }
 
         private Bitmap Tile(int index)
         {
@@ -354,7 +357,10 @@ namespace DualScreenViewer
                 shownX += (heroX - shownX) * k;
                 shownY += (heroY - shownY) * k;
             }
+            float turn = ((facing - (float.IsNaN(shownFacing) ? facing : shownFacing)) % 360f + 540f) % 360f - 180f;
+            shownFacing = float.IsNaN(shownFacing) ? facing : shownFacing + turn * Math.Min(1f, dt * 12f);
             float scale = LiveScale(), cx = shownX + panX, cy = shownY + panY;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             using (SolidBrush sea = new SolidBrush(Color.FromArgb(46, 74, 66))) g.FillRectangle(sea, panel.ClientRectangle);
             using (SolidBrush missing = new SolidBrush(Color.FromArgb(36, 52, 50)))
             {
@@ -362,20 +368,20 @@ namespace DualScreenViewer
                     for (int col = 0; col < Columns; col++)
                     {
                         float left = (col * TileW - cx) * scale + panel.Width / 2f, top = (row * TileH - cy) * scale + panel.Height / 2f;
-                        RectangleF r = new RectangleF(left, top, TileW * scale, TileH * scale);
+                        Rectangle r = Rectangle.FromLTRB((int)Math.Floor(left), (int)Math.Floor(top), (int)Math.Ceiling(left + TileW * scale), (int)Math.Ceiling(top + TileH * scale));
                         if (r.Right < 0 || r.Left > panel.Width || r.Bottom < 0 || r.Top > panel.Height) continue;
                         Bitmap b = Tile(row * Columns + col);
-                        if (b != null) g.DrawImage(b, r); else g.FillRectangle(missing, r);
+                        if (b != null) g.DrawImage(b, r, 0, 0, b.Width, b.Height, GraphicsUnit.Pixel, seamless); else g.FillRectangle(missing, r);
                     }
             }
             float sx = (shownX - cx) * scale + panel.Width / 2f, sy = (shownY - cy) * scale + panel.Height / 2f;
             GraphicsState state = g.Save();
             g.TranslateTransform(sx, sy);
-            g.RotateTransform(-facing);
+            g.RotateTransform(-shownFacing);
             if (cursor == null && File.Exists(CursorPath())) { try { cursor = Decode(File.ReadAllBytes(CursorPath())); } catch (Exception) { } }
             if (cursor != null)
             {
-                float w = 30f, h = w * cursor.Height / cursor.Width;
+                float w = 40f, h = w * cursor.Height / cursor.Width;
                 g.DrawImage(cursor, new RectangleF(-w / 2f, -h, w, h));
             }
             else
@@ -384,7 +390,7 @@ namespace DualScreenViewer
                     g.FillPolygon(red, new[] { new PointF(0, -28), new PointF(-14, 0), new PointF(14, 0) });
             }
             g.Restore(state);
-            if (Math.Abs(heroX - shownX) > 0.3f || Math.Abs(heroY - shownY) > 0.3f) glide.Start();
+            if (Math.Abs(heroX - shownX) > 0.3f || Math.Abs(heroY - shownY) > 0.3f || Math.Abs(turn) > 0.5f) glide.Start();
             else { glide.Stop(); lastFrame = DateTime.MinValue; }
             UpdateStatus();
         }
