@@ -264,7 +264,7 @@ namespace DualScreenBridge
             {
                 stitchAt = Time.realtimeSinceStartup + 0.5f;
                 StitchTiles();
-                if (stitched && Age > 3f) LiveMapProbe.Run(GameApi.GetField(ownWorld, GameApi.Find("GUIMapWorld"), "bigMapAll") as GameObject);
+                if (LiveMapProbe.Enabled && stitched && Age > 3f) LiveMapProbe.Run(GameApi.GetField(ownWorld, GameApi.Find("GUIMapWorld"), "bigMapAll") as GameObject);
             }
             if (Age < 2f) ApplyReveal();
             if (Time.realtimeSinceStartup >= iconsAt)

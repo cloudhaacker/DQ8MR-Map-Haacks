@@ -11,6 +11,8 @@ namespace DualScreenBridge
     // MelonLoader/LiveMap/area-map.jpg. Nothing is sent to the app yet.
     internal static class LiveMapProbe
     {
+        // Proved 2026-11-28 (42/42 tiles, clean seams); off because encoding the 7168x6144 sheet stalls the game ~1.4 s.
+        public const bool Enabled = false;
         private static bool done;
 
         public static void Run(GameObject all)
