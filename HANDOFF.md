@@ -678,3 +678,7 @@ because `monodis` crashes on Assembly-CSharp. Stop-hook messages about unpushed 
 - The log line "live map: <art> hero ours x,y copy's x,y" compares our sums with the copy's own marker for the first 6 reads: the two should match.
 - App/viewer: cache town/<name>_<variant>.jpg, ask "live:td:<name>" once per session when missing; start view two thirds of the map width (townZoom, 0.5 to 5); field zoom minimum 0.08 (whole sheet).
 - Known limit: the art name is read when the copy is built, so a dungeon with several floors on one map number may keep the first floor's art until the copy is rebuilt.
+
+## CI: Robolectric downloads (2026-11-29)
+- The unit tests fetch one large android-all-instrumented jar per SDK level from Maven Central at test time (outside Gradle's cache). Maven Central started answering GitHub runners with HTTP 429, failing whole test classes and blocking the APK; a plain rerun sometimes got through. A same-run retry against Maven Central did not help (still 429).
+- Fix in build.yml: Robolectric downloads from Google's mirror (`-Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2`, forwarded to the test JVM in app/build.gradle), Maven Central only as a one-time retry; the jars are kept in the Actions cache (key `robolectric-<version>`, saved after a passing run). First run with the mirror (run 46296760554) passed on the first try.
