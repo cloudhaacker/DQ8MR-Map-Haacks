@@ -5,7 +5,7 @@ using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "DualScreenBridge", "0.6.57", "DroidDeck Dual Screen")]
+[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "DualScreenBridge", "0.6.58", "DroidDeck Dual Screen")]
 
 namespace DualScreenBridge
 {
@@ -403,6 +403,7 @@ namespace DualScreenBridge
             BridgeMod.OwnDepth = 0;
             StallProbe.Beat();
             Backdrop.Tick(BridgeMod.Client);
+            if (playerSeen) LivePosProbe.Tick();
             float frame = Time.unscaledDeltaTime;
             string phases = FrameTrace.Frame(frame, playerSeen);
             // The trace also runs without the bridge, so the field is detected here and not only in Poll.
