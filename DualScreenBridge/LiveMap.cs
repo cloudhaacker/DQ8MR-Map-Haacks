@@ -37,6 +37,7 @@ namespace DualScreenBridge
         {
             if (command == "live:on") { on = true; lastState = null; lastSeen = null; TownReset(); ChestsReset(); }
             else if (command.StartsWith("live:td:")) TownWanted(command.Substring(8));
+            else if (command.StartsWith("live:have:")) TownHave(command.Substring(10));
             else if (command == "live:off") { on = false; need.Clear(); needCursor = needPlaces = needMarks = false; }
             else if (command.StartsWith("live:need:"))
             {

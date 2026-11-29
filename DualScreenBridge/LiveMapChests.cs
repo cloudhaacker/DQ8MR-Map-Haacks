@@ -59,13 +59,10 @@ namespace DualScreenBridge
             if (!field && (state[0] != "td" || state.Length < 2 || !tdArts.TryGetValue(state[1], out art))) return;
             int mode = field ? 0 : Convert.ToInt32(GameApi.Invoke(null, GameApi.Find("guidmap"), "get_GetDQMapMode"));
             var text = new System.Text.StringBuilder(field ? "field" : art.Name).Append('\n');
-            GameObject sampleShut = null, sampleOpen = null;
             int shown = 0;
             foreach (object m in markers)
             {
                 GameObject shut = unopenedField.GetValue(m) as GameObject, open = openedField.GetValue(m) as GameObject;
-                if (sampleShut == null && shut != null) sampleShut = shut;
-                if (sampleOpen == null && open != null) sampleOpen = open;
                 bool isOpen = open != null && open.activeSelf;
                 if (!isOpen && (shut == null || !shut.activeSelf)) continue;
                 Vector3 pos = (Vector3)markerWhere.Invoke(null, new[] { m });
@@ -84,13 +81,7 @@ namespace DualScreenBridge
                 text.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "{0:0.0} {1:0.0} {2}\n", x, y, isOpen ? 1 : 0);
                 shown++;
             }
-            if (!chestMarksSent && sampleShut != null && sampleOpen != null)
-            {
-                chestMarksSent = true;
-                SendChestMark(client, 3, sampleShut);
-                SendChestMark(client, 4, sampleOpen);
-            }
-            if (markers.Count > 0) ChestArtProbe.Run(field ? "field" : "town");
+            SendChestMarks(client);
             string result = text.ToString();
             if (result == lastChests) return;
             lastChests = result;
@@ -98,15 +89,55 @@ namespace DualScreenBridge
             if (chestLogs < 8) { chestLogs++; MelonLogger.Msg("live map: " + shown + " of " + markers.Count + " chest markers shown on " + (field ? "the field" : art.Name)); }
         }
 
-        private static void SendChestMark(BridgeClient client, byte kind, GameObject icon)
+        // Our own chest pictures (ChestArt), sent once per live session as marks 5 to 8: closed, opened, closed badge, opened badge.
+        // Drawing takes about a second of CPU, so it runs once on a worker; the PNG encode (small) happens here on the main thread.
+        private static volatile byte[][] chestRgba;
+        private static byte[][] chestPng;
+        private static int chestDrawing;
+
+        private static void SendChestMarks(BridgeClient client)
         {
-            byte[] png = Composite(icon, 3f);
-            if (png == null) return;
-            byte[] payload = new byte[png.Length + 1];
-            payload[0] = kind;
-            Buffer.BlockCopy(png, 0, payload, 1, png.Length);
-            client.Enqueue(BridgeClient.TypeMark, payload);
-            MelonLogger.Msg("live map: sent the " + (kind == 3 ? "closed" : "opened") + " chest icon (" + png.Length + " bytes)");
+            if (chestMarksSent) return;
+            if (chestPng == null)
+            {
+                if (chestRgba == null)
+                {
+                    if (System.Threading.Interlocked.Exchange(ref chestDrawing, 1) == 0)
+                        System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                        {
+                            try
+                            {
+                                var all = new byte[4][];
+                                for (int i = 0; i < 4; i++) all[i] = ChestArt.Rgba(i % 2 == 1, i >= 2);
+                                chestRgba = all;
+                            }
+                            catch (Exception e) { MelonLogger.Warning("live map: drawing the chest icons failed: " + e.Message); }
+                        });
+                    return;
+                }
+                chestPng = new byte[4][];
+                int size = ChestArt.Size;
+                for (int i = 0; i < 4; i++)
+                {
+                    // ChestArt rows go top down; Unity's pixel rows go bottom up.
+                    byte[] src = chestRgba[i], flipped = new byte[src.Length];
+                    for (int y = 0; y < size; y++) Buffer.BlockCopy(src, y * size * 4, flipped, (size - 1 - y) * size * 4, size * 4);
+                    Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+                    tex.LoadRawTextureData(flipped);
+                    tex.Apply();
+                    chestPng[i] = ImageConversion.EncodeToPNG(tex);
+                    UnityEngine.Object.Destroy(tex);
+                }
+            }
+            chestMarksSent = true;
+            for (int i = 0; i < 4; i++)
+            {
+                byte[] payload = new byte[chestPng[i].Length + 1];
+                payload[0] = (byte)(5 + i);
+                Buffer.BlockCopy(chestPng[i], 0, payload, 1, chestPng[i].Length);
+                client.Enqueue(BridgeClient.TypeMark, payload);
+            }
+            MelonLogger.Msg("live map: sent the four chest icons (" + (chestPng[0].Length + chestPng[1].Length + chestPng[2].Length + chestPng[3].Length) + " bytes)");
         }
 
         // The same sums as the hero's spot (GUIMapTownAndDungeon.SetCursorTown/SetCursorDungeon) for a chest's position.

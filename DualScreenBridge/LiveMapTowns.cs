@@ -17,6 +17,9 @@ namespace DualScreenBridge
         private static readonly Dictionary<string, TdArt> tdArts = new Dictionary<string, TdArt>();
         private static readonly Dictionary<int, string> tdMaps = new Dictionary<int, string>();
         private static readonly HashSet<string> tdSent = new HashSet<string>();
+        // Town art the app says it keeps, with its picture size ("live:have:name=WxH,..."); a different size (an older, blurrier
+        // copy) is photographed again.
+        private static readonly Dictionary<string, int> tdHave = new Dictionary<string, int>(), tdHaveH = new Dictionary<string, int>();
         private static bool starSent;
         private static Camera conv;
         private static MethodInfoCache cpp;
@@ -39,10 +42,25 @@ namespace DualScreenBridge
             capDone = null;
         }
 
+        private static void TownHave(string list)
+        {
+            tdHave.Clear(); tdHaveH.Clear();
+            foreach (string item in list.Split(','))
+            {
+                int eq = item.LastIndexOf('='), x = item.LastIndexOf('x');
+                int w, h;
+                if (eq <= 0 || x <= eq || !int.TryParse(item.Substring(eq + 1, x - eq - 1), out w) || !int.TryParse(item.Substring(x + 1), out h)) continue;
+                string name = item.Substring(0, eq);
+                tdHave[name] = w; tdHaveH[name] = h;
+            }
+            MelonLogger.Msg("live map: the app keeps " + tdHave.Count + " town and dungeon pictures");
+        }
+
         // The app has no copy of this art (a new phone, cleared data): photograph it again next time it shows.
         private static void TownWanted(string name)
         {
             tdSent.Remove(name);
+            tdHave.Remove(name);
             capDone = null;
             MelonLogger.Msg("live map: app asks for the town art " + name);
         }
@@ -179,21 +197,52 @@ namespace DualScreenBridge
                 return;
             }
             tdSent.Add(capArt.Name);
-            Transform starIcon = capIcons.Find("icon_star");
             EndCapture();
-            if (!starSent && starIcon != null)
+        }
+
+        // The interior star, once per live session, from the first town or dungeon copy measured (photographed or not).
+        private static void SendStar(BridgeClient client)
+        {
+            if (starSent || capIcons == null) return;
+            Transform starIcon = capIcons.Find("icon_star");
+            if (starIcon == null) return;
+            byte[] png = Composite(starIcon.gameObject, StarPixels(starIcon));
+            if (png == null) return;
+            starSent = true;
+            byte[] payload = new byte[png.Length + 1];
+            payload[0] = 2;
+            Buffer.BlockCopy(png, 0, payload, 1, png.Length);
+            client.Enqueue(BridgeClient.TypeMark, payload);
+            MelonLogger.Msg("live map: sent the interior star (" + png.Length + " bytes)");
+        }
+
+        // The star is drawn at the arrow picture's pixels per menu unit, so the app can draw both at one scale and the star keeps the
+        // size it has next to the arrow on the game's own town map (the app draws the arrow 40 dp wide and the star 40 dp times
+        // star width over arrow width). Falls back to 3 pixels per unit if the town map has no arrow to measure.
+        private static float StarPixels(Transform star)
+        {
+            try
             {
-                byte[] png = Composite(starIcon.gameObject, 3f);
-                if (png != null)
+                Transform arrow = capIcons != null ? capIcons.Find("icon_cursor/map_cursor") : null;
+                Component widget = arrow != null ? arrow.GetComponent(GameApi.Find("UIWidget")) : null;
+                Texture tex; Rect uv; string kind;
+                if (widget != null && LiveMapProbe.Source(arrow, out tex, out uv, out kind))
                 {
-                    starSent = true;
-                    byte[] payload = new byte[png.Length + 1];
-                    payload[0] = 2;
-                    Buffer.BlockCopy(png, 0, payload, 1, png.Length);
-                    client.Enqueue(BridgeClient.TypeMark, payload);
-                    MelonLogger.Msg("live map: sent the interior star (" + png.Length + " bytes)");
+                    Vector2 rel = (Vector2)GameApi.Invoke(widget, null, "get_relativeSize");
+                    float units = rel.x * arrow.lossyScale.x / star.lossyScale.x;
+                    int pngWidth = Mathf.Max(8, Mathf.RoundToInt(uv.width * tex.width));
+                    if (units > 0.5f)
+                    {
+                        float px = Mathf.Clamp(pngWidth / units, 1f, 12f);
+                        MelonLogger.Msg(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                            "live map: arrow is {0:0.0} units ({1} px picture), star drawn at {2:0.00} px per unit", units, pngWidth, px));
+                        return px;
+                    }
                 }
             }
+            catch (Exception e) { MelonLogger.Msg("live map: could not measure the arrow: " + e.Message); }
+            MelonLogger.Msg("live map: no arrow to measure; star drawn at 3 px per unit");
+            return 3f;
         }
 
         private static void StartCapture(BridgeClient client, GameObject root)
@@ -234,6 +283,13 @@ namespace DualScreenBridge
             tdChecks = 0;
             MelonLogger.Msg(string.Format("live map: map {0} art {1} ({2} {3}x{4}) rect {5:0},{6:0} to {7:0},{8:0}, picture {9}x{10}, root scale {11}",
                 map, name, tex.name, tex.width, tex.height, art.L, art.T, art.R, art.B, w, h, root.transform.lossyScale.x));
+            SendStar(client);
+            int haveW, haveH;
+            if (tdHave.TryGetValue(name, out haveW) && tdHaveH.TryGetValue(name, out haveH) && haveW == w && haveH == h)
+            {
+                tdSent.Add(name);
+                MelonLogger.Msg("live map: the app already has " + name + " at this size; not photographed");
+            }
             if (tdSent.Contains(name)) return;
 
             // First picture: the map with its icons, without the hero marker or anything of the window around it.

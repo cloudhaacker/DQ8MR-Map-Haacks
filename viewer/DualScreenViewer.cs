@@ -2,7 +2,7 @@
 // It listens where the app listens (127.0.0.1:47200) and speaks the same protocol: [4-byte big-endian length][1-byte type][payload].
 // Mod -> viewer: 1 JPEG map picture, 2 status text, 4 idle ("boot" or "place:<name>"), 5 JPEG backdrop,
 // 6 live state ("field x y facing" or "off"), 7 field tile (row, column, JPEG), 8 hero cursor PNG,
-// 9 field places ("mapNo kind x y" lines), 10 shown place map numbers (comma list), 11 mark (kind byte, PNG; 2 = interior star),
+// 9 field places ("mapNo kind x y" lines), 10 shown place map numbers (comma list), 11 mark (kind byte, PNG; 0/1 place dots, 2 interior star, 5-8 chests),
 // 12 town art ("name variant\n" then JPEG), 13 chests (sheet line, then "x y opened" lines). Live state for towns: "td name x y facing arrow|star". Viewer -> mod: 3 UTF-8 command.
 using System;
 using System.Collections.Generic;
@@ -58,7 +58,7 @@ namespace DualScreenViewer
         private readonly Dictionary<int, Bitmap> tiles = new Dictionary<int, Bitmap>();
         private readonly List<float[]> places = new List<float[]>();
         private readonly HashSet<int> seen = new HashSet<int>();
-        private readonly Bitmap[] marks = new Bitmap[5];
+        private readonly Bitmap[] marks = new Bitmap[9];
         private string chestSheet;
         private readonly List<float[]> chests = new List<float[]>();
         private readonly LinkedList<int> tileOrder = new LinkedList<int>();
@@ -241,7 +241,34 @@ namespace DualScreenViewer
             List<string> missing = new List<string>();
             for (int i = 0; i < Columns * Rows; i++) if (!File.Exists(TilePath(i))) missing.Add(i.ToString(CultureInfo.InvariantCulture));
             string extras = (File.Exists(CursorPath()) ? "" : ";cursor") + ";places" + (File.Exists(MarkPath(0)) && File.Exists(MarkPath(1)) ? "" : ";marks");
-            return new[] { "live:on", "live:need:" + string.Join(",", missing.ToArray()) + extras };
+            return new[] { "live:on", "live:need:" + string.Join(",", missing.ToArray()) + extras, "live:have:" + TownsKept() };
+        }
+
+        // Town and dungeon art kept here (both variants) as "name=WxH" items, so the mod photographs only what is missing or kept
+        // at another size. File names are the art name with '/' made '_', which the mod's names (last path part) never contain.
+        private string TownsKept()
+        {
+            List<string> kept = new List<string>();
+            try
+            {
+                foreach (string file in Directory.GetFiles(Path.Combine(dataDir, "town"), "*_0.jpg"))
+                {
+                    string name = Path.GetFileName(file);
+                    name = name.Substring(0, name.Length - "_0.jpg".Length);
+                    if (!File.Exists(TownPath(name, 1))) continue;
+                    using (FileStream fs = File.OpenRead(file))
+                    using (Image image = Image.FromStream(fs, false, false))
+                        kept.Add(name + "=" + image.Width + "x" + image.Height);
+                }
+            }
+            catch (Exception) { }
+            return string.Join(",", kept.ToArray());
+        }
+
+        private Bitmap Mark(int kind)
+        {
+            if (marks[kind] == null && File.Exists(MarkPath(kind))) { try { marks[kind] = Decode(File.ReadAllBytes(MarkPath(kind))); } catch (Exception) { } }
+            return marks[kind];
         }
 
         private static Bitmap Decode(byte[] bytes)
@@ -319,7 +346,7 @@ namespace DualScreenViewer
                         foreach (string n in Encoding.UTF8.GetString(payload).Split(',')) { int v; if (int.TryParse(n, out v)) seen.Add(v); }
                         break;
                     case 11:
-                        if (payload.Length > 1 && payload[0] < 5)
+                        if (payload.Length > 1 && payload[0] < marks.Length)
                         {
                             byte[] png = new byte[payload.Length - 1];
                             Buffer.BlockCopy(payload, 1, png, 0, png.Length);
@@ -497,16 +524,20 @@ namespace DualScreenViewer
             }
             if (chestSheet == (liveTown ?? "field"))
             {
-                float cs = chestBadge ? 24f : 26f;
-                foreach (float[] c in chests) DrawChest(g, ox + c[0] * scale, oy + c[1] * scale, cs, c[2] > 0f, chestBadge);
+                // The mod draws the chests (marks 5 closed, 6 opened; 7 and 8 in a badge), each picture 32 px here.
+                Bitmap shut = Mark(chestBadge ? 7 : 5), open = Mark(chestBadge ? 8 : 6) ?? shut;
+                if (shut != null)
+                    foreach (float[] c in chests)
+                        g.DrawImage(c[2] > 0f ? open : shut, new RectangleF(ox + c[0] * scale - 16f, oy + c[1] * scale - 16f, 32f, 32f));
             }
             float sx = ox + shownX * scale, sy = oy + shownY * scale;
             if (liveTown != null && heroStar)
             {
-                if (marks[2] == null && File.Exists(MarkPath(2))) { try { marks[2] = Decode(File.ReadAllBytes(MarkPath(2))); } catch (Exception) { } }
-                if (marks[2] != null)
+                if (Mark(2) != null)
                 {
-                    float w = 44f, h = w * marks[2].Height / marks[2].Width;
+                    // Drawn at the arrow picture's scale by the mod: 40 px times star width over arrow width keeps their in-game sizes.
+                    if (cursor == null && File.Exists(CursorPath())) { try { cursor = Decode(File.ReadAllBytes(CursorPath())); } catch (Exception) { } }
+                    float w = 40f * (cursor != null ? (float)marks[2].Width / cursor.Width : 1f), h = w * marks[2].Height / marks[2].Width;
                     g.DrawImage(marks[2], new RectangleF(sx - w / 2f, sy - h / 2f, w, h));
                     if (Math.Abs(heroX - shownX) > 0.3f || Math.Abs(heroY - shownY) > 0.3f) glide.Start(); else { glide.Stop(); lastFrame = DateTime.MinValue; }
                     UpdateStatus();
@@ -531,87 +562,6 @@ namespace DualScreenViewer
             if (Math.Abs(heroX - shownX) > 0.3f || Math.Abs(heroY - shownY) > 0.3f || Math.Abs(turn) > 0.5f) glide.Start();
             else { glide.Stop(); lastFrame = DateTime.MinValue; }
             UpdateStatus();
-        }
-
-        // The chest marker, drawn in a 32-unit box like the app's ChestIcon: a wooden chest with gold bands, or opened (lid up, grey, faded);
-        // badge puts it in a navy, gold-rimmed tile like the town map's shop icons.
-        private static void DrawChest(Graphics g, float x, float y, float size, bool opened, bool badge)
-        {
-            int a = opened ? 150 : 255;
-            Func<int, int, int, Color> C = (r, gr, b) => Color.FromArgb(a, r, gr, b);
-            GraphicsState state = g.Save();
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TranslateTransform(x, y);
-            g.ScaleTransform(size / 32f, size / 32f);
-            if (badge)
-            {
-                using (GraphicsPath tile = RoundRect(-16f, -16f, 32f, 32f, 4f))
-                {
-                    using (SolidBrush b = new SolidBrush(opened ? C(68, 68, 63) : C(31, 42, 92))) g.FillPath(b, tile);
-                    using (Pen p = new Pen(opened ? C(136, 135, 128) : C(217, 174, 66), 2.2f)) g.DrawPath(p, tile);
-                }
-                g.TranslateTransform(0f, 1.5f);
-                g.ScaleTransform(0.66f, 0.66f);
-            }
-            if (!opened)
-            {
-                using (GraphicsPath lid = new GraphicsPath())
-                {
-                    lid.AddLine(-14f, -2f, -14f, -8f);
-                    lid.AddBezier(-14f, -8f, -4.67f, -14f, 4.67f, -14f, 14f, -8f);
-                    lid.AddLine(14f, -8f, 14f, -2f);
-                    lid.CloseFigure();
-                    using (SolidBrush b = new SolidBrush(C(160, 105, 47))) g.FillPath(b, lid);
-                    using (Pen p = new Pen(C(59, 36, 16), 1.2f)) g.DrawPath(p, lid);
-                }
-                Box(g, -14f, -2f, 28f, 14f, C(138, 90, 43), C(59, 36, 16), 1.2f);
-                Box(g, -14f, -3.5f, 28f, 3f, C(217, 174, 66), C(59, 36, 16), 0.6f);
-                Box(g, -10f, -12f, 3f, 24f, C(217, 174, 66), C(59, 36, 16), 0.5f);
-                Box(g, 7f, -12f, 3f, 24f, C(217, 174, 66), C(59, 36, 16), 0.5f);
-                Box(g, -3f, -5f, 6f, 7f, C(240, 207, 99), C(59, 36, 16), 0.8f);
-            }
-            else
-            {
-                using (GraphicsPath lid = new GraphicsPath())
-                {
-                    lid.AddLine(-14f, -2f, -12f, -15f);
-                    lid.AddBezier(-12f, -15f, -4f, -18.33f, 4f, -18.33f, 12f, -15f);
-                    lid.AddLine(12f, -15f, 14f, -2f);
-                    lid.CloseFigure();
-                    using (SolidBrush b = new SolidBrush(C(92, 90, 85))) g.FillPath(b, lid);
-                    using (Pen p = new Pen(C(44, 44, 42), 1.2f)) g.DrawPath(p, lid);
-                }
-                using (GraphicsPath inside = new GraphicsPath())
-                {
-                    inside.AddLine(-12f, -3f, -10.5f, -12f);
-                    inside.AddBezier(-10.5f, -12f, -3.5f, -14.67f, 3.5f, -14.67f, 10.5f, -12f);
-                    inside.AddLine(10.5f, -12f, 12f, -3f);
-                    inside.CloseFigure();
-                    using (SolidBrush b = new SolidBrush(C(44, 44, 42))) g.FillPath(b, inside);
-                }
-                Box(g, -14f, -2f, 28f, 14f, C(136, 135, 128), C(44, 44, 42), 1.2f);
-                Box(g, -14f, -2f, 28f, 3f, C(180, 178, 169), C(44, 44, 42), 0.6f);
-                Box(g, -10f, -2f, 3f, 14f, C(180, 178, 169), C(44, 44, 42), 0.5f);
-                Box(g, 7f, -2f, 3f, 14f, C(180, 178, 169), C(44, 44, 42), 0.5f);
-            }
-            g.Restore(state);
-        }
-
-        private static void Box(Graphics g, float x, float y, float w, float h, Color fill, Color edge, float width)
-        {
-            using (SolidBrush b = new SolidBrush(fill)) g.FillRectangle(b, x, y, w, h);
-            using (Pen p = new Pen(edge, width)) g.DrawRectangle(p, x, y, w, h);
-        }
-
-        private static GraphicsPath RoundRect(float x, float y, float w, float h, float r)
-        {
-            GraphicsPath p = new GraphicsPath();
-            p.AddArc(x, y, 2 * r, 2 * r, 180, 90);
-            p.AddArc(x + w - 2 * r, y, 2 * r, 2 * r, 270, 90);
-            p.AddArc(x + w - 2 * r, y + h - 2 * r, 2 * r, 2 * r, 0, 90);
-            p.AddArc(x, y + h - 2 * r, 2 * r, 2 * r, 90, 90);
-            p.CloseFigure();
-            return p;
         }
 
         // ---- Mouse ----
