@@ -20,6 +20,11 @@ namespace DualScreenBridge
         public const int TypeLive = 6;
         public const int TypeTile = 7;
         public const int TypeCursor = 8;
+        // 9 = UTF-8 field places, one per line "mapNo kind x y" (kind 0 town, 1 dungeon; sheet pixels); 10 = UTF-8 comma list of
+        // the place map numbers whose dot the game would show now; 11 = place dot art (kind byte, PNG).
+        public const int TypePlaces = 9;
+        public const int TypeSeen = 10;
+        public const int TypeMark = 11;
 
         private readonly object gate = new object();
         private readonly Queue<string> commands = new Queue<string>();

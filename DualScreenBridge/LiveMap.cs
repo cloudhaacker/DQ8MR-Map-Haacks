@@ -18,7 +18,10 @@ namespace DualScreenBridge
 
         private static bool on;
         private static readonly Queue<int> need = new Queue<int>();
-        private static bool needCursor;
+        private static bool needCursor, needPlaces, needMarks;
+        private static List<int> placeMaps;
+        private static float nextSeen;
+        private static string lastSeen;
         private static float nextSend, nextTile;
         private static string lastState;
         private static int lastMap = int.MinValue;
@@ -30,19 +33,21 @@ namespace DualScreenBridge
 
         public static void Command(string command)
         {
-            if (command == "live:on") { on = true; lastState = null; }
-            else if (command == "live:off") { on = false; need.Clear(); needCursor = false; }
+            if (command == "live:on") { on = true; lastState = null; lastSeen = null; }
+            else if (command == "live:off") { on = false; need.Clear(); needCursor = needPlaces = needMarks = false; }
             else if (command.StartsWith("live:need:"))
             {
                 need.Clear();
                 string rest = command.Substring(10);
                 needCursor = rest.Contains("cursor");
+                needPlaces = rest.Contains("places");
+                needMarks = rest.Contains("marks");
                 foreach (string part in rest.Split(',', ';'))
                 {
                     int index;
                     if (int.TryParse(part, out index) && index >= 0 && index < 42) need.Enqueue(index);
                 }
-                MelonLogger.Msg("live map: app needs " + need.Count + " tiles" + (needCursor ? " and the cursor" : ""));
+                MelonLogger.Msg("live map: app needs " + need.Count + " tiles" + (needCursor ? ", the cursor" : "") + (needPlaces ? ", the places" : "") + (needMarks ? ", the place dots" : ""));
             }
         }
 
@@ -58,7 +63,13 @@ namespace DualScreenBridge
                     string state = State();
                     if (state != lastState) { lastState = state; client.SetLive(state); }
                 }
-                if ((need.Count > 0 || needCursor) && now >= nextTile && encoding == 0)
+                if (now >= nextSeen)
+                {
+                    nextSeen = now + 1f;
+                    string seen = Seen();
+                    if (seen != null && seen != lastSeen) { lastSeen = seen; client.Enqueue(BridgeClient.TypeSeen, System.Text.Encoding.UTF8.GetBytes(seen)); }
+                }
+                if ((need.Count > 0 || needCursor || needPlaces || needMarks) && now >= nextTile && encoding == 0)
                 {
                     nextTile = now + 0.15f;
                     SendArt(client);
@@ -92,6 +103,28 @@ namespace DualScreenBridge
         {
             GameObject all = BridgeMod.Map.LiveTiles;
             if (all == null) return;
+            if (needPlaces)
+            {
+                needPlaces = false;
+                string places = Places();
+                if (places != null) { client.Enqueue(BridgeClient.TypePlaces, System.Text.Encoding.UTF8.GetBytes(places)); lastSeen = null; }
+                return;
+            }
+            if (needMarks)
+            {
+                needMarks = false;
+                for (int kind = 0; kind < 2; kind++)
+                {
+                    byte[] png = Mark(kind);
+                    if (png == null) continue;
+                    byte[] payload = new byte[png.Length + 1];
+                    payload[0] = (byte)kind;
+                    Buffer.BlockCopy(png, 0, payload, 1, png.Length);
+                    client.Enqueue(BridgeClient.TypeMark, payload);
+                    MelonLogger.Msg("live map: sent the " + (kind == 0 ? "town" : "dungeon") + " dot (" + png.Length + " bytes)");
+                }
+                return;
+            }
             if (needCursor)
             {
                 needCursor = false;
@@ -102,8 +135,8 @@ namespace DualScreenBridge
             int index = need.Peek();
             int row = index / 7, col = index % 7;
             Transform tile = all.transform.Find(string.Format("Sprite ({0}{1:D2})", (char)(97 + row), col));
-            Texture tex; Rect uv; string kind;
-            if (tile == null || !LiveMapProbe.Source(tile, out tex, out uv, out kind)) { need.Dequeue(); return; }
+            Texture tex; Rect uv; string tileKind;
+            if (tile == null || !LiveMapProbe.Source(tile, out tex, out uv, out tileKind)) { need.Dequeue(); return; }
             need.Dequeue();
             int w = (int)TileW, h = (int)TileH;
             byte[] raw = Grab(tex, uv, w, h, TextureFormat.RGB24);
@@ -146,6 +179,111 @@ namespace DualScreenBridge
                 RenderTexture.ReleaseTemporary(rt);
                 UnityEngine.Object.Destroy(read);
             }
+        }
+
+        // Field place dots (GUIMapWorld.mBigMapIcon). SetLocalMapPos puts bigMapIcon at -hero map units x 1.5 with scale 1.5, so a
+        // dot's position inside bigMapIcon is in plain map units (512x448 per tile, y up); our sheet is 2 pixels per map unit, y down.
+        private static string Places()
+        {
+            GameObject layer = BridgeMod.Map.LiveIcons;
+            Array icons = BridgeMod.Map.LivePlaceIcons;
+            if (layer == null || icons == null) return null;
+            var text = new System.Text.StringBuilder();
+            placeMaps = new List<int>();
+            int count = 0;
+            foreach (object icon in icons)
+            {
+                if (icon == null) continue;
+                GameObject go = GameApi.GetField(icon, null, "gameObject") as GameObject;
+                if (go == null) continue;
+                int mapNo = Convert.ToInt32(GameApi.GetField(icon, null, "mapNo"));
+                Transform dot = go.transform.Find("tenmetu") ?? go.transform;
+                Vector3 p = layer.transform.InverseTransformPoint(dot.position);
+                int kind = go.name.Contains("Red") ? 1 : 0;
+                text.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "{0} {1} {2:0.0} {3:0.0}\n", mapNo, kind, p.x * 2f, -p.y * 2f);
+                placeMaps.Add(mapNo);
+                if (count++ < 3) MelonLogger.Msg(string.Format("live map: place {0} ({1}) at sheet {2:0},{3:0}", go.name, mapNo, p.x * 2f, -p.y * 2f));
+            }
+            MelonLogger.Msg("live map: sent " + count + " places");
+            return text.ToString();
+        }
+
+        // The places whose dot the game shows (GUIMapWorld.SetFieldIconPos): listed world places only once visited, others always.
+        private static string Seen()
+        {
+            if (placeMaps == null) return null;
+            HashSet<int> listed = HeadlessMap.WorldPlaces();
+            object save = GameApi.Invoke(null, GameApi.Find("dq_main"), "get_SaveData");
+            if (listed == null || save == null) return null;
+            var shown = new List<string>();
+            foreach (int mapNo in placeMaps)
+                if (!listed.Contains(mapNo) || Convert.ToBoolean(GameApi.Invoke(save, null, "GetVisitMap", mapNo)))
+                    shown.Add(mapNo.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            return string.Join(",", shown.ToArray());
+        }
+
+        // One dot picture per kind: every sprite of the first such place (blinking dot and its highlight), placed and tinted as in the game.
+        private static byte[] Mark(int kind)
+        {
+            Array icons = BridgeMod.Map.LivePlaceIcons;
+            Type sprite = GameApi.Find("UISprite");
+            if (icons == null || sprite == null) return null;
+            foreach (object icon in icons)
+            {
+                GameObject go = icon != null ? GameApi.GetField(icon, null, "gameObject") as GameObject : null;
+                if (go == null || (go.name.Contains("Red") ? 1 : 0) != kind) continue;
+                Component[] parts = go.GetComponentsInChildren(sprite, true);
+                if (parts.Length == 0) continue;
+                const float px = 3f;
+                var rects = new List<Rect>();
+                Rect bounds = new Rect();
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    Transform t = parts[i].transform;
+                    Vector3 c = go.transform.InverseTransformPoint(t.position);
+                    Vector2 rel = (Vector2)GameApi.Invoke(parts[i], null, "get_relativeSize");
+                    Vector3 scale = new Vector3(t.lossyScale.x / go.transform.lossyScale.x, t.lossyScale.y / go.transform.lossyScale.y, 1f);
+                    Rect r = new Rect((c.x - scale.x * rel.x / 2f) * px, (c.y - scale.y * rel.y / 2f) * px, scale.x * rel.x * px, scale.y * rel.y * px);
+                    rects.Add(r);
+                    bounds = i == 0 ? r : Rect.MinMaxRect(Mathf.Min(bounds.xMin, r.xMin), Mathf.Min(bounds.yMin, r.yMin), Mathf.Max(bounds.xMax, r.xMax), Mathf.Max(bounds.yMax, r.yMax));
+                }
+                int w = Mathf.Max(4, Mathf.CeilToInt(bounds.width)), h = Mathf.Max(4, Mathf.CeilToInt(bounds.height));
+                Color32[] result = new Color32[w * h];
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    Texture tex; Rect uv; string kindName;
+                    if (!LiveMapProbe.Source(parts[i].transform, out tex, out uv, out kindName)) continue;
+                    int pw = Mathf.Max(1, Mathf.RoundToInt(rects[i].width)), ph = Mathf.Max(1, Mathf.RoundToInt(rects[i].height));
+                    int ox = Mathf.RoundToInt(rects[i].xMin - bounds.xMin), oy = Mathf.RoundToInt(rects[i].yMin - bounds.yMin);
+                    Color tint = Color.white;
+                    System.Reflection.PropertyInfo prop = parts[i].GetType().GetProperty("color");
+                    if (prop != null && prop.PropertyType == typeof(Color)) tint = (Color)prop.GetValue(parts[i], null);
+                    Texture2D t2 = new Texture2D(pw, ph, TextureFormat.RGBA32, false);
+                    t2.LoadRawTextureData(Grab(tex, uv, pw, ph, TextureFormat.RGBA32));
+                    Color32[] src = t2.GetPixels32();
+                    UnityEngine.Object.Destroy(t2);
+                    for (int y = 0; y < ph; y++)
+                        for (int x = 0; x < pw; x++)
+                        {
+                            int dx = ox + x, dy = oy + y;
+                            if (dx < 0 || dy < 0 || dx >= w || dy >= h) continue;
+                            Color s = src[y * pw + x];
+                            s *= tint;
+                            Color d = result[dy * w + dx];
+                            float a = s.a + d.a * (1f - s.a);
+                            Color o = a > 0f ? (s * s.a + d * d.a * (1f - s.a)) / a : Color.clear;
+                            o.a = a;
+                            result[dy * w + dx] = o;
+                        }
+                }
+                Texture2D png = new Texture2D(w, h, TextureFormat.RGBA32, false);
+                png.SetPixels32(result);
+                png.Apply();
+                byte[] bytes = ImageConversion.EncodeToPNG(png);
+                UnityEngine.Object.Destroy(png);
+                return bytes;
+            }
+            return null;
         }
 
         // The game's red hero arrow: map_cursor_base under map_cursor, each tinted with its widget colour, as one PNG.

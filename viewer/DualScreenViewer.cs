@@ -1,7 +1,8 @@
 // DualScreenViewer: a Windows stand-in for DroidDeck's bottom screen, for trying DualScreenBridge with the game on a PC.
 // It listens where the app listens (127.0.0.1:47200) and speaks the same protocol: [4-byte big-endian length][1-byte type][payload].
 // Mod -> viewer: 1 JPEG map picture, 2 status text, 4 idle ("boot" or "place:<name>"), 5 JPEG backdrop,
-// 6 live state ("field x y facing" or "off"), 7 field tile (row, column, JPEG), 8 hero cursor PNG. Viewer -> mod: 3 UTF-8 command.
+// 6 live state ("field x y facing" or "off"), 7 field tile (row, column, JPEG), 8 hero cursor PNG,
+// 9 field places ("mapNo kind x y" lines), 10 shown place map numbers (comma list), 11 place dot (kind byte, PNG). Viewer -> mod: 3 UTF-8 command.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -49,6 +50,9 @@ namespace DualScreenViewer
         // Tile edges sample their own pixels instead of the background, so neighbouring tiles join without lines.
         private readonly System.Drawing.Imaging.ImageAttributes seamless = new System.Drawing.Imaging.ImageAttributes();
         private readonly Dictionary<int, Bitmap> tiles = new Dictionary<int, Bitmap>();
+        private readonly List<float[]> places = new List<float[]>();
+        private readonly HashSet<int> seen = new HashSet<int>();
+        private readonly Bitmap[] marks = new Bitmap[2];
         private readonly LinkedList<int> tileOrder = new LinkedList<int>();
         private Point dragFrom;
         private bool dragging;
@@ -78,7 +82,7 @@ namespace DualScreenViewer
             area.Text = "Area"; world.Text = "World"; icons.Text = "Icons"; live.Text = "Live";
             area.Click += delegate { areaView = true; Send("view:area"); panel.Invalidate(); };
             world.Click += delegate { areaView = false; Send("view:world"); panel.Invalidate(); };
-            icons.Click += delegate { iconsHidden = !iconsHidden; Send(iconsHidden ? "icons:0" : "icons:1"); SaveSettings(); UpdateButtons(); };
+            icons.Click += delegate { iconsHidden = !iconsHidden; Send(iconsHidden ? "icons:0" : "icons:1"); SaveSettings(); UpdateButtons(); panel.Invalidate(); };
             live.Click += delegate { liveOn = !liveOn; foreach (string c in LiveCommands()) Send(c); SaveSettings(); UpdateButtons(); panel.Invalidate(); };
 
             status.Dock = DockStyle.Bottom;
@@ -217,13 +221,15 @@ namespace DualScreenViewer
 
         private string TilePath(int index) { return Path.Combine(Path.Combine(dataDir, "field"), index + ".jpg"); }
         private string CursorPath() { return Path.Combine(Path.Combine(dataDir, "field"), "cursor.png"); }
+        private string MarkPath(int kind) { return Path.Combine(Path.Combine(dataDir, "field"), "mark" + kind + ".png"); }
 
         private IEnumerable<string> LiveCommands()
         {
             if (!liveOn) return new[] { "live:off" };
             List<string> missing = new List<string>();
             for (int i = 0; i < Columns * Rows; i++) if (!File.Exists(TilePath(i))) missing.Add(i.ToString(CultureInfo.InvariantCulture));
-            return new[] { "live:on", "live:need:" + string.Join(",", missing.ToArray()) + (File.Exists(CursorPath()) ? "" : ";cursor") };
+            string extras = (File.Exists(CursorPath()) ? "" : ";cursor") + ";places" + (File.Exists(MarkPath(0)) && File.Exists(MarkPath(1)) ? "" : ";marks");
+            return new[] { "live:on", "live:need:" + string.Join(",", missing.ToArray()) + extras };
         }
 
         private static Bitmap Decode(byte[] bytes)
@@ -274,6 +280,30 @@ namespace DualScreenViewer
                             File.WriteAllBytes(TilePath(index), jpg);
                             Bitmap old;
                             if (tiles.TryGetValue(index, out old)) { old.Dispose(); tiles.Remove(index); tileOrder.Remove(index); }
+                        }
+                        break;
+                    case 9:
+                        places.Clear();
+                        foreach (string line in Encoding.UTF8.GetString(payload).Split('\n'))
+                        {
+                            string[] p = line.Trim().Split(' ');
+                            float m, k, x, y;
+                            if (p.Length >= 4 && float.TryParse(p[0], NumberStyles.Float, CultureInfo.InvariantCulture, out m) && float.TryParse(p[1], NumberStyles.Float, CultureInfo.InvariantCulture, out k)
+                                && float.TryParse(p[2], NumberStyles.Float, CultureInfo.InvariantCulture, out x) && float.TryParse(p[3], NumberStyles.Float, CultureInfo.InvariantCulture, out y))
+                                places.Add(new[] { m, k, x, y });
+                        }
+                        break;
+                    case 10:
+                        seen.Clear();
+                        foreach (string n in Encoding.UTF8.GetString(payload).Split(',')) { int v; if (int.TryParse(n, out v)) seen.Add(v); }
+                        break;
+                    case 11:
+                        if (payload.Length > 1 && payload[0] < 2)
+                        {
+                            byte[] png = new byte[payload.Length - 1];
+                            Buffer.BlockCopy(payload, 1, png, 0, png.Length);
+                            File.WriteAllBytes(MarkPath(payload[0]), png);
+                            Swap(ref marks[payload[0]], Decode(png));
                         }
                         break;
                     case 8:
@@ -373,6 +403,19 @@ namespace DualScreenViewer
                         Bitmap b = Tile(row * Columns + col);
                         if (b != null) g.DrawImage(b, r, 0, 0, b.Width, b.Height, GraphicsUnit.Pixel, seamless); else g.FillRectangle(missing, r);
                     }
+            }
+            if (!iconsHidden)
+            {
+                foreach (float[] p in places)
+                {
+                    int kind = (int)p[1];
+                    if (!seen.Contains((int)p[0]) || kind < 0 || kind > 1) continue;
+                    if (marks[kind] == null && File.Exists(MarkPath(kind))) { try { marks[kind] = Decode(File.ReadAllBytes(MarkPath(kind))); } catch (Exception) { } }
+                    Bitmap m = marks[kind];
+                    if (m == null) continue;
+                    float w = 20f, h = w * m.Height / m.Width;
+                    g.DrawImage(m, new RectangleF((p[2] - cx) * scale + panel.Width / 2f - w / 2f, (p[3] - cy) * scale + panel.Height / 2f - h / 2f, w, h));
+                }
             }
             float sx = (shownX - cx) * scale + panel.Width / 2f, sy = (shownY - cy) * scale + panel.Height / 2f;
             GraphicsState state = g.Save();

@@ -351,6 +351,7 @@ namespace DualScreenBridge
         // For LiveMap: the field map's tile parent and icon parent of the current GUIMapWorld copy (area or world view), or null.
         public GameObject LiveTiles { get { return ownWorld != null ? GameApi.GetField(ownWorld, GameApi.Find("GUIMapWorld"), "bigMapAll") as GameObject : null; } }
         public GameObject LiveIcons { get { return ownWorld != null ? GameApi.GetField(ownWorld, GameApi.Find("GUIMapWorld"), "bigMapIcon") as GameObject : null; } }
+        public Array LivePlaceIcons { get { return ownWorld != null ? GameApi.GetField(ownWorld, GameApi.Find("GUIMapWorld"), "mBigMapIcon") as Array : null; } }
 
         private static System.Collections.Generic.HashSet<int> worldPlaces;
         private static bool revealFailed;
@@ -359,7 +360,7 @@ namespace DualScreenBridge
         private int revealLogs;
 
         // Map numbers the game lists as world map places (same filter as guidmap.SetSaveWorldPoint: flag above 0 and a known map name).
-        private static System.Collections.Generic.HashSet<int> WorldPlaces()
+        internal static System.Collections.Generic.HashSet<int> WorldPlaces()
         {
             if (worldPlaces != null) return worldPlaces;
             Type guid = GameApi.Find("guidmap"), info = GameApi.Find("dq_mapinfo");
