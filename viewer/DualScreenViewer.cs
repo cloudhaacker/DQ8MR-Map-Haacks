@@ -453,12 +453,15 @@ namespace DualScreenViewer
             float turn = ((facing - (float.IsNaN(shownFacing) ? facing : shownFacing)) % 360f + 540f) % 360f - 180f;
             shownFacing = float.IsNaN(shownFacing) ? facing : shownFacing + turn * Math.Min(1f, dt * 12f);
             float scale = LiveScale(), cx = shownX + panX, cy = shownY + panY;
+            // Tiles are drawn on whole pixels (no seams), so the whole view is snapped to a whole-pixel origin too;
+            // otherwise the tiles and the dots round differently each frame and the dots jiggle while the view glides.
+            float ox = (float)Math.Round(panel.Width / 2f - cx * scale), oy = (float)Math.Round(panel.Height / 2f - cy * scale);
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             if (liveTown != null)
             {
                 g.Clear(Color.Black);
                 Bitmap art = TownArt(liveTown);
-                if (art != null) g.DrawImage(art, new RectangleF(-cx * scale + panel.Width / 2f, -cy * scale + panel.Height / 2f, art.Width * scale, art.Height * scale));
+                if (art != null) g.DrawImage(art, new RectangleF(ox, oy, art.Width * scale, art.Height * scale));
             }
             else
             {
@@ -468,7 +471,7 @@ namespace DualScreenViewer
                 for (int row = 0; row < Rows; row++)
                     for (int col = 0; col < Columns; col++)
                     {
-                        float left = (col * TileW - cx) * scale + panel.Width / 2f, top = (row * TileH - cy) * scale + panel.Height / 2f;
+                        float left = ox + col * TileW * scale, top = oy + row * TileH * scale;
                         Rectangle r = Rectangle.FromLTRB((int)Math.Floor(left), (int)Math.Floor(top), (int)Math.Ceiling(left + TileW * scale), (int)Math.Ceiling(top + TileH * scale));
                         if (r.Right < 0 || r.Left > panel.Width || r.Bottom < 0 || r.Top > panel.Height) continue;
                         Bitmap b = Tile(row * Columns + col);
@@ -485,7 +488,7 @@ namespace DualScreenViewer
                     Bitmap m = marks[kind];
                     if (m == null) continue;
                     float w = 20f, h = w * m.Height / m.Width;
-                    g.DrawImage(m, new RectangleF((p[2] - cx) * scale + panel.Width / 2f - w / 2f, (p[3] - cy) * scale + panel.Height / 2f - h / 2f, w, h));
+                    g.DrawImage(m, new RectangleF(ox + p[2] * scale - w / 2f, oy + p[3] * scale - h / 2f, w, h));
                 }
             }
             }
@@ -498,10 +501,10 @@ namespace DualScreenViewer
                     Bitmap m = marks[kind];
                     if (m == null) continue;
                     float w = 24f, h = w * m.Height / m.Width;
-                    g.DrawImage(m, new RectangleF((c[0] - cx) * scale + panel.Width / 2f - w / 2f, (c[1] - cy) * scale + panel.Height / 2f - h / 2f, w, h));
+                    g.DrawImage(m, new RectangleF(ox + c[0] * scale - w / 2f, oy + c[1] * scale - h / 2f, w, h));
                 }
             }
-            float sx = (shownX - cx) * scale + panel.Width / 2f, sy = (shownY - cy) * scale + panel.Height / 2f;
+            float sx = ox + shownX * scale, sy = oy + shownY * scale;
             if (liveTown != null && heroStar)
             {
                 if (marks[2] == null && File.Exists(MarkPath(2))) { try { marks[2] = Decode(File.ReadAllBytes(MarkPath(2))); } catch (Exception) { } }

@@ -699,3 +699,9 @@ because `monodis` crashes on Assembly-CSharp. Stop-hook messages about unpushed 
 ## v0.7.5 (DLL only)
 - Hold: houses inside a town's own map change no map number, so the hold now also starts when GameApi.PlayerFree goes from true to false (door transitions), and ends once the hero has been free for 0.5 s (and the map is measured), 10 s at most. Edge-triggered so a long not-free stretch (talking, other modes) holds at most 10 s.
 - ChestArtProbe: once in town and once in the field (first chest tick with markers) it logs every loaded NGUI atlas with its sprite count and any sprite or texture whose name looks like a chest (box/chest/takara/treasure/hako...). John wants real chest icons (solid closed, greyed opened) instead of MR's dots; next step depends on what this finds.
+
+## v0.7.5 results and viewer fix (2026-11-29)
+- 0.7.5 on Windows: no jump entering houses (incl. Kalderasha's house, the well). Chest markers vanish inside houses: MR's list is empty there ("0 of 0").
+- Chest art search: no chest-like sprite in the 12 loaded atlases (alphaAtlas 221, alpha02Atlas 95, map_alphaAtlas 29, ...); only textures named "box" (12x12) and "ibox" (512x512, field only). Unknown what ibox shows; next step is either dumping it to a PNG to look at, or the app drawing its own chest icon (solid closed, faded opened).
+- Viewer: town/cave dots jiggled while running on the field because tiles snap to whole pixels (seam fix) and dots did not. The viewer now snaps the whole view to a whole-pixel origin. Android draws everything unrounded and was not reported to jiggle.
+- Ideas logged: day/night tint (game has MAPTIME morning/noon/evening/night; NPCs tagged FLDNPC_PLTIME noon/night/every), optional, for the future options menu; dimming shops closed at night would need mapping shop icons to their shopkeeper NPCs (research).
