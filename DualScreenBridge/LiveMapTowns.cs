@@ -207,7 +207,8 @@ namespace DualScreenBridge
             if (sprite == null || icons == null) { if (tdLogs++ < 3) MelonLogger.Msg("live map: town copy has no Sprite_map"); return; }
             string name = GameApi.GetField(null, GameApi.Find("GUIMapTownAndDungeon"), "textureName") as string;
             if (string.IsNullOrEmpty(name)) return;
-            name = name.Replace(' ', '_');
+            // textureName is a resource path ("Texture/GUIMap/navi_m01Atlas"); the app and viewer use the name as a file name.
+            name = name.Substring(name.LastIndexOf('/') + 1).Replace(' ', '_');
             Vector2 rel = (Vector2)GameApi.Invoke(sprite, null, "get_relativeSize");
             Vector3 o = root.transform.position;
             Vector3 a = artT.TransformPoint(Vector3.zero), b = artT.TransformPoint(new Vector3(rel.x, -rel.y, 0f));

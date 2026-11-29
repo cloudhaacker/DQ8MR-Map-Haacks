@@ -26,6 +26,7 @@ namespace DualScreenBridge
         private static string lastState;
         private static int lastMap = int.MinValue;
         private static int skipReads;
+        private static float holdSince;
         private static volatile int encoding;
         private static readonly JpegEncoder Encoder = new JpegEncoder();
         private static int sentTiles, logs;
@@ -33,7 +34,7 @@ namespace DualScreenBridge
 
         public static void Command(string command)
         {
-            if (command == "live:on") { on = true; lastState = null; lastSeen = null; TownReset(); }
+            if (command == "live:on") { on = true; lastState = null; lastSeen = null; TownReset(); ChestsReset(); }
             else if (command.StartsWith("live:td:")) TownWanted(command.Substring(8));
             else if (command == "live:off") { on = false; need.Clear(); needCursor = needPlaces = needMarks = false; }
             else if (command.StartsWith("live:need:"))
@@ -71,6 +72,7 @@ namespace DualScreenBridge
                     if (seen != null && seen != lastSeen) { lastSeen = seen; client.Enqueue(BridgeClient.TypeSeen, System.Text.Encoding.UTF8.GetBytes(seen)); }
                 }
                 TownCapture(client);
+                ChestTick(client);
                 if ((need.Count > 0 || needCursor || needPlaces || needMarks) && now >= nextTile && encoding == 0)
                 {
                     nextTile = now + 0.15f;
@@ -88,9 +90,19 @@ namespace DualScreenBridge
         {
             int map = -1;
             try { map = GameApi.MapNo(); } catch (Exception) { }
-            if (map != lastMap) { lastMap = map; skipReads = 2; }
+            if (map != lastMap) { lastMap = map; skipReads = 2; holdSince = Time.realtimeSinceStartup; }
             if (GameApi.InBattle()) return "off";
             bool field = map == FieldMap;
+            // While a new map loads the game reports a placeholder spot (the map centre, facing north), so the last spot
+            // stays up until the hero can walk and the new map has been measured, or for 10 s at most.
+            if (holdSince > 0f)
+            {
+                float held = Time.realtimeSinceStartup - holdSince;
+                string detail;
+                bool ready = held >= 0.3f && GameApi.PlayerFree(out detail) && (field || TownKnown(map));
+                if (!ready && held < 10f) return lastState ?? "off";
+                holdSince = 0f;
+            }
             if (!field && !TownKnown(map)) return "off";
             Vector3 pos, rot;
             if (!LivePosProbe.Read(out pos, out rot)) return lastState ?? "off";

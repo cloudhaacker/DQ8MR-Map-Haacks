@@ -3,7 +3,7 @@
 // Mod -> viewer: 1 JPEG map picture, 2 status text, 4 idle ("boot" or "place:<name>"), 5 JPEG backdrop,
 // 6 live state ("field x y facing" or "off"), 7 field tile (row, column, JPEG), 8 hero cursor PNG,
 // 9 field places ("mapNo kind x y" lines), 10 shown place map numbers (comma list), 11 mark (kind byte, PNG; 2 = interior star),
-// 12 town art ("name variant\n" then JPEG). Live state for towns: "td name x y facing arrow|star". Viewer -> mod: 3 UTF-8 command.
+// 12 town art ("name variant\n" then JPEG), 13 chests (sheet line, then "x y opened" lines). Live state for towns: "td name x y facing arrow|star". Viewer -> mod: 3 UTF-8 command.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -57,7 +57,9 @@ namespace DualScreenViewer
         private readonly Dictionary<int, Bitmap> tiles = new Dictionary<int, Bitmap>();
         private readonly List<float[]> places = new List<float[]>();
         private readonly HashSet<int> seen = new HashSet<int>();
-        private readonly Bitmap[] marks = new Bitmap[3];
+        private readonly Bitmap[] marks = new Bitmap[5];
+        private string chestSheet;
+        private readonly List<float[]> chests = new List<float[]>();
         private readonly LinkedList<int> tileOrder = new LinkedList<int>();
         private Point dragFrom;
         private bool dragging;
@@ -314,12 +316,24 @@ namespace DualScreenViewer
                         foreach (string n in Encoding.UTF8.GetString(payload).Split(',')) { int v; if (int.TryParse(n, out v)) seen.Add(v); }
                         break;
                     case 11:
-                        if (payload.Length > 1 && payload[0] < 3)
+                        if (payload.Length > 1 && payload[0] < 5)
                         {
                             byte[] png = new byte[payload.Length - 1];
                             Buffer.BlockCopy(payload, 1, png, 0, png.Length);
                             File.WriteAllBytes(MarkPath(payload[0]), png);
                             Swap(ref marks[payload[0]], Decode(png));
+                        }
+                        break;
+                    case 13:
+                        string[] rows = Encoding.UTF8.GetString(payload).Split('\n');
+                        chests.Clear();
+                        chestSheet = rows[0].Trim();
+                        for (int i = 1; i < rows.Length; i++)
+                        {
+                            string[] c = rows[i].Trim().Split(' ');
+                            float cxv, cyv;
+                            if (c.Length >= 3 && float.TryParse(c[0], NumberStyles.Float, CultureInfo.InvariantCulture, out cxv) && float.TryParse(c[1], NumberStyles.Float, CultureInfo.InvariantCulture, out cyv))
+                                chests.Add(new[] { cxv, cyv, c[2] == "1" ? 1f : 0f });
                         }
                         break;
                     case 12:
@@ -367,7 +381,7 @@ namespace DualScreenViewer
             return panel.Width * 1.5f / (art != null ? art.Width : 1024) * townZoom;
         }
 
-        private string TownPath(string name, int variant) { return Path.Combine(Path.Combine(dataDir, "town"), name + "_" + variant + ".jpg"); }
+        private string TownPath(string name, int variant) { return Path.Combine(Path.Combine(dataDir, "town"), name.Replace('/', '_') + "_" + variant + ".jpg"); }
 
         private Bitmap TownArt(string name)
         {
@@ -475,13 +489,25 @@ namespace DualScreenViewer
                 }
             }
             }
+            if (chestSheet == (liveTown ?? "field"))
+            {
+                foreach (float[] c in chests)
+                {
+                    int kind = c[2] > 0f ? 4 : 3;
+                    if (marks[kind] == null && File.Exists(MarkPath(kind))) { try { marks[kind] = Decode(File.ReadAllBytes(MarkPath(kind))); } catch (Exception) { } }
+                    Bitmap m = marks[kind];
+                    if (m == null) continue;
+                    float w = 24f, h = w * m.Height / m.Width;
+                    g.DrawImage(m, new RectangleF((c[0] - cx) * scale + panel.Width / 2f - w / 2f, (c[1] - cy) * scale + panel.Height / 2f - h / 2f, w, h));
+                }
+            }
             float sx = (shownX - cx) * scale + panel.Width / 2f, sy = (shownY - cy) * scale + panel.Height / 2f;
             if (liveTown != null && heroStar)
             {
                 if (marks[2] == null && File.Exists(MarkPath(2))) { try { marks[2] = Decode(File.ReadAllBytes(MarkPath(2))); } catch (Exception) { } }
                 if (marks[2] != null)
                 {
-                    float w = 28f, h = w * marks[2].Height / marks[2].Width;
+                    float w = 44f, h = w * marks[2].Height / marks[2].Width;
                     g.DrawImage(marks[2], new RectangleF(sx - w / 2f, sy - h / 2f, w, h));
                     if (Math.Abs(heroX - shownX) > 0.3f || Math.Abs(heroY - shownY) > 0.3f) glide.Start(); else { glide.Stop(); lastFrame = DateTime.MinValue; }
                     UpdateStatus();
