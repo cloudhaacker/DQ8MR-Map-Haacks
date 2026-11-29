@@ -16,6 +16,10 @@ namespace DualScreenBridge
         private const int TypeCommand = 3;
         private const int TypeIdle = 4;
         private const int TypeBackdrop = 5;
+        // Live map: 6 = UTF-8 state ("field x y facing" in sheet pixels and degrees, or "off"); 7 = one field tile (row byte, column byte, JPEG); 8 = the hero cursor (PNG).
+        public const int TypeLive = 6;
+        public const int TypeTile = 7;
+        public const int TypeCursor = 8;
 
         private readonly object gate = new object();
         private readonly Queue<string> commands = new Queue<string>();
@@ -26,6 +30,8 @@ namespace DualScreenBridge
         private string lastIdle;
         private byte[] backdrop;
         private byte[] lastBackdrop;
+        private string live;
+        private readonly Queue<KeyValuePair<int, byte[]>> outgoing = new Queue<KeyValuePair<int, byte[]>>();
         private volatile bool running;
         private volatile bool connected;
         private volatile bool readerDone;
@@ -67,6 +73,16 @@ namespace DualScreenBridge
         public void SetBackdrop(byte[] jpg)
         {
             lock (gate) { backdrop = jpg; lastBackdrop = jpg; Monitor.PulseAll(gate); }
+        }
+
+        public void SetLive(string state)
+        {
+            lock (gate) { live = state; Monitor.PulseAll(gate); }
+        }
+
+        public void Enqueue(int type, byte[] payload)
+        {
+            lock (gate) { outgoing.Enqueue(new KeyValuePair<int, byte[]>(type, payload)); Monitor.PulseAll(gate); }
         }
 
         public bool TryTakeCommand(out string command)
@@ -111,22 +127,29 @@ namespace DualScreenBridge
                     string text;
                     string place;
                     byte[] back;
+                    string state;
+                    KeyValuePair<int, byte[]> extra = default(KeyValuePair<int, byte[]>);
                     lock (gate)
                     {
-                        if (frame == null && title == null && idle == null && backdrop == null) Monitor.Wait(gate, 250);
+                        if (frame == null && title == null && idle == null && backdrop == null && live == null && outgoing.Count == 0) Monitor.Wait(gate, 250);
                         jpg = frame; frame = null;
                         text = title; title = null;
                         place = idle; idle = null;
                         back = backdrop; backdrop = null;
+                        state = live; live = null;
+                        if (outgoing.Count > 0) extra = outgoing.Dequeue();
                     }
+                    if (state != null) Send(stream, TypeLive, Encoding.UTF8.GetBytes(state));
                     if (text != null) Send(stream, TypeTitle, Encoding.UTF8.GetBytes(text));
                     if (back != null) Send(stream, TypeBackdrop, back);
                     if (place != null) Send(stream, TypeIdle, Encoding.UTF8.GetBytes(place));
                     if (jpg != null) Send(stream, TypeImage, jpg);
+                    if (extra.Value != null) Send(stream, extra.Key, extra.Value);
                 }
             }
             finally
             {
+                lock (gate) outgoing.Clear();
                 tcp.Close();
             }
         }

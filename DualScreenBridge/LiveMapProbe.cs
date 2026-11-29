@@ -78,7 +78,7 @@ namespace DualScreenBridge
         }
 
         // The tile's picture and the part of it the tile shows (0..1 texture coordinates), for NGUI's UITexture, UI2DSprite or UISprite.
-        private static bool Source(Transform tile, out Texture tex, out Rect uv, out string kind)
+        internal static bool Source(Transform tile, out Texture tex, out Rect uv, out string kind)
         {
             tex = null; uv = new Rect(0, 0, 1, 1); kind = null;
             foreach (Component c in tile.GetComponents<Component>())

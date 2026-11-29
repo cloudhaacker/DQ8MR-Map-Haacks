@@ -348,6 +348,10 @@ namespace DualScreenBridge
         // The game hides a world map place icon until the save has visited that place (GUIMapWorld.SetFieldIconPos: GetVisitMap(map_no)).
         // It reads the list of places from guidmap.save_world_point, which is only filled in the field, so a world map opened in a town
         // after loading a save showed every icon. The copy applies the same rule itself from the table loaded with the menu data at boot.
+        // For LiveMap: the field map's tile parent and icon parent of the current GUIMapWorld copy (area or world view), or null.
+        public GameObject LiveTiles { get { return ownWorld != null ? GameApi.GetField(ownWorld, GameApi.Find("GUIMapWorld"), "bigMapAll") as GameObject : null; } }
+        public GameObject LiveIcons { get { return ownWorld != null ? GameApi.GetField(ownWorld, GameApi.Find("GUIMapWorld"), "bigMapIcon") as GameObject : null; } }
+
         private static System.Collections.Generic.HashSet<int> worldPlaces;
         private static bool revealFailed;
         private bool inFieldNow;

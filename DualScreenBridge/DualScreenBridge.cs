@@ -5,7 +5,7 @@ using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "DualScreenBridge", "0.6.58", "DroidDeck Dual Screen")]
+[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "DualScreenBridge", "0.7.0", "DroidDeck Dual Screen")]
 
 namespace DualScreenBridge
 {
@@ -436,6 +436,7 @@ namespace DualScreenBridge
                     continue;
                 }
                 MelonLogger.Msg("command: " + command);
+                if (command.StartsWith("live:")) { LiveMap.Command(command); continue; }
                 if (command == "view:area" || command == "view:world")
                 {
                     BridgeMod.DesiredView = command == "view:area" ? 1 : 0;
@@ -445,6 +446,7 @@ namespace DualScreenBridge
                     nextPoll = 0f;
                 }
             }
+            LiveMap.Tick(client);
             if (Time.realtimeSinceStartup >= nextPoll)
             {
                 nextPoll = Time.realtimeSinceStartup + PollSeconds;

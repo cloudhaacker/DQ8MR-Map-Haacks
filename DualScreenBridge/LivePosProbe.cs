@@ -10,7 +10,8 @@ namespace DualScreenBridge
     // turned into a spot on the area map with the formula of GUIMapWorld.GetLocalMapInfo. Log only; nothing is sent.
     internal static class LivePosProbe
     {
-        public const bool Enabled = true;
+        // Proved 2026-11-28 (v0.6.58); its reads now serve LiveMap, the log lines are off.
+        public const bool Enabled = false;
         // GetLocalMapInfo: x - (-56000) + 2000, z - (-40000) + 2000; 16000 world units per tile; 0.032 / 0.028 map units per world unit.
         private const float OriginX = 58000f, OriginZ = 42000f, TileWorld = 16000f;
         // One tile of the saved sheet: 1024 wide, shown at the map's 512:448 shape.
@@ -70,20 +71,42 @@ namespace DualScreenBridge
 
         // mloop.GetMainScene().GetControlChara(), then mgCModel.GetPosition / GetRotation. CppClass's implicit bool says whether
         // the character really exists (no hero during loads and some scenes); GetPlayerInfo itself would assert there.
-        private static bool Read(out Vector3 pos, out Vector3 rot)
+        private static System.Reflection.MethodInfo mainScene, controlChara, exists, getPos, getRot;
+        private static Type sceneType, charaType;
+
+        public static bool Read(out Vector3 pos, out Vector3 rot)
         {
             pos = rot = Vector3.zero;
-            object scene = GameApi.Invoke(null, GameApi.Find("mloop"), "GetMainScene");
+            if (mainScene == null)
+            {
+                mainScene = Method(GameApi.Find("mloop"), "GetMainScene", 0);
+                Type cpp = GameApi.Find("CppClass");
+                foreach (System.Reflection.MethodInfo m in cpp.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
+                    if (m.Name == "op_Implicit" && m.ReturnType == typeof(bool)) exists = m;
+            }
+            object scene = mainScene.Invoke(null, null);
             if (scene == null) return false;
-            object chara = GameApi.Invoke(scene, null, "GetControlChara");
+            if (scene.GetType() != sceneType) { sceneType = scene.GetType(); controlChara = Method(sceneType, "GetControlChara", 0); }
+            object chara = controlChara.Invoke(scene, null);
             if (chara == null) return false;
-            object exists = GameApi.Invoke(null, GameApi.Find("CppClass"), "op_Implicit", chara);
-            if (exists is bool && !(bool)exists) return false;
-            object p = GameApi.Invoke(chara, null, "GetPosition");
-            object r = GameApi.Invoke(chara, null, "GetRotation");
-            if (!(p is Vector3) || !(r is Vector3)) return false;
-            pos = (Vector3)p; rot = (Vector3)r;
+            if (exists != null && !(bool)exists.Invoke(null, new object[] { chara })) return false;
+            if (chara.GetType() != charaType)
+            {
+                charaType = chara.GetType();
+                getPos = Method(charaType, "GetPosition", 0);
+                getRot = Method(charaType, "GetRotation", 0);
+            }
+            pos = (Vector3)getPos.Invoke(chara, null);
+            rot = (Vector3)getRot.Invoke(chara, null);
             return true;
+        }
+
+        private static System.Reflection.MethodInfo Method(Type type, string name, int args)
+        {
+            for (Type t = type; t != null; t = t.BaseType)
+                foreach (System.Reflection.MethodInfo m in t.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly))
+                    if (m.Name == name && m.GetParameters().Length == args) return m;
+            throw new MissingMethodException(type.Name + "." + name);
         }
     }
 }
