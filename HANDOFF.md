@@ -734,3 +734,8 @@ because `monodis` crashes on Assembly-CSharp. Stop-hook messages about unpushed 
 - Needs: Harmony patch on pad input for a chosen button; pause like the menu; own camera animation (perspective flattening as it rises, short flight to hide streaming edges, fog and draw distance); the live map drawn in game (port of the viewer's drawing into the DLL, with controller pan and zoom).
 - Step one is a test with no map: the button flies the camera up and back, to see how the world looks from above. After Phases 1 to 3.
 - Sharing: keep tools and any art packs in separate releases; art packs off John's main GitHub (DMCA strikes land on the account).
+
+## Planned: rebrand as Map Haacks (John 2026-11-30)
+- The mod becomes Map Haacks in its own repo (John is creating it; ask him for the name), part of a Haacks suite: Mod Haacks (in-game Mods menu hub), Save Haacks (the Save Manager). Tagline "Get Haacked!". DroidDeck DS stays the Android app repo.
+- Rename after Phase 1 is tested, not during: the new DLL reads the old settings and marker files; app and viewer accept both names for a while.
+- Descriptions keep the game's name for search ("Map Haacks: live map, chest markers and second screen for Dragon Quest VIII (Masterpiece Reborn)"). README states John has the ideas, designs and tests; Claude writes the code.
