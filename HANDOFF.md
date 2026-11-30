@@ -1,5 +1,8 @@
 # DualScreenBridge: project state and handoff
 
+> **Moved 2026-11-30.** The mod, the Windows viewer, MapCamera and this file now live in [cloudhaacker/DQ8MR-Map-Haacks](https://github.com/cloudhaacker/DQ8MR-Map-Haacks) (history kept): `DualScreenBridge/` is the mod (renamed to Map Haacks after Phase 1 is tested), `viewer/` the Windows viewer, `MapCamera/` the photo tool, `docs/` the bridge protocol. The Android app (DroidDeck DS) stays in [cloudhaacker/DroidDeck-DualScreen](https://github.com/cloudhaacker/DroidDeck-DualScreen), branch `dual-screen-map`, where APKs are built by CI. Paths in older entries below that start with `mods/DualScreenBridge/` now start at the repo root. Roadmap: https://claude.ai/artifact/N5gwX9JJwRPUvWqmPrR2b8
+
+
 Read this first when picking the project up in a new session.
 
 ## Current state (2026-11-19; read this block first)
@@ -653,7 +656,7 @@ because `monodis` crashes on Assembly-CSharp. Stop-hook messages about unpushed 
 - Chests: new `DQ8MR.Mods.Toolkit.TreasureMarkers` (+ `/Marker`, `TreasureMarkersOption : Feature`). It clones town/dungeon map icons (`TandDIcon`, `Add` -> `Clone`) for chests, with `FieldChest`/`FieldChestBuilt`/`Listed`, dungeon floors (`Floors`, `DngBaseInfo`, `FloorByName`), and `MapPos` via a conversion camera. To check on the device: whether chest markers already appear on our map copy when the option is on. For the live map, read its marker list instead of drawing our own.
 - John asked about testing the mod on his Windows laptop (the game runs natively there): idea is a small Windows viewer that listens on 127.0.0.1:47200 like the app does (the mod is the TCP client) and shows the pictures, place names and live map, with Area/World/Icons/Live buttons.
 
-## Windows viewer (mods/DualScreenBridge/viewer, built 2026-11-28, untested)
+## Windows viewer (viewer/, built 2026-11-28, untested)
 - `DualScreenViewer.exe`: a WinForms stand-in for the bottom screen, for trying the mod with the game on a Windows PC. Built with `viewer/build.sh` (mcs -target:winexe -sdk:4.5, System.Drawing/Windows.Forms; runs on the .NET Framework that ships with Windows 10/11). Output in `viewer/out/` (ignored by git).
 - Listens on 127.0.0.1:47200 like the app, same framing; handles types 1, 2, 4, 5, 6, 7, 8 and sends type 3 commands. On connect sends icons state and the live commands. Buttons Area/World/Icons/Live; mouse drag = pan, wheel = zoom, double click = reset (live map locally, pictures via pan:/zoom:/view:reset commands with the app's units). Live tiles and cursor are kept in %LOCALAPPDATA%\DualScreenViewer\field; settings (icons, live) in settings.txt there. Status line shows connection, picture count, live position and the mod's status text.
 - Not Thor-faithful: performance, Wine, input freezes and the 2.5 s settle wait must still be tested on the Thor. The mod's /proc and /sys reads fail quietly on Windows (ProcInfo.Read catches).
@@ -723,8 +726,8 @@ because `monodis` crashes on Assembly-CSharp. Stop-hook messages about unpushed 
 - To check on the device: chests look as before (plain style), star size against the arrow inside buildings, town maps appear without a new photo on the second session (`not photographed` lines).
 
 
-## MapCamera 0.1.0: side tool for map pictures (mods/MapCamera, Windows, built, untested)
-- John 2026-11-30 asked for the best copy of the maps we already get, and a straight-down free camera to photograph towns, the field and rooms, to paint HD maps from. Separate DLL so the main mod is untouched while Phase 1 is tested. README in `mods/MapCamera`.
+## MapCamera 0.1.0: side tool for map pictures (MapCamera/, Windows, built, untested)
+- John 2026-11-30 asked for the best copy of the maps we already get, and a straight-down free camera to photograph towns, the field and rooms, to paint HD maps from. Separate DLL so the main mod is untouched while Phase 1 is tested. README in `MapCamera/`.
 - F8: saves textures behind every `Sprite_map` (widget `mainTexture` and `material.mainTexture`), the `Resources.Load` of `GUIMapTownAndDungeon.textureName`, and every loaded texture named navi*, at native size via Blit; logs all loaded textures with map/navi in the name. Purpose: find where the fine town art lives (the atlas reports a 256x256 stand-in for Farebury).
 - F9/F10: hero = `CScene.GetControlChara().unityCharacter.transform` (CCharacter.get_unityCharacter, a MonoBehaviour). Area = bounds of all enabled renderers the main camera ("a main") can see, dropping any 4x bigger than the 95th-percentile size (sky domes). Own orthographic camera (CopyFrom main, layerCullDistances cleared, no occlusion culling), looking down, +Z at the top of the picture, 2048 tiles, fog off, LOD bias 100, shadow distance raised, all restored after. Characters (UnityCharacter, CharacterShadow renderers) hidden by default. F10 puts the camera at hero feet + 1.6 hero heights and leaves out renderers starting above that. Own streaming PNG writer (DeflateStream), so pictures can exceed Unity's texture size; encode runs on a worker.
 - Unknowns for the first test: whether game shaders write odd alpha (background forced opaque by default), whether far parts of a town are hidden by the game's own scripts, orientation against the in-game map, and how the field streams.

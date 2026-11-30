@@ -10,6 +10,6 @@ The mod asks the game to load the map assets itself, and removes its private lay
 
 Needs `mcs` (Mono), the game's `DQ8MR_Data/Managed` folder and MelonLoader's `MelonLoader` folder:
 
-    mods/DualScreenBridge/build.sh /path/to/DQ8MR_Data/Managed /path/to/MelonLoader out
+    DualScreenBridge/build.sh /path/to/DQ8MR_Data/Managed /path/to/MelonLoader out
 
 Game and MelonLoader files are never committed. Copy `out/DualScreenBridge.dll` into the game's `Mods` folder.
