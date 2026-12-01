@@ -35,7 +35,7 @@ namespace DualScreenBridge
 
         public static void Command(string command)
         {
-            if (command == "live:on") { on = true; lastState = null; lastSeen = null; TownReset(); ChestsReset(); }
+            if (command == "live:on") { CacheLoad(); on = true; lastState = null; lastSeen = null; TownReset(); ChestsReset(); }
             else if (command.StartsWith("live:td:")) TownWanted(command.Substring(8));
             else if (command.StartsWith("live:have:")) TownHave(command.Substring(10));
             else if (command == "live:off") { on = false; need.Clear(); needCursor = needPlaces = needMarks = false; }
@@ -65,6 +65,7 @@ namespace DualScreenBridge
                 {
                     nextSend = now + SendInterval;
                     string state = State();
+                    Timing(lastMap, state);
                     if (state != lastState) { lastState = state; client.SetLive(state); }
                 }
                 if (now >= nextSeen)
@@ -127,6 +128,15 @@ namespace DualScreenBridge
         private static void SendArt(BridgeClient client)
         {
             GameObject all = BridgeMod.Map.LiveTiles;
+            // Places come from the cache when there is no copy (fast mode).
+            if (needPlaces && all == null && cachedPlaces != null)
+            {
+                needPlaces = false;
+                client.Enqueue(BridgeClient.TypePlaces, System.Text.Encoding.UTF8.GetBytes(cachedPlaces));
+                lastSeen = null;
+                MelonLogger.Msg("live map: sent the places from the cache");
+                return;
+            }
             if (all == null) return;
             if (needPlaces)
             {
@@ -230,6 +240,7 @@ namespace DualScreenBridge
                 if (count++ < 3) MelonLogger.Msg(string.Format("live map: place {0} ({1}) at sheet {2:0},{3:0}", go.name, mapNo, p.x * 2f, -p.y * 2f));
             }
             MelonLogger.Msg("live map: sent " + count + " places");
+            if (count > 0) { SetPlaces(text.ToString()); CacheSave(); }
             return text.ToString();
         }
 

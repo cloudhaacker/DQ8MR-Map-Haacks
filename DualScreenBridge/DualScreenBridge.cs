@@ -5,7 +5,7 @@ using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "DualScreenBridge", "0.7.6", "DroidDeck Dual Screen")]
+[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "DualScreenBridge", "0.7.7", "DroidDeck Dual Screen")]
 
 namespace DualScreenBridge
 {
@@ -24,6 +24,8 @@ namespace DualScreenBridge
         internal static bool Armed = true;
         // A file named DualScreenBridge.nocopy next to the game's exe turns the map copy off and leaves only the trace.
         internal static bool NoCopy;
+        // A file named DualScreenBridge.fast next to the exe: no map copy while the live map is on and already knows the place (Phase 2 test).
+        internal static bool Fast;
         // A file named DualScreenBridge.keepminimap leaves the game's minimap visible on the main screen while the bridge is connected.
         internal static bool KeepMiniMap;
         // The bottom picture is cropped to the map unless a file named DualScreenBridge.nocrop sits next to the exe.
@@ -41,6 +43,7 @@ namespace DualScreenBridge
             {
                 string folder = System.IO.Directory.GetParent(Application.dataPath).FullName;
                 NoCopy = System.IO.File.Exists(System.IO.Path.Combine(folder, "DualScreenBridge.nocopy"));
+                Fast = System.IO.File.Exists(System.IO.Path.Combine(folder, "DualScreenBridge.fast"));
                 KeepMiniMap = System.IO.File.Exists(System.IO.Path.Combine(folder, "DualScreenBridge.keepminimap"));
                 Crop = !System.IO.File.Exists(System.IO.Path.Combine(folder, "DualScreenBridge.nocrop"));
                 if (System.IO.File.Exists(System.IO.Path.Combine(folder, "DualScreenBridge.zoom1"))) StartZoom = 1f;
@@ -49,6 +52,7 @@ namespace DualScreenBridge
             {
             }
             if (NoCopy) MelonLogger.Msg("DualScreenBridge.nocopy found: trace only, no map copy");
+            if (Fast) MelonLogger.Msg("DualScreenBridge.fast found: no map copy where the live map already knows the place (Phase 2 test)");
             PatchMap();
             GameObject host = new GameObject("DualScreenBridge");
             UnityEngine.Object.DontDestroyOnLoad(host);
@@ -380,6 +384,7 @@ namespace DualScreenBridge
         private const float PollSeconds = 0.25f;
         private static float freeSince = -1f;
         private static int lastMapNo = int.MinValue;
+        private static int skipLoggedMap = int.MinValue;
         private static int shownMapNo = int.MinValue;
         private static string lastIdleName;
         private static bool lastFree;
@@ -633,6 +638,20 @@ namespace DualScreenBridge
             // The game's item-menu world map command sets the mode directly, so it works from inside a town too.
             if (mode == 2 && BridgeMod.DesiredView == 0) mode = 1;
             string key = GameApi.MapNo() + "/" + mode + "/" + BridgeMod.DesiredView;
+            // Phase 2 test: the live map needs nothing from a copy here, so none is built and there is no settle wait.
+            if (BridgeMod.Fast)
+            {
+                string why = LiveMap.SkipCopy(mapNo);
+                if (why != null)
+                {
+                    if (map.Active) map.Destroy("not needed: " + why);
+                    if (skipLoggedMap != mapNo) { skipLoggedMap = mapNo; MelonLogger.Msg("fast: no map copy for map " + mapNo + " (" + why + ")"); }
+                    BridgeMod.Status = "live map, no copy";
+                    shownMapNo = mapNo;
+                    return;
+                }
+                if (skipLoggedMap != mapNo) { skipLoggedMap = mapNo; MelonLogger.Msg("fast: map " + mapNo + " needs a copy (new place, or the app is missing something)"); }
+            }
             if (map.Alive && map.Key == key) return;
             // Full wait after boot, save loads and fights; a shorter one for map changes and rebuilds while the player has been in the field all along.
             if (freeSince < 0f || now - freeSince < (settledOnce ? QuickSettleSeconds : SettleSeconds))

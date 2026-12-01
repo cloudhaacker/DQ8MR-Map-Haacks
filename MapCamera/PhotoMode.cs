@@ -352,6 +352,7 @@ namespace MapCamera
                 hudStyle.fontSize = Mathf.Max(14, Screen.height / 50);
                 hudStyle.normal.textColor = Color.white;
             }
+            if (flyState != 0) { FlyGUI(); return; }
             if (!photoOn) { SurveyGUI(); return; }
             if (!hudOn) return;
             var lines = new List<string>();

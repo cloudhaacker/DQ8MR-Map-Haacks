@@ -279,6 +279,7 @@ namespace DualScreenBridge
             int map = GameApi.MapNo();
             tdArts[name] = art;
             tdMaps[map] = name;
+            CacheSave();
             capIcons = icons;
             tdChecks = 0;
             MelonLogger.Msg(string.Format("live map: map {0} art {1} ({2} {3}x{4}) rect {5:0},{6:0} to {7:0},{8:0}, picture {9}x{10}, root scale {11}",
