@@ -5,7 +5,7 @@ using System.Reflection;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.1.3", "cloudhaacker (ideas, design, testing) and Claude (code)")]
+[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.1.4", "cloudhaacker (ideas, design, testing) and Claude (code)")]
 
 namespace MapCamera
 {
@@ -20,7 +20,7 @@ namespace MapCamera
         private MelonPreferences_Entry<string> dumpKey, topKey, roomKey;
         private MelonPreferences_Entry<int> resolution, antiAlias;
         private MelonPreferences_Entry<bool> hideCharacters, transparent;
-        private MelonPreferences_Entry<float> cutHeights, radius, tiltDegrees, artScale;
+        private MelonPreferences_Entry<float> cutHeights, radius, tiltDegrees, artScale, fieldRadius;
         private MelonPreferences_Entry<bool> angles;
         private string outDir;
         private volatile int encoding;
@@ -37,7 +37,8 @@ namespace MapCamera
             antiAlias = cat.CreateEntry("AntiAliasing", 8, null, "MSAA samples for photos: 1, 2, 4 or 8", false, false, null);
             hideCharacters = cat.CreateEntry("HideCharacters", true, null, "Leave the hero, party and townsfolk out of photos", false, false, null);
             transparent = cat.CreateEntry("TransparentBackground", false, null, "Empty space transparent instead of black", false, false, null);
-            cutHeights = cat.CreateEntry("CutHeights", 1.6f, null, "Room photos cut this many hero heights above the hero's feet", false, false, null);
+            fieldRadius = cat.CreateEntry("FieldRadiusHeroHeights", 120f, null, "On the field, photograph this far around the hero in hero heights (farther land is low detail)", false, false, null);
+            cutHeights = cat.CreateEntry("CutHeights1", 1.35f, null, "Room photos cut this many hero heights above the hero's feet", false, false, null);
             angles = cat.CreateEntry("Angles", true, null, "Also take four angled views (from the south, west, north and east)", false, false, null);
             tiltDegrees = cat.CreateEntry("TiltDegrees", 35f, null, "How far the angled views lean from straight down", false, false, null);
             artScale = cat.CreateEntry("ArtScale", 16f, null, "F8 also saves map window art this many times its reported size (the game may hold finer art than it reports)", false, false, null);
@@ -183,7 +184,8 @@ namespace MapCamera
             if (hero != null)
                 foreach (Renderer r in hero.GetComponentsInChildren<Renderer>())
                 {
-                    if (!r.enabled) continue;
+                    // Only the body: a held weapon or an effect made the height read 2.3 instead of 1.76.
+                    if (!r.enabled || !(r is SkinnedMeshRenderer)) continue;
                     if (!haveHero) { heroBounds = r.bounds; haveHero = true; } else heroBounds.Encapsulate(r.bounds);
                 }
             float heroHeight = haveHero && heroBounds.size.y > 0.01f ? heroBounds.size.y : 1f;
@@ -293,7 +295,9 @@ namespace MapCamera
             area = new Bounds();
             var boxes = new List<Bounds>();
             var names = new List<string>();
-            float reach = radius.Value > 0f ? radius.Value * heroHeight : float.MaxValue;
+            // The field keeps full detail only near the hero (farther land is a rough stand-in), so field photos default to a radius.
+            float r0 = radius.Value > 0f ? radius.Value : (Place.OnField() ? fieldRadius.Value : 0f);
+            float reach = r0 > 0f ? r0 * heroHeight : float.MaxValue;
             foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
             {
                 if (!r.enabled || !r.gameObject.activeInHierarchy || (main.cullingMask & (1 << r.gameObject.layer)) == 0) continue;
@@ -311,17 +315,24 @@ namespace MapCamera
             float limit = Mathf.Max(sizes[(int)(sizes.Count * 0.95f)] * 4f, heroHeight * 20f);
             bool any = false;
             int dropped = 0;
+            var big = new List<int>();
             for (int i = 0; i < boxes.Count; i++)
             {
                 Bounds b = boxes[i];
-                if (Mathf.Max(b.size.x, b.size.z) > limit)
-                {
-                    if (dropped++ < 8) MelonLogger.Msg(string.Format("MapCamera: left out {0} ({1:0}x{2:0}), too big to be ground", names[i], b.size.x, b.size.z));
-                    continue;
-                }
+                if (Mathf.Max(b.size.x, b.size.z) > limit) { big.Add(i); continue; }
                 if (!any) { area = b; any = true; } else area.Encapsulate(b);
             }
-            if (radius.Value > 0f)
+            // A big piece is kept when it stretches the area by at most 60% each way (a town's or cave's ground mesh); sky domes,
+            // backdrops and the open sea stretch it far more and are left out of the area (they are still drawn where it reaches).
+            foreach (int i in big)
+            {
+                Bounds b = boxes[i], grown = area;
+                grown.Encapsulate(b);
+                if (any && grown.size.x <= area.size.x * 1.6f + heroHeight && grown.size.z <= area.size.z * 1.6f + heroHeight) { area = grown; continue; }
+                if (!any) { area = b; any = true; continue; }
+                if (dropped++ < 8) MelonLogger.Msg(string.Format("MapCamera: left out {0} ({1:0}x{2:0}), a backdrop", names[i], b.size.x, b.size.z));
+            }
+            if (r0 > 0f)
             {
                 Vector3 min = area.min, max = area.max;
                 min.x = Mathf.Max(min.x, heroAt.x - reach); max.x = Mathf.Min(max.x, heroAt.x + reach);
@@ -477,8 +488,8 @@ namespace MapCamera
             get
             {
                 string place = Title.Length > 0 ? Title : (MapName.Length > 0 ? MapName : "map" + MapNo);
-                string room = RoomName.Length > 0 ? RoomName : (Interior.Length > 0 ? Interior : "outside");
-                return place + " - " + room;
+                string room = RoomName.Length > 0 ? RoomName : Interior;
+                return room.Length > 0 ? place + " - " + room : place;
             }
         }
 
@@ -488,6 +499,16 @@ namespace MapCamera
         {
             return string.Format("place: map {0} '{1}' (file {2}), sub map {3}, interior '{4}'{5}\r\n",
                 MapNo, Title, MapName, SubMapNo, Interior, RoomName.Length > 0 ? " = " + RoomName : "");
+        }
+
+        public static bool OnField()
+        {
+            try
+            {
+                string name = Game.Invoke(null, Game.Find("dq_mapjump"), "GetNowMapName") as string;
+                return name != null && name.StartsWith("f_");
+            }
+            catch (Exception) { return false; }
         }
 
         public static Place Now(string outDir)
