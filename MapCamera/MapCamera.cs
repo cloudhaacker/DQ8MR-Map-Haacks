@@ -5,7 +5,7 @@ using System.Reflection;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.1.1", "cloudhaacker (ideas, design, testing) and Claude (code)")]
+[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.1.2", "cloudhaacker (ideas, design, testing) and Claude (code)")]
 
 namespace MapCamera
 {
@@ -20,7 +20,8 @@ namespace MapCamera
         private MelonPreferences_Entry<string> dumpKey, topKey, roomKey;
         private MelonPreferences_Entry<int> resolution, antiAlias;
         private MelonPreferences_Entry<bool> hideCharacters, transparent;
-        private MelonPreferences_Entry<float> cutHeights, radius;
+        private MelonPreferences_Entry<float> cutHeights, radius, tiltDegrees, artScale;
+        private MelonPreferences_Entry<bool> angles;
         private string outDir;
         private volatile int encoding;
 
@@ -35,6 +36,9 @@ namespace MapCamera
             hideCharacters = cat.CreateEntry("HideCharacters", true, null, "Leave the hero, party and townsfolk out of photos", false, false, null);
             transparent = cat.CreateEntry("TransparentBackground", false, null, "Empty space transparent instead of black", false, false, null);
             cutHeights = cat.CreateEntry("CutHeights", 1.6f, null, "Room photos cut this many hero heights above the hero's feet", false, false, null);
+            angles = cat.CreateEntry("Angles", true, null, "Also take four angled views (from the south, west, north and east)", false, false, null);
+            tiltDegrees = cat.CreateEntry("TiltDegrees", 35f, null, "How far the angled views lean from straight down", false, false, null);
+            artScale = cat.CreateEntry("ArtScale", 16f, null, "F8 also saves map window art this many times its reported size (the game may hold finer art than it reports)", false, false, null);
             radius = cat.CreateEntry("RadiusHeroHeights", 0f, null, "Only photograph this far around the hero, in hero heights (0 = all that is loaded)", false, false, null);
             outDir = Path.Combine(MelonUtils.UserDataDirectory, "MapCamera");
             MelonLogger.Msg("MapCamera ready: " + dumpKey.Value + " saves map art, " + topKey.Value + " photographs from above, "
@@ -107,9 +111,20 @@ namespace MapCamera
                 string file = Path.Combine(dir, Safe(tex.name) + "_" + tex.width + "x" + tex.height + ".png");
                 try
                 {
-                    File.WriteAllBytes(file, ReadBack(tex));
+                    File.WriteAllBytes(file, ReadBack(tex, tex.width, tex.height));
                     saved++;
                     MelonLogger.Msg("MapCamera: saved " + Path.GetFileName(file) + " (from " + pair.Value + ")");
+                    // The live map photographs the town map far sharper than the 256x256 the atlas reports, so the GPU may hold a
+                    // bigger picture under the reported size: a big copy shows whether there is more detail to get.
+                    float scale = Mathf.Clamp(artScale.Value, 1f, 32f);
+                    int bw = Mathf.Min(8192, Mathf.RoundToInt(tex.width * scale)), bh = Mathf.Min(8192, Mathf.RoundToInt(tex.height * scale));
+                    if (pair.Value != "loaded" && scale > 1f && (bw > tex.width || bh > tex.height))
+                    {
+                        string big = Path.Combine(dir, Safe(tex.name) + "_" + tex.width + "x" + tex.height + "_as_" + bw + "x" + bh + ".png");
+                        File.WriteAllBytes(big, ReadBack(tex, bw, bh));
+                        saved++;
+                        MelonLogger.Msg("MapCamera: saved " + Path.GetFileName(big));
+                    }
                 }
                 catch (Exception e) { MelonLogger.Warning("MapCamera: could not save " + tex.name + ": " + e.Message); }
             }
@@ -129,17 +144,17 @@ namespace MapCamera
         }
 
         // Any texture, readable or not, copied through the GPU at its own size.
-        private static byte[] ReadBack(Texture tex)
+        private static byte[] ReadBack(Texture tex, int width, int height)
         {
-            RenderTexture rt = RenderTexture.GetTemporary(tex.width, tex.height, 0, RenderTextureFormat.ARGB32);
+            RenderTexture rt = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32);
             RenderTexture previous = RenderTexture.active;
-            Texture2D read = new Texture2D(tex.width, tex.height, TextureFormat.RGBA32, false);
+            Texture2D read = new Texture2D(width, height, TextureFormat.RGBA32, false);
             try
             {
                 RenderTexture.active = rt;
                 GL.Clear(true, true, new Color(0f, 0f, 0f, 0f));
                 Graphics.Blit(tex, rt);
-                read.ReadPixels(new Rect(0, 0, tex.width, tex.height), 0, 0);
+                read.ReadPixels(new Rect(0, 0, width, height), 0, 0);
                 read.Apply();
                 return ImageConversion.EncodeToPNG(read);
             }
@@ -195,12 +210,61 @@ namespace MapCamera
                 Bounds area;
                 float floor = feet - 0.25f * heroHeight;
                 if (!AreaToShoot(main, heroAt, heroHeight, room, cut, floor, out area)) { MelonLogger.Warning("MapCamera: nothing to photograph"); return; }
-                Shoot(main, area, room, cut, floor, heroHeight, heroAt);
+                // Rooms: anything starting above the cut (ceilings, the floor above) or lying wholly under the hero's floor is
+                // hidden, so the angled views show the room cut open; walls that span the cut stay.
+                if (room)
+                    foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
+                    {
+                        if (!r.enabled) continue;
+                        Bounds b = r.bounds;
+                        if (b.min.y > cut || b.max.y < floor) { r.enabled = false; hidden.Add(r); }
+                    }
+                string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+                var jobs = new List<Job>();
+                jobs.Add(Shoot(main, area, room, cut, floor, heroHeight, heroAt, 0f, 0f, "top", stamp));
+                if (angles.Value)
+                {
+                    float tilt = Mathf.Clamp(tiltDegrees.Value, 5f, 80f);
+                    jobs.Add(Shoot(main, area, room, cut, floor, heroHeight, heroAt, tilt, 0f, "fromS", stamp));
+                    jobs.Add(Shoot(main, area, room, cut, floor, heroHeight, heroAt, tilt, 90f, "fromW", stamp));
+                    jobs.Add(Shoot(main, area, room, cut, floor, heroHeight, heroAt, tilt, 180f, "fromN", stamp));
+                    jobs.Add(Shoot(main, area, room, cut, floor, heroHeight, heroAt, tilt, 270f, "fromE", stamp));
+                }
+                Save(jobs);
             }
             finally
             {
                 foreach (Renderer r in hidden) if (r != null) r.enabled = true;
             }
+        }
+
+        private class Job
+        {
+            public string File;
+            public byte[] Pixels;
+            public int Width, Height;
+        }
+
+        // All views are written one after another on a worker, so the game only pauses for the renders.
+        private void Save(List<Job> jobs)
+        {
+            encoding = 1;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    foreach (Job job in jobs)
+                    {
+                        if (job == null) continue;
+                        var w = System.Diagnostics.Stopwatch.StartNew();
+                        PngWriter.Write(job.File, job.Pixels, job.Width, job.Height);
+                        job.Pixels = null;
+                        MelonLogger.Msg("MapCamera: saved " + Path.GetFileName(job.File) + " (" + (new FileInfo(job.File).Length / 1024) + " KB, " + w.ElapsedMilliseconds + " ms)");
+                    }
+                }
+                catch (Exception e) { MelonLogger.Error("MapCamera: saving failed: " + e.Message); }
+                finally { encoding = 0; }
+            });
         }
 
         private static Camera MainCamera()
@@ -270,16 +334,36 @@ namespace MapCamera
 
         private static float Flat(Vector3 v) { return Mathf.Sqrt(v.x * v.x + v.z * v.z); }
 
-        private void Shoot(Camera main, Bounds area, bool room, float cut, float floor, float heroHeight, Vector3 heroAt)
+        // One orthographic view of the area: tilt 0 looks straight down; otherwise the camera leans tilt degrees from straight
+        // down, looking towards yaw (0 = towards +Z, so "fromS"). The area's corners are projected onto the camera's plane and
+        // that rectangle is rendered in 2048 tiles.
+        private Job Shoot(Camera main, Bounds area, bool room, float cut, float floor, float heroHeight, Vector3 heroAt, float tilt, float yaw, string label, string stamp)
         {
             const int Tile = 2048;
+            Quaternion rot = Quaternion.Euler(90f - tilt, yaw, 0f);
+            Vector3 right = rot * Vector3.right, up = rot * Vector3.up, forward = rot * Vector3.forward;
+            Vector3 lo = area.min, hi = area.max;
+            if (room) { lo.y = Mathf.Max(lo.y, floor); hi.y = Mathf.Min(hi.y, cut); }
+            float minR = float.MaxValue, maxR = float.MinValue, minU = float.MaxValue, maxU = float.MinValue, minF = float.MaxValue, maxF = float.MinValue;
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 c = new Vector3((i & 1) == 0 ? lo.x : hi.x, (i & 2) == 0 ? lo.y : hi.y, (i & 4) == 0 ? lo.z : hi.z);
+                float r = Vector3.Dot(c, right), u = Vector3.Dot(c, up), f = Vector3.Dot(c, forward);
+                minR = Mathf.Min(minR, r); maxR = Mathf.Max(maxR, r);
+                minU = Mathf.Min(minU, u); maxU = Mathf.Max(maxU, u);
+                minF = Mathf.Min(minF, f); maxF = Mathf.Max(maxF, f);
+            }
+            float spanR = maxR - minR, spanU = maxU - minU;
             int longSide = Mathf.Clamp(resolution.Value, 256, 16384);
-            float ppu = longSide / Mathf.Max(area.size.x, area.size.z);
-            int width = Mathf.Max(1, Mathf.CeilToInt(area.size.x * ppu)), height = Mathf.Max(1, Mathf.CeilToInt(area.size.z * ppu));
+            float ppu = longSide / Mathf.Max(spanR, spanU);
+            int width = Mathf.Max(1, Mathf.CeilToInt(spanR * ppu)), height = Mathf.Max(1, Mathf.CeilToInt(spanU * ppu));
             float tileWorld = Tile / ppu;
             int tilesX = (width + Tile - 1) / Tile, tilesY = (height + Tile - 1) / Tile;
-            float top = room ? cut : area.max.y + heroHeight;
-            float depth = room ? top - floor : top - area.min.y + heroHeight;
+            float margin = heroHeight;
+            // Straight-down room views keep the camera at the cut and stop just under the floor (the cut is a plane there).
+            bool planeCut = room && tilt == 0f;
+            float startF = planeCut ? -cut : minF - margin;
+            float depth = planeCut ? cut - floor : maxF - minF + 2f * margin;
 
             GameObject go = new GameObject("MapCamera");
             Camera cam = go.AddComponent<Camera>();
@@ -295,7 +379,7 @@ namespace MapCamera
             cam.backgroundColor = new Color(0f, 0f, 0f, transparent.Value ? 0f : 1f);
             cam.nearClipPlane = Mathf.Max(0.001f, heroHeight * 0.01f);
             cam.farClipPlane = depth + cam.nearClipPlane;
-            go.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+            go.transform.rotation = rot;
 
             bool fog = RenderSettings.fog;
             float lodBias = QualitySettings.lodBias, shadowDistance = QualitySettings.shadowDistance;
@@ -316,9 +400,9 @@ namespace MapCamera
                 for (int ty = 0; ty < tilesY; ty++)
                     for (int tx = 0; tx < tilesX; tx++)
                     {
-                        // Canvas rows run top down from the area's far (+Z) edge; a render texture's rows run bottom up.
-                        float cx = area.min.x + (tx + 0.5f) * tileWorld, cz = area.max.z - (ty + 0.5f) * tileWorld;
-                        go.transform.position = new Vector3(cx, top, cz);
+                        // Canvas rows run top down from the view's top edge; a render texture's rows run bottom up.
+                        float cr = minR + (tx + 0.5f) * tileWorld, cu = maxU - (ty + 0.5f) * tileWorld;
+                        go.transform.position = right * cr + up * cu + forward * (startF - cam.nearClipPlane);
                         cam.Render();
                         RenderTexture.active = rt;
                         read.ReadPixels(new Rect(0, 0, Tile, Tile), 0, 0);
@@ -327,10 +411,7 @@ namespace MapCamera
                         int x0 = tx * Tile, y0 = ty * Tile;
                         int cols = Mathf.Min(Tile, width - x0), rows = Mathf.Min(Tile, height - y0);
                         for (int row = 0; row < rows; row++)
-                        {
-                            int srcRow = Tile - 1 - row;
-                            Buffer.BlockCopy(px, srcRow * Tile * 4, canvas, ((y0 + row) * width + x0) * 4, cols * 4);
-                        }
+                            Buffer.BlockCopy(px, (Tile - 1 - row) * Tile * 4, canvas, ((y0 + row) * width + x0) * 4, cols * 4);
                     }
             }
             finally
@@ -352,27 +433,20 @@ namespace MapCamera
             try { map = "_map" + Convert.ToInt32(Game.Invoke(null, Game.Find("dq_mapjump"), "GetMainMapNo")); } catch (Exception) { }
             string dir = Path.Combine(outDir, "photos");
             Directory.CreateDirectory(dir);
-            string file = Path.Combine(dir, (room ? "room" : "top") + map + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + width + "x" + height + ".png");
-            MelonLogger.Msg(string.Format("MapCamera: rendered {0}x{1} in {2} tiles ({3} ms, {4:0.00} px per unit), saving {5}",
-                width, height, tilesX * tilesY, watch.ElapsedMilliseconds, ppu, Path.GetFileName(file)));
+            string file = Path.Combine(dir, (room ? "room" : "area") + map + "_" + stamp + "_" + label + "_" + width + "x" + height + ".png");
+            MelonLogger.Msg(string.Format("MapCamera: {0}: rendered {1}x{2} in {3} tiles ({4} ms, {5:0.00} px per unit)",
+                label, width, height, tilesX * tilesY, watch.ElapsedMilliseconds, ppu));
             // Where the picture sits in the world, so it can be lined up with the game's own maps and the live map later.
             File.WriteAllText(Path.ChangeExtension(file, ".txt"), string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                "picture {0}x{1}, {2:0.####} px per unit, image top = +Z, right = +X\r\nworld x {3:0.###} to {4:0.###}\r\nworld z {5:0.###} to {6:0.###}\r\n" +
-                "camera height {7:0.###}, depth {8:0.###}\r\nhero at {9:0.###}, {10:0.###}, {11:0.###} (height {12:0.###})\r\n",
-                width, height, ppu, area.min.x, area.min.x + width / ppu, area.max.z - height / ppu, area.max.z, top, depth,
-                heroAt.x, heroAt.y, heroAt.z, heroHeight));
-            encoding = 1;
-            System.Threading.ThreadPool.QueueUserWorkItem(delegate
-            {
-                try
-                {
-                    var w = System.Diagnostics.Stopwatch.StartNew();
-                    PngWriter.Write(file, canvas, width, height);
-                    MelonLogger.Msg("MapCamera: saved " + Path.GetFileName(file) + " (" + (new FileInfo(file).Length / 1024) + " KB, " + w.ElapsedMilliseconds + " ms)");
-                }
-                catch (Exception e) { MelonLogger.Error("MapCamera: saving failed: " + e.Message); }
-                finally { encoding = 0; }
-            });
+                "view {0}: tilt {1:0.#} degrees from straight down, looking towards yaw {2:0.#} (0 = +Z)\r\n" +
+                "picture {3}x{4}, {5:0.####} px per unit; picture right = ({6:0.###}, {7:0.###}, {8:0.###}), picture up = ({9:0.###}, {10:0.###}, {11:0.###})\r\n" +
+                "picture left edge at {12:0.###} along right, top edge at {13:0.###} along up\r\n" +
+                "area x {14:0.###} to {15:0.###}, y {16:0.###} to {17:0.###}, z {18:0.###} to {19:0.###}\r\n" +
+                "hero at {20:0.###}, {21:0.###}, {22:0.###} (height {23:0.###}){24}\r\n",
+                label, tilt, yaw, width, height, ppu, right.x, right.y, right.z, up.x, up.y, up.z, minR, maxU,
+                area.min.x, area.max.x, area.min.y, area.max.y, area.min.z, area.max.z, heroAt.x, heroAt.y, heroAt.z, heroHeight,
+                room ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "; room cut at {0:0.###}, floor at {1:0.###}", cut, floor) : ""));
+            return new Job { File = file, Pixels = canvas, Width = width, Height = height };
         }
     }
 

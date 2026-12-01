@@ -7,12 +7,12 @@ John has the ideas, designs and tests; Claude writes the code.
 | Key | What it does |
 | --- | --- |
 | F8 | Saves the map art the game has loaded (town and dungeon maps, area map tiles) as PNG at full size, and lists every loaded texture with "map" or "navi" in its name, with its size, in the MelonLoader log. |
-| F9 | Photographs everything loaded around you straight from above, with no perspective, as one big PNG. |
-| F10 | The same, with everything above about head height cut away, for rooms with a ceiling. |
+| F9 | Photographs everything loaded around you straight from above, with no perspective, as one big PNG, plus four angled views (from the south, west, north and east). |
+| F10 | The same for the room you are in: everything above about head height and everything below your floor is left out, so each floor of a house gets its own pictures. |
 
 Pictures go to `UserData/MapCamera/art` and `UserData/MapCamera/photos` in the game folder. The game pauses for a moment while a photo is taken; saving happens in the background and the log says when it is done.
 
-Settings are in `UserData/MelonPreferences.cfg` under `[MapCamera]`, created on first run: the three keys, `Resolution` (long side of a photo, default 4096, up to 16384), `AntiAliasing`, `HideCharacters`, `TransparentBackground`, `CutHeights` (where F10 cuts, in hero heights above the hero's feet) and `RadiusHeroHeights` (0 photographs everything loaded).
+Settings are in `UserData/MelonPreferences.cfg` under `[MapCamera]`, created on first run: the three keys, `Resolution` (long side of a photo, default 4096, up to 16384), `AntiAliasing`, `Angles` (the four angled views, on by default), `TiltDegrees` (how far they lean, default 35), `ArtScale` (F8 also saves map art this many times bigger, default 16), `HideCharacters`, `TransparentBackground`, `CutHeights` (where F10 cuts, in hero heights above the hero's feet) and `RadiusHeroHeights` (0 photographs everything loaded).
 
 The pictures come from the game you own. Keep them for your own use; sharing them means sharing Square Enix's art.
 
