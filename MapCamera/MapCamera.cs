@@ -5,7 +5,7 @@ using System.Reflection;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.1.2", "cloudhaacker (ideas, design, testing) and Claude (code)")]
+[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.1.3", "cloudhaacker (ideas, design, testing) and Claude (code)")]
 
 namespace MapCamera
 {
@@ -24,6 +24,8 @@ namespace MapCamera
         private MelonPreferences_Entry<bool> angles;
         private string outDir;
         private volatile int encoding;
+        private Place placeNow;
+        private string placeStamp;
 
         public override void OnInitializeMelon()
         {
@@ -378,7 +380,10 @@ namespace MapCamera
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = new Color(0f, 0f, 0f, transparent.Value ? 0f : 1f);
             cam.nearClipPlane = Mathf.Max(0.001f, heroHeight * 0.01f);
-            cam.farClipPlane = depth + cam.nearClipPlane;
+            // Angled room views clip at the cut height with an oblique near plane (a straight-down view uses the near plane itself);
+            // the oblique plane also tilts the far plane, so that one is pushed well back.
+            bool obliqueCut = room && tilt > 0f;
+            cam.farClipPlane = (obliqueCut ? depth * 8f : depth) + cam.nearClipPlane;
             go.transform.rotation = rot;
 
             bool fog = RenderSettings.fog;
@@ -403,6 +408,14 @@ namespace MapCamera
                         // Canvas rows run top down from the view's top edge; a render texture's rows run bottom up.
                         float cr = minR + (tx + 0.5f) * tileWorld, cu = maxU - (ty + 0.5f) * tileWorld;
                         go.transform.position = right * cr + up * cu + forward * (startF - cam.nearClipPlane);
+                        if (obliqueCut)
+                        {
+                            cam.ResetProjectionMatrix();
+                            Matrix4x4 toCam = cam.worldToCameraMatrix;
+                            Vector3 p = toCam.MultiplyPoint(new Vector3(heroAt.x, cut, heroAt.z));
+                            Vector3 n = toCam.MultiplyVector(Vector3.down).normalized;
+                            cam.projectionMatrix = cam.CalculateObliqueMatrix(new Vector4(n.x, n.y, n.z, -Vector3.Dot(p, n)));
+                        }
                         cam.Render();
                         RenderTexture.active = rt;
                         read.ReadPixels(new Rect(0, 0, Tile, Tile), 0, 0);
@@ -429,9 +442,10 @@ namespace MapCamera
             }
             if (!transparent.Value) for (int i = 3; i < canvas.Length; i += 4) canvas[i] = 255;
 
-            string map = "";
-            try { map = "_map" + Convert.ToInt32(Game.Invoke(null, Game.Find("dq_mapjump"), "GetMainMapNo")); } catch (Exception) { }
-            string dir = Path.Combine(outDir, "photos");
+            if (placeStamp != stamp) { placeNow = Place.Now(outDir); placeStamp = stamp; }
+            Place place = placeNow;
+            string map = "_" + place.FileTag;
+            string dir = Path.Combine(Path.Combine(outDir, "photos"), Safe(place.Folder));
             Directory.CreateDirectory(dir);
             string file = Path.Combine(dir, (room ? "room" : "area") + map + "_" + stamp + "_" + label + "_" + width + "x" + height + ".png");
             MelonLogger.Msg(string.Format("MapCamera: {0}: rendered {1}x{2} in {3} tiles ({4} ms, {5:0.00} px per unit)",
@@ -442,11 +456,83 @@ namespace MapCamera
                 "picture {3}x{4}, {5:0.####} px per unit; picture right = ({6:0.###}, {7:0.###}, {8:0.###}), picture up = ({9:0.###}, {10:0.###}, {11:0.###})\r\n" +
                 "picture left edge at {12:0.###} along right, top edge at {13:0.###} along up\r\n" +
                 "area x {14:0.###} to {15:0.###}, y {16:0.###} to {17:0.###}, z {18:0.###} to {19:0.###}\r\n" +
-                "hero at {20:0.###}, {21:0.###}, {22:0.###} (height {23:0.###}){24}\r\n",
+                "hero at {20:0.###}, {21:0.###}, {22:0.###} (height {23:0.###}){24}\r\n" + place.Describe(),
                 label, tilt, yaw, width, height, ppu, right.x, right.y, right.z, up.x, up.y, up.z, minR, maxU,
                 area.min.x, area.max.x, area.min.y, area.max.y, area.min.z, area.max.z, heroAt.x, heroAt.y, heroAt.z, heroHeight,
                 room ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "; room cut at {0:0.###}, floor at {1:0.###}", cut, floor) : ""));
             return new Job { File = file, Pixels = canvas, Width = width, Height = height };
+        }
+    }
+
+    // Where the hero is, as the game names it: the map title (e.g. Farebury), the map's file name, the interior's file name and
+    // the sub map number. Rooms have no display names in the game, so UserData/MapCamera/names.txt can give the interior names
+    // ("m01i03 = Kalderasha's house"); photos are filed by place and room.
+    internal class Place
+    {
+        public int MapNo = -1, SubMapNo = -1;
+        public string Title = "", MapName = "", Interior = "", RoomName = "";
+
+        public string Folder
+        {
+            get
+            {
+                string place = Title.Length > 0 ? Title : (MapName.Length > 0 ? MapName : "map" + MapNo);
+                string room = RoomName.Length > 0 ? RoomName : (Interior.Length > 0 ? Interior : "outside");
+                return place + " - " + room;
+            }
+        }
+
+        public string FileTag { get { return "map" + MapNo + (Interior.Length > 0 ? "_" + Interior : "") + (SubMapNo >= 0 ? "_sub" + SubMapNo : ""); } }
+
+        public string Describe()
+        {
+            return string.Format("place: map {0} '{1}' (file {2}), sub map {3}, interior '{4}'{5}\r\n",
+                MapNo, Title, MapName, SubMapNo, Interior, RoomName.Length > 0 ? " = " + RoomName : "");
+        }
+
+        public static Place Now(string outDir)
+        {
+            var place = new Place();
+            Type jump = Game.Find("dq_mapjump");
+            try { place.MapNo = Convert.ToInt32(Game.Invoke(null, jump, "GetMainMapNo")); } catch (Exception) { }
+            try { place.SubMapNo = Convert.ToInt32(Game.Invoke(null, jump, "GetSubMapNo")); } catch (Exception) { }
+            try { place.MapName = Clean(Game.Invoke(null, jump, "GetNowMapName") as string); } catch (Exception) { }
+            try { place.Interior = Clean(Game.Invoke(null, jump, "get_NowInterior") as string); } catch (Exception) { }
+            try
+            {
+                MethodInfo title = Game.Find("dq_mapinfo").GetMethod("GetMapTitle", new[] { typeof(int) });
+                string t = Clean(title.Invoke(null, new object[] { place.MapNo }) as string);
+                if (t.Length > 2 && t[0] == '(' && t[t.Length - 1] == ')') t = t.Substring(1, t.Length - 2);
+                place.Title = t;
+            }
+            catch (Exception) { }
+            try
+            {
+                string names = Path.Combine(outDir, "names.txt");
+                if (!File.Exists(names))
+                {
+                    Directory.CreateDirectory(outDir);
+                    File.WriteAllText(names, "# Room names for MapCamera photos, one per line: interior = name, e.g.\r\n# m01i03 = Kalderasha's house\r\n# Each photo's .txt shows the interior it was taken in.\r\n");
+                }
+                foreach (string line in File.ReadAllLines(names))
+                {
+                    int eq = line.IndexOf('=');
+                    if (line.StartsWith("#") || eq <= 0) continue;
+                    if (place.Interior.Length > 0 && string.Equals(line.Substring(0, eq).Trim(), place.Interior, StringComparison.OrdinalIgnoreCase))
+                        place.RoomName = line.Substring(eq + 1).Trim();
+                }
+            }
+            catch (Exception) { }
+            MelonLogger.Msg("MapCamera: " + place.Describe().Trim());
+            return place;
+        }
+
+        private static string Clean(string text)
+        {
+            if (text == null) return "";
+            var b = new System.Text.StringBuilder();
+            foreach (char c in text) if (c >= ' ') b.Append(c);
+            return b.ToString().Trim();
         }
     }
 
