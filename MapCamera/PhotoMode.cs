@@ -40,19 +40,29 @@ namespace MapCamera
             "BACKDROP  J hides the sky, sea and far scenery",
             "SCREEN    H help on/off,  U all text on/off",
             "LEAVE     F7",
+            "",
+            "CONTROLLER  left stick move, right stick turn and tilt, triggers zoom, L3 fast on/off, R3 snap turn",
+            "            A picture,  B leave,  Y ceiling on/off (D-pad up/down moves it),  X floor on/off (L1/R1 move it)",
+            "            Back reset,  Start help,  D-pad left backdrop,  D-pad right all text.  L3 + R3 together enters/leaves",
         };
+        private bool padFast, releaseWait;
 
         // Runs before the other keys; true while photo mode owns the keyboard.
         private bool PhotoUpdate()
         {
+            Pad.Update();
+            // Both stick clicks together, the second one pressed now.
+            bool padToggle = Pad.Held(Pad.L3) && Pad.Held(Pad.R3) && (Pad.Pressed(Pad.L3) || Pad.Pressed(Pad.R3));
             if (!photoOn)
             {
-                if (Pressed(photoKey.Value)) PhotoEnter();
+                // The game keeps not seeing the controller until the buttons that left photo mode are let go.
+                if (releaseWait && !Pad.AnyHeld()) { releaseWait = false; InputBlock.On = false; }
+                if (Pressed(photoKey.Value) || padToggle) PhotoEnter();
                 return photoOn;
             }
-            if (Pressed(photoKey.Value)) { PhotoExit(); return true; }
+            if (Pressed(photoKey.Value) || padToggle || Pad.Pressed(Pad.B)) { PhotoExit(); return true; }
             Steer(Time.unscaledDeltaTime);
-            if (Pressed(topKey.Value)) PhotoSave();
+            if (Pressed(topKey.Value) || Pad.Pressed(Pad.A)) PhotoSave();
             return true;
         }
 
@@ -109,7 +119,7 @@ namespace MapCamera
         private void PhotoExit()
         {
             photoOn = false;
-            InputBlock.On = false;
+            releaseWait = true;
             SetFloorHide(false);
             SetBackdrop(false);
             foreach (Behaviour b in photoOff) if (b != null) b.enabled = true;
@@ -153,7 +163,16 @@ namespace MapCamera
             if (Held(KeyCode.D) || Held(KeyCode.RightArrow)) focus += right * pan;
             if (Held(KeyCode.A) || Held(KeyCode.LeftArrow)) focus -= right * pan;
 
-            float wheel = Input.mouseScrollDelta.y;
+            // Controller: sticks move and turn, triggers zoom.
+            float lx = Pad.Axis(0), ly = Pad.Axis(1), rx = Pad.Axis(2), ry = Pad.Axis(3);
+            if (Pad.Pressed(Pad.L3) && !Pad.Held(Pad.R3)) padFast = !padFast;
+            float padSpeed = (padFast ? 3f : 1f) * pan / Mathf.Max(0.0001f, speed);
+            focus += (right * lx + ahead * ly) * padSpeed;
+            yaw += rx * 90f * dt;
+            tilt -= ry * 40f * dt;
+            if (Pad.Pressed(Pad.R3) && !Pad.Held(Pad.L3)) yaw = Mathf.Round(yaw / 45f) * 45f;
+
+            float wheel = Input.mouseScrollDelta.y + (Pad.Axis(5) - Pad.Axis(4)) * 10f * dt;
             if (Held(KeyCode.Z)) wheel += 2f * speed * dt * 5f;
             if (Held(KeyCode.X)) wheel -= 2f * speed * dt * 5f;
             if (wheel != 0f) viewHalf = Mathf.Clamp(viewHalf * Mathf.Pow(0.88f, wheel), heroH * 0.5f, heroH * 2000f);
@@ -166,25 +185,26 @@ namespace MapCamera
             if (Held(KeyCode.F)) tilt -= 30f * speed * dt;
             tilt = Mathf.Clamp(tilt, 0f, 75f);
 
-            if (Down(KeyCode.C)) cutOn = !cutOn;
-            if (Held(KeyCode.T)) cutY += heroH * speed * dt;
-            if (Held(KeyCode.G)) cutY -= heroH * speed * dt;
-            if (Down(KeyCode.V)) SetFloorHide(!floorOn);
-            if (Held(KeyCode.Y) || Held(KeyCode.B))
+            if (Down(KeyCode.C) || Pad.Pressed(Pad.Y)) cutOn = !cutOn;
+            if (Held(KeyCode.T) || Pad.Held(Pad.Up)) cutY += heroH * speed * dt;
+            if (Held(KeyCode.G) || Pad.Held(Pad.Down)) cutY -= heroH * speed * dt;
+            if (Down(KeyCode.V) || Pad.Pressed(Pad.X)) SetFloorHide(!floorOn);
+            bool floorUp = Held(KeyCode.Y) || Pad.Held(Pad.R1), floorDown = Held(KeyCode.B) || Pad.Held(Pad.L1);
+            if (floorUp || floorDown)
             {
-                floorY += (Held(KeyCode.Y) ? 1f : -1f) * heroH * speed * dt;
+                floorY += (floorUp ? 1f : -1f) * heroH * speed * dt;
                 if (floorOn) { SetFloorHide(false); SetFloorHide(true); }
             }
-            if (Down(KeyCode.Backspace))
+            if (Down(KeyCode.Backspace) || Pad.Pressed(Pad.Back))
             {
                 Vector3 heroAt;
                 HeroBody(MainCamera() ?? photoCam, out heroAt, out feetY, out heroH);
                 focus = new Vector3(heroAt.x, feetY, heroAt.z);
                 yaw = 0f; tilt = 0f;
             }
-            if (Down(KeyCode.J)) SetBackdrop(!backdropOff);
-            if (Down(KeyCode.H)) helpOn = !helpOn;
-            if (Down(KeyCode.U)) hudOn = !hudOn;
+            if (Down(KeyCode.J) || Pad.Pressed(Pad.Left)) SetBackdrop(!backdropOff);
+            if (Down(KeyCode.H) || Pad.Pressed(Pad.Start)) helpOn = !helpOn;
+            if (Down(KeyCode.U) || Pad.Pressed(Pad.Right)) hudOn = !hudOn;
 
             float aspect = Screen.height > 0 ? (float)Screen.width / Screen.height : 1f;
             Aim(photoCam, focus, viewHalf, aspect);
@@ -326,15 +346,16 @@ namespace MapCamera
 
         public override void OnGUI()
         {
-            if (!photoOn || !hudOn) return;
             if (hudStyle == null)
             {
                 hudStyle = new GUIStyle(GUI.skin.label);
                 hudStyle.fontSize = Mathf.Max(14, Screen.height / 50);
                 hudStyle.normal.textColor = Color.white;
             }
+            if (!photoOn) { SurveyGUI(); return; }
+            if (!hudOn) return;
             var lines = new List<string>();
-            lines.Add("PHOTO MODE    F9 take picture    F7 leave    H help");
+            lines.Add("PHOTO MODE    F9 / A take picture    F7 / B leave    H / Start help" + (padFast ? "    (stick fast)" : ""));
             lines.Add(string.Format("turn {0:0} deg   tilt {1:0} deg   view {2:0} m wide   ceiling {3}   floor {4}" + (backdropOff ? "   backdrop hidden" : ""),
                 yaw, tilt, viewHalf * 2f * ((float)Screen.width / Mathf.Max(1, Screen.height)),
                 cutOn ? string.Format("{0:0.0} above feet", (cutY - feetY)) : "off",
@@ -343,7 +364,7 @@ namespace MapCamera
             else if (lastSaved.Length > 0) lines.Add(lastSaved.Replace("saving ", "saved "));
             if (helpOn) { lines.Add(""); lines.AddRange(HelpLines); }
             float lineH = hudStyle.fontSize * 1.5f;
-            float boxW = hudStyle.fontSize * 34f, boxH = lines.Count * lineH + 12f;
+            float boxW = hudStyle.fontSize * 44f, boxH = lines.Count * lineH + 12f;
             GUI.color = new Color(0f, 0f, 0f, 0.6f);
             GUI.DrawTexture(new Rect(8, 8, boxW, boxH), Texture2D.whiteTexture);
             GUI.color = Color.white;

@@ -5,7 +5,7 @@ using System.Reflection;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.2.1", "cloudhaacker (ideas, design, testing) and Claude (code)")]
+[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.3.0", "cloudhaacker (ideas, design, testing) and Claude (code)")]
 
 namespace MapCamera
 {
@@ -45,8 +45,9 @@ namespace MapCamera
             radius = cat.CreateEntry("RadiusHeroHeights", 0f, null, "Only photograph this far around the hero, in hero heights (0 = all that is loaded)", false, false, null);
             outDir = Path.Combine(MelonUtils.UserDataDirectory, "MapCamera");
             photoKey = cat.CreateEntry("PhotoModeKey", "F7", null, "Enter and leave photo mode (a camera you steer)", false, false, null);
+            SurveyPrefs(cat);
             MelonLogger.Msg("MapCamera ready: " + photoKey.Value + " photo mode, " + dumpKey.Value + " saves map art, " + topKey.Value + " photographs from above, "
-                + roomKey.Value + " photographs a room without its ceiling. Output: " + outDir);
+                + roomKey.Value + " photographs a room without its ceiling, " + surveyKey.Value + " survey on/off, " + stitchKey.Value + " stitches the survey. Output: " + outDir);
         }
 
         public override void OnUpdate()
@@ -54,6 +55,7 @@ namespace MapCamera
             try
             {
                 if (PhotoUpdate()) return;
+                SurveyUpdate();
                 if (Pressed(dumpKey.Value)) DumpArt();
                 else if (Pressed(topKey.Value)) Photograph(false);
                 else if (Pressed(roomKey.Value)) Photograph(true);
@@ -521,6 +523,16 @@ namespace MapCamera
                 return name != null && name.StartsWith("f_");
             }
             catch (Exception) { return false; }
+        }
+
+        // Changes when the hero goes to another map or into another interior (cheap; no logging).
+        public static string Key()
+        {
+            Type jump = Game.Find("dq_mapjump");
+            string key = "";
+            try { key += Convert.ToInt32(Game.Invoke(null, jump, "GetMainMapNo")); } catch (Exception) { }
+            try { key += "|" + (Game.Invoke(null, jump, "get_NowInterior") as string); } catch (Exception) { }
+            return key;
         }
 
         public static Place Now(string outDir)
