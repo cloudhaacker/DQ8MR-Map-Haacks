@@ -10,7 +10,10 @@ namespace MapCamera
     // and is steered by keyboard and mouse; one key saves exactly the framed view at full resolution. Keys are listed in HelpLines.
     public partial class MapCameraMod
     {
-        private bool photoOn;
+        private bool photoOn, inputBlockReady;
+        private readonly List<Behaviour> photoOff = new List<Behaviour>();
+        private readonly List<Renderer> backdropHidden = new List<Renderer>();
+        private bool backdropOff;
         private GameObject photoGo;
         private Camera photoCam;
         private Vector3 focus;
@@ -34,6 +37,7 @@ namespace MapCamera
             "FLOOR     V hides everything below the hero's floor,  Y / B move it",
             "RESET     Backspace (back over the hero, straight down)",
             "PICTURE   F9 saves the framed view at full size",
+            "BACKDROP  J hides the sky, sea and far scenery",
             "SCREEN    H help on/off,  U all text on/off",
             "LEAVE     F7",
         };
@@ -65,8 +69,17 @@ namespace MapCamera
             floorY = feetY - 0.25f * heroH;
             cutOn = false; floorOn = false;
 
+            if (!inputBlockReady) { inputBlockReady = true; try { InputBlock.Install(); } catch (Exception e) { MelonLogger.Warning("MapCamera: input block failed: " + e.Message); } }
+            InputBlock.On = true;
             photoHidden.Clear();
-            if (hideCharacters.Value) HideCharacters(photoHidden);
+            photoOff.Clear();
+            if (hideCharacters.Value)
+            {
+                HideCharacters(photoHidden);
+                // Blob shadows are projectors, not renderers.
+                foreach (Projector p in UnityEngine.Object.FindObjectsOfType<Projector>())
+                    if (p.enabled) { p.enabled = false; photoOff.Add(p); }
+            }
             savedTimeScale = Time.timeScale;
             Time.timeScale = 0f;
             LockPad(true);
@@ -96,7 +109,11 @@ namespace MapCamera
         private void PhotoExit()
         {
             photoOn = false;
+            InputBlock.On = false;
             SetFloorHide(false);
+            SetBackdrop(false);
+            foreach (Behaviour b in photoOff) if (b != null) b.enabled = true;
+            photoOff.Clear();
             foreach (Renderer r in photoHidden) if (r != null) r.enabled = true;
             photoHidden.Clear();
             if (photoGo != null) UnityEngine.Object.Destroy(photoGo);
@@ -165,6 +182,7 @@ namespace MapCamera
                 focus = new Vector3(heroAt.x, feetY, heroAt.z);
                 yaw = 0f; tilt = 0f;
             }
+            if (Down(KeyCode.J)) SetBackdrop(!backdropOff);
             if (Down(KeyCode.H)) helpOn = !helpOn;
             if (Down(KeyCode.U)) hudOn = !hudOn;
 
@@ -192,6 +210,27 @@ namespace MapCamera
                 Vector3 n = toCam.MultiplyVector(Vector3.down).normalized;
                 cam.projectionMatrix = cam.CalculateObliqueMatrix(new Vector4(n.x, n.y, n.z, -Vector3.Dot(p, n)));
             }
+        }
+
+        // Sky domes, the far backdrop plate and the open sea: named so in this game, or far bigger than any building.
+        private void SetBackdrop(bool on)
+        {
+            if (!on)
+            {
+                foreach (Renderer r in backdropHidden) if (r != null) r.enabled = true;
+                backdropHidden.Clear();
+                backdropOff = false;
+                return;
+            }
+            foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
+            {
+                if (!r.enabled) continue;
+                string n = r.name.ToLowerInvariant();
+                Bounds b = r.bounds;
+                bool named = n.StartsWith("back") || n.Contains("farthest") || n.Contains("sky") || n.StartsWith("sea");
+                if (named || Mathf.Max(b.size.x, b.size.z) > 400f * heroH) { r.enabled = false; backdropHidden.Add(r); }
+            }
+            backdropOff = true;
         }
 
         private void SetFloorHide(bool on)
@@ -296,7 +335,7 @@ namespace MapCamera
             }
             var lines = new List<string>();
             lines.Add("PHOTO MODE    F9 take picture    F7 leave    H help");
-            lines.Add(string.Format("turn {0:0} deg   tilt {1:0} deg   view {2:0} m wide   ceiling {3}   floor {4}",
+            lines.Add(string.Format("turn {0:0} deg   tilt {1:0} deg   view {2:0} m wide   ceiling {3}   floor {4}" + (backdropOff ? "   backdrop hidden" : ""),
                 yaw, tilt, viewHalf * 2f * ((float)Screen.width / Mathf.Max(1, Screen.height)),
                 cutOn ? string.Format("{0:0.0} above feet", (cutY - feetY)) : "off",
                 floorOn ? string.Format("{0:0.0} from feet", (floorY - feetY)) : "shown"));

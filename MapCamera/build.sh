@@ -11,5 +11,5 @@ mcs -target:library -nostdlib -noconfig -nowarn:1701,1702 -out:"$out/MapCamera.d
   -r:"$managed/mscorlib.dll" -r:"$managed/System.dll" -r:"$managed/System.Core.dll" \
   -r:"$managed/UnityEngine.dll" -r:"$managed/UnityEngine.CoreModule.dll" \
   -r:"$managed/UnityEngine.ImageConversionModule.dll" -r:"$managed/UnityEngine.IMGUIModule.dll" -r:"$managed/UnityEngine.InputModule.dll" -r:"$managed/UnityEngine.ParticleSystemModule.dll" \
-  -r:"$melon/MelonLoader.dll" \
+  -r:"$melon/MelonLoader.dll" -r:"$melon/0Harmony.dll" \
   "$here"/*.cs

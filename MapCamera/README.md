@@ -6,7 +6,7 @@ John has the ideas, designs and tests; Claude writes the code.
 
 | Key | What it does |
 | --- | --- |
-| F7 | Photo mode: the game holds still, the hero and townsfolk vanish, and you steer the overhead camera yourself (WASD/arrows move, mouse wheel or Z/X zoom, Q/E turn, N snaps to 45 degrees, R/F tilt, C ceiling cut with T/G to move it, V hides everything below the floor with Y/B to move it, Backspace resets, H help, U hides the text). F9 saves exactly the framed view at full size; F7 leaves. |
+| F7 | Photo mode: the game holds still, the hero and townsfolk vanish, and you steer the overhead camera yourself (WASD/arrows move, mouse wheel or Z/X zoom, Q/E turn, N snaps to 45 degrees, R/F tilt, C ceiling cut with T/G to move it, V hides everything below the floor with Y/B to move it, J hides the sky, sea and far scenery, Backspace resets, H help, U hides the text). F9 saves exactly the framed view at full size; F7 leaves. |
 | F8 | Saves the map art the game has loaded (town and dungeon maps, area map tiles) as PNG at full size, and lists every loaded texture with "map" or "navi" in its name, with its size, in the MelonLoader log. |
 | F9 | Photographs everything loaded around you straight from above, with no perspective, as one big PNG, plus four angled views (from the south, west, north and east). |
 | F10 | The same for the room you are in: everything above about head height and everything below your floor is left out, so each floor of a house gets its own pictures. |
