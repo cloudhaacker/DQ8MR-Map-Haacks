@@ -5,7 +5,7 @@ using System.Reflection;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.1.4", "cloudhaacker (ideas, design, testing) and Claude (code)")]
+[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.2.0", "cloudhaacker (ideas, design, testing) and Claude (code)")]
 
 namespace MapCamera
 {
@@ -15,9 +15,9 @@ namespace MapCamera
     //  F9  photographs everything loaded around you straight from above (no perspective) as one big PNG.
     //  F10 the same, with everything above about head height cut away, for rooms with a ceiling.
     // Pictures go to UserData/MapCamera in the game folder. Keys and sizes are in UserData/MelonPreferences.cfg [MapCamera].
-    public class MapCameraMod : MelonMod
+    public partial class MapCameraMod : MelonMod
     {
-        private MelonPreferences_Entry<string> dumpKey, topKey, roomKey;
+        private MelonPreferences_Entry<string> dumpKey, topKey, roomKey, photoKey;
         private MelonPreferences_Entry<int> resolution, antiAlias;
         private MelonPreferences_Entry<bool> hideCharacters, transparent;
         private MelonPreferences_Entry<float> cutHeights, radius, tiltDegrees, artScale, fieldRadius;
@@ -44,7 +44,8 @@ namespace MapCamera
             artScale = cat.CreateEntry("ArtScale", 16f, null, "F8 also saves map window art this many times its reported size (the game may hold finer art than it reports)", false, false, null);
             radius = cat.CreateEntry("RadiusHeroHeights", 0f, null, "Only photograph this far around the hero, in hero heights (0 = all that is loaded)", false, false, null);
             outDir = Path.Combine(MelonUtils.UserDataDirectory, "MapCamera");
-            MelonLogger.Msg("MapCamera ready: " + dumpKey.Value + " saves map art, " + topKey.Value + " photographs from above, "
+            photoKey = cat.CreateEntry("PhotoModeKey", "F7", null, "Enter and leave photo mode (a camera you steer)", false, false, null);
+            MelonLogger.Msg("MapCamera ready: " + photoKey.Value + " photo mode, " + dumpKey.Value + " saves map art, " + topKey.Value + " photographs from above, "
                 + roomKey.Value + " photographs a room without its ceiling. Output: " + outDir);
         }
 
@@ -52,6 +53,7 @@ namespace MapCamera
         {
             try
             {
+                if (PhotoUpdate()) return;
                 if (Pressed(dumpKey.Value)) DumpArt();
                 else if (Pressed(topKey.Value)) Photograph(false);
                 else if (Pressed(roomKey.Value)) Photograph(true);
@@ -59,7 +61,7 @@ namespace MapCamera
             catch (Exception e) { MelonLogger.Error("MapCamera: " + e); }
         }
 
-        private static bool Pressed(string key)
+        internal static bool Pressed(string key)
         {
             try { return Input.GetKeyDown((KeyCode)Enum.Parse(typeof(KeyCode), key, true)); }
             catch (Exception) { return false; }
@@ -140,7 +142,7 @@ namespace MapCamera
             wanted[tex] = from;
         }
 
-        private static string Safe(string name)
+        internal static string Safe(string name)
         {
             foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
             return name.Replace(' ', '_');
@@ -177,37 +179,12 @@ namespace MapCamera
             Camera main = MainCamera();
             if (main == null) { MelonLogger.Warning("MapCamera: no game camera found"); return; }
 
-            // The hero: CScene.GetControlChara().unityCharacter (a MonoBehaviour).
-            Transform hero = Hero();
-            Bounds heroBounds = new Bounds(main.transform.position, Vector3.zero);
-            bool haveHero = false;
-            if (hero != null)
-                foreach (Renderer r in hero.GetComponentsInChildren<Renderer>())
-                {
-                    // Only the body: a held weapon or an effect made the height read 2.3 instead of 1.76.
-                    if (!r.enabled || !(r is SkinnedMeshRenderer)) continue;
-                    if (!haveHero) { heroBounds = r.bounds; haveHero = true; } else heroBounds.Encapsulate(r.bounds);
-                }
-            float heroHeight = haveHero && heroBounds.size.y > 0.01f ? heroBounds.size.y : 1f;
-            float feet = haveHero ? heroBounds.min.y : main.transform.position.y;
-            Vector3 heroAt = haveHero ? heroBounds.center : main.transform.position;
+            Vector3 heroAt;
+            float feet, heroHeight;
+            HeroBody(main, out heroAt, out feet, out heroHeight);
             float cut = feet + cutHeights.Value * heroHeight;
-
-            // What to hide: every character model and its blob shadow.
             var hidden = new List<Renderer>();
-            if (hideCharacters.Value)
-                foreach (string typeName in new[] { "UnityCharacter", "CharacterShadow" })
-                {
-                    Type t = Game.Find(typeName);
-                    if (t == null) continue;
-                    foreach (UnityEngine.Object o in UnityEngine.Object.FindObjectsOfType(t))
-                    {
-                        Component c = o as Component;
-                        if (c == null) continue;
-                        foreach (Renderer r in c.GetComponentsInChildren<Renderer>())
-                            if (r.enabled) { r.enabled = false; hidden.Add(r); }
-                    }
-                }
+            if (hideCharacters.Value) HideCharacters(hidden);
 
             try
             {
@@ -242,7 +219,7 @@ namespace MapCamera
             }
         }
 
-        private class Job
+        internal class Job
         {
             public string File;
             public byte[] Pixels;
@@ -250,7 +227,7 @@ namespace MapCamera
         }
 
         // All views are written one after another on a worker, so the game only pauses for the renders.
-        private void Save(List<Job> jobs)
+        internal void Save(List<Job> jobs)
         {
             encoding = 1;
             System.Threading.ThreadPool.QueueUserWorkItem(delegate
@@ -271,13 +248,48 @@ namespace MapCamera
             });
         }
 
-        private static Camera MainCamera()
+        // The hero's body (CScene.GetControlChara().unityCharacter, skinned meshes only: a held weapon or an effect made the
+        // height read 2.3 instead of 1.76).
+        internal static void HeroBody(Camera main, out Vector3 at, out float feet, out float height)
+        {
+            Transform hero = Hero();
+            Bounds body = new Bounds(main.transform.position, Vector3.zero);
+            bool have = false;
+            if (hero != null)
+                foreach (Renderer r in hero.GetComponentsInChildren<Renderer>())
+                {
+                    if (!r.enabled || !(r is SkinnedMeshRenderer)) continue;
+                    if (!have) { body = r.bounds; have = true; } else body.Encapsulate(r.bounds);
+                }
+            height = have && body.size.y > 0.01f ? body.size.y : 1f;
+            feet = have ? body.min.y : main.transform.position.y;
+            at = have ? body.center : main.transform.position;
+        }
+
+        // Every character model and its blob shadow, switched off; the caller switches them back on.
+        internal static void HideCharacters(List<Renderer> hidden)
+        {
+            foreach (string typeName in new[] { "UnityCharacter", "CharacterShadow" })
+            {
+                Type t = Game.Find(typeName);
+                if (t == null) continue;
+                foreach (UnityEngine.Object o in UnityEngine.Object.FindObjectsOfType(t))
+                {
+                    Component c = o as Component;
+                    if (c == null) continue;
+                    foreach (Renderer r in c.GetComponentsInChildren<Renderer>())
+                        if (r.enabled) { r.enabled = false; hidden.Add(r); }
+                }
+            }
+        }
+
+        internal static Camera MainCamera()
         {
             foreach (Camera c in Camera.allCameras) if (c.name == "a main") return c;
             return Camera.main;
         }
 
-        private static Transform Hero()
+        internal static Transform Hero()
         {
             try
             {
