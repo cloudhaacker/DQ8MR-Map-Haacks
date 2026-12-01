@@ -5,7 +5,7 @@ using System.Reflection;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.1.0", "DroidDeck Dual Screen")]
+[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.1.1", "cloudhaacker (ideas, design, testing) and Claude (code)")]
 
 namespace MapCamera
 {
@@ -68,15 +68,18 @@ namespace MapCamera
 
             // The textures behind every town/dungeon map window that exists (the game's own, or DualScreenBridge's hidden copy).
             Type widget = Game.Find("UIWidget");
+            int windows = 0;
             foreach (Transform t in Resources.FindObjectsOfTypeAll<Transform>())
             {
                 if (t.name != "Sprite_map" || widget == null) continue;
+                windows++;
                 Component w = t.GetComponent(widget);
                 if (w == null) continue;
                 AddTexture(wanted, Game.TryGet(w, "mainTexture") as Texture, "window");
                 Material m = Game.TryGet(w, "material") as Material;
                 if (m != null) AddTexture(wanted, m.mainTexture, "material");
             }
+            MelonLogger.Msg("MapCamera: " + windows + " map windows found" + (windows == 0 ? " (open the town map from the item menu, or run DualScreenBridge, then press again)" : ""));
             string textureName = Game.TryStatic(Game.Find("GUIMapTownAndDungeon"), "textureName") as string;
             if (!string.IsNullOrEmpty(textureName))
             {
@@ -190,8 +193,9 @@ namespace MapCamera
             try
             {
                 Bounds area;
-                if (!AreaToShoot(main, heroAt, heroHeight, room, cut, out area)) { MelonLogger.Warning("MapCamera: nothing to photograph"); return; }
-                Shoot(main, area, room, cut, heroHeight);
+                float floor = feet - 0.25f * heroHeight;
+                if (!AreaToShoot(main, heroAt, heroHeight, room, cut, floor, out area)) { MelonLogger.Warning("MapCamera: nothing to photograph"); return; }
+                Shoot(main, area, room, cut, floor, heroHeight, heroAt);
             }
             finally
             {
@@ -218,7 +222,7 @@ namespace MapCamera
         }
 
         // The ground area of everything the game camera can draw, without sky domes and other giant backdrops.
-        private bool AreaToShoot(Camera main, Vector3 heroAt, float heroHeight, bool room, float cut, out Bounds area)
+        private bool AreaToShoot(Camera main, Vector3 heroAt, float heroHeight, bool room, float cut, float floor, out Bounds area)
         {
             area = new Bounds();
             var boxes = new List<Bounds>();
@@ -229,7 +233,7 @@ namespace MapCamera
                 if (!r.enabled || !r.gameObject.activeInHierarchy || (main.cullingMask & (1 << r.gameObject.layer)) == 0) continue;
                 if (r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue;
                 Bounds b = r.bounds;
-                if (room && b.min.y > cut) continue;
+                if (room && (b.min.y > cut || b.max.y < floor)) continue;
                 if (Flat(b.center - heroAt) > reach) continue;
                 boxes.Add(b);
                 names.Add(r.name);
@@ -266,7 +270,7 @@ namespace MapCamera
 
         private static float Flat(Vector3 v) { return Mathf.Sqrt(v.x * v.x + v.z * v.z); }
 
-        private void Shoot(Camera main, Bounds area, bool room, float cut, float heroHeight)
+        private void Shoot(Camera main, Bounds area, bool room, float cut, float floor, float heroHeight, Vector3 heroAt)
         {
             const int Tile = 2048;
             int longSide = Mathf.Clamp(resolution.Value, 256, 16384);
@@ -275,7 +279,7 @@ namespace MapCamera
             float tileWorld = Tile / ppu;
             int tilesX = (width + Tile - 1) / Tile, tilesY = (height + Tile - 1) / Tile;
             float top = room ? cut : area.max.y + heroHeight;
-            float depth = top - area.min.y + heroHeight;
+            float depth = room ? top - floor : top - area.min.y + heroHeight;
 
             GameObject go = new GameObject("MapCamera");
             Camera cam = go.AddComponent<Camera>();
@@ -351,6 +355,12 @@ namespace MapCamera
             string file = Path.Combine(dir, (room ? "room" : "top") + map + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + width + "x" + height + ".png");
             MelonLogger.Msg(string.Format("MapCamera: rendered {0}x{1} in {2} tiles ({3} ms, {4:0.00} px per unit), saving {5}",
                 width, height, tilesX * tilesY, watch.ElapsedMilliseconds, ppu, Path.GetFileName(file)));
+            // Where the picture sits in the world, so it can be lined up with the game's own maps and the live map later.
+            File.WriteAllText(Path.ChangeExtension(file, ".txt"), string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "picture {0}x{1}, {2:0.####} px per unit, image top = +Z, right = +X\r\nworld x {3:0.###} to {4:0.###}\r\nworld z {5:0.###} to {6:0.###}\r\n" +
+                "camera height {7:0.###}, depth {8:0.###}\r\nhero at {9:0.###}, {10:0.###}, {11:0.###} (height {12:0.###})\r\n",
+                width, height, ppu, area.min.x, area.min.x + width / ppu, area.max.z - height / ppu, area.max.z, top, depth,
+                heroAt.x, heroAt.y, heroAt.z, heroHeight));
             encoding = 1;
             System.Threading.ThreadPool.QueueUserWorkItem(delegate
             {

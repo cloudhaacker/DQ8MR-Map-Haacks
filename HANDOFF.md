@@ -742,3 +742,10 @@ because `monodis` crashes on Assembly-CSharp. Stop-hook messages about unpushed 
 - The mod becomes Map Haacks in its own repo (John is creating it; ask him for the name), part of a Haacks suite: Mod Haacks (in-game Mods menu hub), Save Haacks (the Save Manager). Tagline "Get Haacked!". DroidDeck DS stays the Android app repo.
 - Rename after Phase 1 is tested, not during: the new DLL reads the old settings and marker files; app and viewer accept both names for a while.
 - Descriptions keep the game's name for search ("Map Haacks: live map, chest markers and second screen for Dragon Quest VIII (Masterpiece Reborn)"). README states John has the ideas, designs and tests; Claude writes the code.
+
+## MapCamera 0.1.0 results and 0.1.1 (John 2026-11-30, Windows, Farebury)
+- 0.1.0 works. F9 in Farebury: 393 objects, area 115.6 x 125.8 units (hero height 1.76), 3763x4096 in 4 tiles, 91 ms render, 1.7 s save. Clean overhead picture: no fog, no characters, opaque. Left out as too big: back0 (1150), FarthestPlate (704), m01g01-m (116x176, a ground piece; maybe keep later). F10 in Kalderasha's house ground floor (cut at 2.8): ceiling gone, clean room. F9 inside the house shows roof beams and the upper floor over the ground floor.
+- F8 found only navi_m01Atlas 256x256 (the tilted parchment picture); no Sprite_map window existed (DualScreenBridge not installed that run, no map open), so the finer art the live map shows is still unaccounted for.
+- Orientation of photos against the game's map art not settled: the navi art is a tilted painting; line it up with the live map's town transform instead.
+- 0.1.1: F10 also clips everything below the hero's floor (camera depth ends 0.25 hero heights under the feet; renderers wholly below are left out), so upper floors show alone. Each photo gets a .txt beside it with its world bounds, pixels per unit, camera height and hero position. F8 logs how many map windows it found and says to open the town map from the item menu when none.
+- John's idea: switch interior pictures per floor by the hero's height (the game shows no arrow indoors, only our star).
