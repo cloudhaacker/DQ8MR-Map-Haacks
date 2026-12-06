@@ -46,6 +46,8 @@ namespace MapCamera
             "            Back reset,  Start help,  D-pad left backdrop,  D-pad right all text.  L3 + R3 together enters/leaves",
         };
         private bool padFast, releaseWait;
+        private CameraKeeper photoKeeper;
+        private int keepFrame;
 
         // Runs before the other keys; true while photo mode owns the keyboard.
         private bool PhotoUpdate()
@@ -100,6 +102,7 @@ namespace MapCamera
             QualitySettings.lodBias = 100f;
             QualitySettings.maximumLODLevel = 0;
 
+            photoKeeper = CameraKeeper.Take(main);
             photoGo = new GameObject("MapCameraPhotoMode");
             photoCam = photoGo.AddComponent<Camera>();
             photoCam.CopyFrom(main);
@@ -130,6 +133,7 @@ namespace MapCamera
             photoGo = null; photoCam = null;
             Time.timeScale = savedTimeScale;
             LockPad(false);
+            if (photoKeeper != null) { photoKeeper.Restore(); photoKeeper = null; }
             RenderSettings.fog = savedFog;
             QualitySettings.lodBias = savedLodBias;
             QualitySettings.maximumLODLevel = savedMaxLod;
@@ -206,6 +210,7 @@ namespace MapCamera
             if (Down(KeyCode.H) || Pad.Pressed(Pad.Start)) helpOn = !helpOn;
             if (Down(KeyCode.U) || Pad.Pressed(Pad.Right)) hudOn = !hudOn;
 
+            KeepHidden();
             float aspect = Screen.height > 0 ? (float)Screen.width / Screen.height : 1f;
             Aim(photoCam, focus, viewHalf, aspect);
         }
@@ -251,6 +256,19 @@ namespace MapCamera
                 if (named || Mathf.Max(b.size.x, b.size.z) > 400f * heroH) { r.enabled = false; backdropHidden.Add(r); }
             }
             backdropOff = true;
+        }
+
+        // The game switches some of its renderers back on by itself every frame (in 0.3.1 the floor came back the moment V's
+        // line stopped moving), so what floor-hide and backdrop-hide took away is taken away again every frame, and every
+        // half second anything newly shown below the floor line is added.
+        private void KeepHidden()
+        {
+            foreach (Renderer r in floorHidden) if (r != null && r.enabled) r.enabled = false;
+            foreach (Renderer r in backdropHidden) if (r != null && r.enabled) r.enabled = false;
+            foreach (Renderer r in photoHidden) if (r != null && r.enabled) r.enabled = false;
+            if (floorOn && ++keepFrame % 30 == 0)
+                foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
+                    if (r.enabled && r.bounds.max.y < floorY) { r.enabled = false; floorHidden.Add(r); }
         }
 
         private void SetFloorHide(bool on)

@@ -21,6 +21,7 @@ namespace MapCamera
         private Camera flyCam;
         private bool flySavedFog, flyFogOn = true;
         private float flyLongest;
+        private CameraKeeper flyKeeper;
 
         private void FlyPrefs(MelonPreferences_Category cat)
         {
@@ -78,6 +79,7 @@ namespace MapCamera
             flySavedFog = RenderSettings.fog;
             flyFogOn = true;
 
+            flyKeeper = CameraKeeper.Take(main);
             flyGo = new GameObject("MapCameraFlyTest");
             flyCam = flyGo.AddComponent<Camera>();
             flyCam.CopyFrom(main);
@@ -120,6 +122,7 @@ namespace MapCamera
             Time.timeScale = flySavedTimeScale;
             RenderSettings.fog = flySavedFog;
             LockPad(false);
+            if (flyKeeper != null) { flyKeeper.Restore(); flyKeeper = null; }
             releaseWait = true;   // the input block lifts once the keys are let go (shared with photo mode)
             MelonLogger.Msg(string.Format("MapCamera: fly test back down; slowest frame in flight {0:0} ms", flyLongest * 1000f));
         }

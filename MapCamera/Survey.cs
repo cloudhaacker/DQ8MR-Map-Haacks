@@ -17,6 +17,8 @@ namespace MapCamera
         private MelonPreferences_Entry<string> surveyKey, stitchKey;
         private MelonPreferences_Entry<float> surveyCell, surveyPpu;
         private MelonPreferences_Entry<int> stitchMax;
+        private MelonPreferences_Entry<bool> surveyDaylight, surveyNoFights;
+        private readonly List<string> stitchQueue = new List<string>();
         private bool surveyOn;
         private float surveyNext;
         private SurveyBook book;
@@ -39,6 +41,8 @@ namespace MapCamera
             stitchKey = cat.CreateEntry("StitchKey", "F11", null, "Join this place's survey cells into one map picture", false, false, null);
             surveyCell = cat.CreateEntry("SurveyCellHeroHeights", 30f, null, "Survey cell size in hero heights (fixed per place once a survey has started)", false, false, null);
             surveyPpu = cat.CreateEntry("SurveyPixelsPerUnit", 12f, null, "Survey cell detail in pixels per world unit (fixed per place once a survey has started)", false, false, null);
+            surveyDaylight = cat.CreateEntry("SurveyDaylight", true, null, "Hold the game's clock at midday while survey is on (put back when it stops)", false, false, null);
+            surveyNoFights = cat.CreateEntry("SurveyNoFights", true, null, "No random fights while survey is on", false, false, null);
             stitchMax = cat.CreateEntry("StitchMaxSide", 8192, null, "Longest side of a stitched map in pixels (larger maps are scaled down; up to 16384)", false, false, null);
         }
 
@@ -52,8 +56,25 @@ namespace MapCamera
                 surveyQueue.Clear();
                 surveyNote = surveyOn ? "survey on" : "";
                 MelonLogger.Msg("MapCamera: survey " + (surveyOn ? "on" : "off"));
+                if (surveyOn && surveyNoFights.Value) SurveyWorld.BlockFights();
+                SurveyWorld.NoFights = surveyOn && surveyNoFights.Value;
+                if (!surveyOn) SurveyWorld.ReleaseClock();
             }
-            if (Pressed(stitchKey.Value)) StitchStart();
+            if (Pressed(stitchKey.Value))
+            {
+                // Shift + the stitch key: every place surveyed so far, one after another.
+                if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift))
+                {
+                    stitchQueue.Clear();
+                    string root = Path.Combine(outDir, "survey");
+                    if (Directory.Exists(root))
+                        foreach (string d in Directory.GetDirectories(root))
+                            if (File.Exists(Path.Combine(d, "survey.txt"))) stitchQueue.Add(d);
+                    MelonLogger.Msg("MapCamera: stitching all " + stitchQueue.Count + " surveyed places");
+                }
+                else StitchStart(null);
+            }
+            if (stitching == null && stitchQueue.Count > 0) { string d = stitchQueue[0]; stitchQueue.RemoveAt(0); StitchStart(d); }
             if (stitching != null) StitchStep();
             if (surveyOn) SurveyTick();
         }
@@ -63,6 +84,7 @@ namespace MapCamera
             if (Time.unscaledTime < surveyNext) return;
             surveyNext = Time.unscaledTime + 0.2f;
             if (Time.timeScale == 0f || InBattle() || !Walking()) return;
+            if (surveyDaylight.Value) SurveyWorld.HoldMidday();
             Camera main = MainCamera();
             if (main == null || Hero() == null) return;
             Vector3 heroAt;
@@ -181,14 +203,20 @@ namespace MapCamera
                 UnityEngine.Object.Destroy(rt);
             }
 
+            // Brightness of what is there: rooms fill only part of a cell and the rest is black, so black is left out of the mean.
             long sum = 0;
-            int count = 0;
-            for (int i = 0; i < pixels.Length; i += 4 * 7) { sum += pixels[i] * 3 + pixels[i + 1] * 6 + pixels[i + 2]; count++; }
+            int count = 0, lit = 0;
+            for (int i = 0; i < pixels.Length; i += 4 * 7)
+            {
+                int lum = pixels[i] * 3 + pixels[i + 1] * 6 + pixels[i + 2];
+                count++;
+                if (lum > 80) { sum += lum; lit++; }
+            }
             for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
-            float light = count > 0 ? sum / (count * 2550f) : 0f;
+            float light = lit > 0 ? sum / (lit * 2550f) : 0f;
             SurveyCell have = book.Get(want.X, want.Z);
-            // Nothing there (a fade to black, the edge of the world), or no better than the shot already kept.
-            if (light < 0.02f) return;
+            // Nothing there (a fade to black, empty space beside a room), or no better than the shot already kept.
+            if (count == 0 || lit < count / 100 + 1) return;
             if (have != null && have.Quality >= want.Quality && light <= have.Light * 1.05f) return;
 
             string file = book.CellFile(want.X, want.Z);
@@ -235,11 +263,12 @@ namespace MapCamera
             public Texture2D Load;
         }
 
-        private void StitchStart()
+        private void StitchStart(string dir)
         {
             if (stitching != null) return;
             SurveyBook b = book;
-            if (b == null || Place.Key() != bookKey)
+            if (dir != null) b = SurveyBook.OpenDir(dir);
+            else if (b == null || Place.Key() != bookKey)
             {
                 Camera main = MainCamera();
                 float h = 1f;
@@ -378,6 +407,17 @@ namespace MapCamera
             return darkLimit;
         }
 
+        // A place's survey from its folder alone (for stitching places you are not in).
+        public static SurveyBook OpenDir(string dir)
+        {
+            var b = new SurveyBook();
+            b.Dir = dir;
+            b.Folder = Path.GetFileName(dir);
+            b.Cell = 69f; b.Ppu = 12f;
+            b.Read(Path.Combine(dir, "survey.txt"));
+            return b;
+        }
+
         public static SurveyBook Open(string outDir, Place place, float heroHeight, float cellHeights, float ppu, float cutHeights)
         {
             var b = new SurveyBook();
@@ -389,7 +429,14 @@ namespace MapCamera
             b.CutHeights = cutHeights;
             b.Cell = Mathf.Max(4f, Mathf.Round(Mathf.Max(1f, cellHeights) * heroHeight));
             b.Ppu = Mathf.Clamp(ppu, 1f, 64f);
-            string index = Path.Combine(b.Dir, "survey.txt");
+            b.Read(Path.Combine(b.Dir, "survey.txt"));
+            MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "MapCamera: survey of {0}: {1} cells kept, cell {2} units at {3} px per unit{4}",
+                b.Folder, b.Count, b.Cell, b.Ppu, b.Cut ? ", cut above the hero" : ""));
+            return b;
+        }
+
+        private void Read(string index)
+        {
             if (File.Exists(index))
             {
                 foreach (string line in File.ReadAllLines(index))
@@ -399,20 +446,17 @@ namespace MapCamera
                     {
                         if (f.Length >= 7 && f[0] == "grid")
                         {
-                            b.Cell = float.Parse(f[2], CultureInfo.InvariantCulture);
-                            b.Ppu = float.Parse(f[4], CultureInfo.InvariantCulture);
-                            b.Cut = f[6] == "1";
-                            if (f.Length >= 9) b.CutHeights = float.Parse(f[8], CultureInfo.InvariantCulture);
+                            Cell = float.Parse(f[2], CultureInfo.InvariantCulture);
+                            Ppu = float.Parse(f[4], CultureInfo.InvariantCulture);
+                            Cut = f[6] == "1";
+                            if (f.Length >= 9) CutHeights = float.Parse(f[8], CultureInfo.InvariantCulture);
                         }
-                        else if (f.Length >= 5 && f[0] == "c" && File.Exists(b.CellFile(int.Parse(f[1]), int.Parse(f[2]))))
-                            b.Put(new SurveyCell { X = int.Parse(f[1]), Z = int.Parse(f[2]), Quality = int.Parse(f[3]), Light = float.Parse(f[4], CultureInfo.InvariantCulture) });
+                        else if (f.Length >= 5 && f[0] == "c" && File.Exists(CellFile(int.Parse(f[1]), int.Parse(f[2]))))
+                            Put(new SurveyCell { X = int.Parse(f[1]), Z = int.Parse(f[2]), Quality = int.Parse(f[3]), Light = float.Parse(f[4], CultureInfo.InvariantCulture) });
                     }
                     catch (Exception) { }
                 }
             }
-            MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "MapCamera: survey of {0}: {1} cells kept, cell {2} units at {3} px per unit{4}",
-                b.Folder, b.Count, b.Cell, b.Ppu, b.Cut ? ", cut above the hero" : ""));
-            return b;
         }
 
         public void SaveIndex()

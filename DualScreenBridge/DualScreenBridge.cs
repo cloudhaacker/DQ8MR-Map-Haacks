@@ -5,7 +5,7 @@ using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "DualScreenBridge", "0.7.7", "DroidDeck Dual Screen")]
+[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "DualScreenBridge", "0.7.8", "DroidDeck Dual Screen")]
 
 namespace DualScreenBridge
 {
@@ -24,8 +24,9 @@ namespace DualScreenBridge
         internal static bool Armed = true;
         // A file named DualScreenBridge.nocopy next to the game's exe turns the map copy off and leaves only the trace.
         internal static bool NoCopy;
-        // A file named DualScreenBridge.fast next to the exe: no map copy while the live map is on and already knows the place (Phase 2 test).
-        internal static bool Fast;
+        // No map copy while the live map is on and already knows the place (Phase 2, on by default since 0.7.8 after the
+        // 2026-12-05 tests on the Thor and Windows). A file named DualScreenBridge.slow next to the exe goes back to the copy everywhere.
+        internal static bool Fast = true;
         // A file named DualScreenBridge.keepminimap leaves the game's minimap visible on the main screen while the bridge is connected.
         internal static bool KeepMiniMap;
         // The bottom picture is cropped to the map unless a file named DualScreenBridge.nocrop sits next to the exe.
@@ -43,7 +44,7 @@ namespace DualScreenBridge
             {
                 string folder = System.IO.Directory.GetParent(Application.dataPath).FullName;
                 NoCopy = System.IO.File.Exists(System.IO.Path.Combine(folder, "DualScreenBridge.nocopy"));
-                Fast = System.IO.File.Exists(System.IO.Path.Combine(folder, "DualScreenBridge.fast"));
+                Fast = !System.IO.File.Exists(System.IO.Path.Combine(folder, "DualScreenBridge.slow"));
                 KeepMiniMap = System.IO.File.Exists(System.IO.Path.Combine(folder, "DualScreenBridge.keepminimap"));
                 Crop = !System.IO.File.Exists(System.IO.Path.Combine(folder, "DualScreenBridge.nocrop"));
                 if (System.IO.File.Exists(System.IO.Path.Combine(folder, "DualScreenBridge.zoom1"))) StartZoom = 1f;
@@ -52,7 +53,7 @@ namespace DualScreenBridge
             {
             }
             if (NoCopy) MelonLogger.Msg("DualScreenBridge.nocopy found: trace only, no map copy");
-            if (Fast) MelonLogger.Msg("DualScreenBridge.fast found: no map copy where the live map already knows the place (Phase 2 test)");
+            MelonLogger.Msg(Fast ? "fast: no map copy where the live map already knows the place (DualScreenBridge.slow turns this off)" : "DualScreenBridge.slow found: map copy everywhere, as before 0.7.8");
             PatchMap();
             GameObject host = new GameObject("DualScreenBridge");
             UnityEngine.Object.DontDestroyOnLoad(host);

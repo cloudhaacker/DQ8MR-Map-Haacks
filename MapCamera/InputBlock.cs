@@ -17,6 +17,8 @@ namespace MapCamera
             int patched = 0;
             patched += PatchReads(harmony, Game.Find("DQ8MR.Mods.Toolkit.InputBindings"), new[] { "Controller", "MovementConfigured", "CameraInverted", "CameraSensitivity", "AxisChoice", "BindingName", "PadKey", "SharedCancelHoldKey", "Preference" });
             patched += PatchReads(harmony, Game.Find("CGamePad"), new[] { "Connect", "ConnectDualShock", "GetAutoRepeatStatus" });
+            // Masterpiece Reborn's mouse helper (wheel and clicks), so the wheel only zooms our camera.
+            patched += PatchReads(harmony, Game.Find("DQ8MR.Mods.Toolkit.Clicks"), new string[0]);
             MelonLogger.Msg("MapCamera: photo mode blocks " + patched + " game input reads while it is on");
         }
 

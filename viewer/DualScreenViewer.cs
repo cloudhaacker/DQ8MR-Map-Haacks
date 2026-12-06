@@ -524,11 +524,11 @@ namespace DualScreenViewer
             }
             if (chestSheet == (liveTown ?? "field"))
             {
-                // The mod draws the chests (marks 5 closed, 6 opened; 7 and 8 in a badge), each picture 32 px here.
+                // The mod draws the chests (marks 5 closed, 6 opened; 7 and 8 in a badge), each picture 44 px here (the chest fills about 36 px, close to the 40 px arrow).
                 Bitmap shut = Mark(chestBadge ? 7 : 5), open = Mark(chestBadge ? 8 : 6) ?? shut;
                 if (shut != null)
                     foreach (float[] c in chests)
-                        g.DrawImage(c[2] > 0f ? open : shut, new RectangleF(ox + c[0] * scale - 16f, oy + c[1] * scale - 16f, 32f, 32f));
+                        g.DrawImage(c[2] > 0f ? open : shut, new RectangleF(ox + c[0] * scale - 22f, oy + c[1] * scale - 22f, 44f, 44f));
             }
             float sx = ox + shownX * scale, sy = oy + shownY * scale;
             if (liveTown != null && heroStar)

@@ -20,6 +20,9 @@ namespace DualScreenBridge
         private static bool cacheLoaded;
         private static float shownSince = -1f;
         private static int timedMap = int.MinValue;
+        // Whether the app said which town pictures it keeps (apps before the Phase 1 APK never do, and get every picture again).
+        private static bool haveSeen;
+        private static float haveWarnAt = -1f;
         // Maps that did not show without a copy this session: they get the copy again.
         private static readonly HashSet<int> fastFailed = new HashSet<int>();
 
@@ -109,6 +112,12 @@ namespace DualScreenBridge
         // Called with each live state: logs how long after a map change the hero's spot first showed for the new map.
         private static void Timing(int map, string state)
         {
+            if (!haveSeen && haveWarnAt < 0f) haveWarnAt = Time.realtimeSinceStartup + 5f;
+            if (!haveSeen && haveWarnAt > 0f && Time.realtimeSinceStartup > haveWarnAt)
+            {
+                haveWarnAt = 0f;
+                MelonLogger.Warning("live map: the app never said which town pictures it keeps; it is older than the Phase 1 app (APK 2435854 or newer), so town pictures are sent again every session");
+            }
             if (map != timedMap) { timedMap = map; shownSince = Time.realtimeSinceStartup; return; }
             if (shownSince < 0f) return;
             float waited = Time.realtimeSinceStartup - shownSince;

@@ -53,7 +53,8 @@ namespace DualScreenBridge
                 string name = item.Substring(0, eq);
                 tdHave[name] = w; tdHaveH[name] = h;
             }
-            MelonLogger.Msg("live map: the app keeps " + tdHave.Count + " town and dungeon pictures");
+            haveSeen = true;
+            MelonLogger.Msg("live map: the app keeps " + tdHave.Count + " town and dungeon pictures" + (tdHave.Count > 0 ? ": " + list : ""));
         }
 
         // The app has no copy of this art (a new phone, cleared data): photograph it again next time it shows.
