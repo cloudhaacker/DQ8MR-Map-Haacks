@@ -5,7 +5,7 @@ using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "DualScreenBridge", "0.7.9", "DroidDeck Dual Screen")]
+[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "DualScreenBridge", "0.7.10", "DroidDeck Dual Screen")]
 
 namespace DualScreenBridge
 {
@@ -645,13 +645,15 @@ namespace DualScreenBridge
                 string why = LiveMap.SkipCopy(mapNo);
                 if (why != null)
                 {
+                    LiveMap.SkippedMap = mapNo;
                     if (map.Active) map.Destroy("not needed: " + why);
                     if (skipLoggedMap != mapNo) { skipLoggedMap = mapNo; MelonLogger.Msg("fast: no map copy for map " + mapNo + " (" + why + ")"); }
                     BridgeMod.Status = "live map, no copy";
                     shownMapNo = mapNo;
                     return;
                 }
-                if (skipLoggedMap != mapNo) { skipLoggedMap = mapNo; MelonLogger.Msg("fast: map " + mapNo + " needs a copy (new place, or the app is missing something)"); }
+                if (LiveMap.SkippedMap == mapNo && skipLoggedMap != mapNo) LiveMap.SkippedMap = int.MinValue;
+                if (skipLoggedMap != mapNo) { skipLoggedMap = mapNo; LiveMap.SkippedMap = int.MinValue; MelonLogger.Msg("fast: map " + mapNo + " needs a copy (new place, or the app is missing something)"); }
             }
             if (map.Alive && map.Key == key) return;
             // Full wait after boot, save loads and fights; a shorter one for map changes and rebuilds while the player has been in the field all along.

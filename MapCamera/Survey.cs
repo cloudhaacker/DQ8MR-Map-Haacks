@@ -130,7 +130,7 @@ namespace MapCamera
             float cell = book.Cell;
             int px = Mathf.Clamp(Mathf.RoundToInt(cell * book.Ppu), 64, 2048);
             float top = book.Cut ? feet + book.CutHeights * heroHeight : feet + 300f * heroHeight;
-            float depth = book.Cut ? (book.CutHeights + 8f) * heroHeight : 600f * heroHeight;
+            float depth = book.Cut ? (book.CutHeights + 30f) * heroHeight : 600f * heroHeight;   // caves slope down; 8 heights left lower parts black (Dec 9)
 
             GameObject go = new GameObject("MapCameraSurvey");
             Camera cam = go.AddComponent<Camera>();

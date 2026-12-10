@@ -25,6 +25,9 @@ namespace DualScreenBridge
         private static float haveWarnAt = -1f;
         // Maps that did not show without a copy this session: they get the copy again.
         private static readonly HashSet<int> fastFailed = new HashSet<int>();
+        // The map whose copy was skipped on arrival; only such a map can fall back (in 0.7.9 Waterfall Cave L1 fell back while
+        // its first copy was still being built, Dec 9).
+        internal static int SkippedMap = int.MinValue;
         // Seconds the hero has been free to walk since the map changed (talks, menus, the title screen and save loads don't count).
         private static float freeWaited, lastTimingAt;
 
@@ -130,7 +133,7 @@ namespace DualScreenBridge
             if (state == null || state == "off" || state == lastState)
             {
                 // In 0.7.8 this counted every second, so loading a save in the church (held in the priest's talk) gave up on fast mode there.
-                if (BridgeMod.Fast && freeWaited > 5f && !fastFailed.Contains(map) && SkipCopy(map) != null)
+                if (BridgeMod.Fast && freeWaited > 5f && SkippedMap == map && !fastFailed.Contains(map))
                 {
                     fastFailed.Add(map);
                     MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "fast: map {0} not shown after {1:0.0} s of free walking ({2:0.0} s since the change) without a copy; building copies there again this session", map, freeWaited, waited));

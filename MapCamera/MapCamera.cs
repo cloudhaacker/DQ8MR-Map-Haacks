@@ -5,7 +5,7 @@ using System.Reflection;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.3.3", "cloudhaacker (ideas, design, testing) and Claude (code)")]
+[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.3.4", "cloudhaacker (ideas, design, testing) and Claude (code)")]
 
 namespace MapCamera
 {
@@ -47,8 +47,9 @@ namespace MapCamera
             photoKey = cat.CreateEntry("PhotoModeKey", "F7", null, "Enter and leave photo mode (a camera you steer)", false, false, null);
             SurveyPrefs(cat);
             FlyPrefs(cat);
+            MovePrefs(cat);
             MelonLogger.Msg("MapCamera ready: " + photoKey.Value + " photo mode, " + dumpKey.Value + " saves map art, " + topKey.Value + " photographs from above, "
-                + roomKey.Value + " photographs a room without its ceiling, " + surveyKey.Value + " survey on/off, " + stitchKey.Value + " stitches the survey, " + flyKey.Value + " fly test. Output: " + outDir);
+                + roomKey.Value + " photographs a room without its ceiling, " + surveyKey.Value + " survey on/off, " + stitchKey.Value + " stitches the survey, " + flyKey.Value + " fly test, " + moveKey.Value + " move test. Output: " + outDir);
         }
 
         public override void OnUpdate()
@@ -58,6 +59,7 @@ namespace MapCamera
                 if (!photoOn && FlyUpdate()) return;
                 if (PhotoUpdate()) return;
                 SurveyUpdate();
+                MoveUpdate();
                 if (Pressed(dumpKey.Value)) DumpArt();
                 else if (Pressed(topKey.Value)) Photograph(false);
                 else if (Pressed(roomKey.Value)) Photograph(true);

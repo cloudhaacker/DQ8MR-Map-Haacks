@@ -103,6 +103,8 @@ namespace MapCamera
             QualitySettings.maximumLODLevel = 0;
 
             photoKeeper = CameraKeeper.Take(main);
+            Camera.onPreCull -= PhotoPreCull;
+            Camera.onPreCull += PhotoPreCull;
             photoGo = new GameObject("MapCameraPhotoMode");
             photoCam = photoGo.AddComponent<Camera>();
             photoCam.CopyFrom(main);
@@ -133,6 +135,7 @@ namespace MapCamera
             photoGo = null; photoCam = null;
             Time.timeScale = savedTimeScale;
             LockPad(false);
+            Camera.onPreCull -= PhotoPreCull;
             if (photoKeeper != null) { photoKeeper.Restore(); photoKeeper = null; }
             RenderSettings.fog = savedFog;
             QualitySettings.lodBias = savedLodBias;
@@ -261,11 +264,22 @@ namespace MapCamera
         // The game switches some of its renderers back on by itself every frame (in 0.3.1 the floor came back the moment V's
         // line stopped moving), so what floor-hide and backdrop-hide took away is taken away again every frame, and every
         // half second anything newly shown below the floor line is added.
+        // Right before our camera draws, anything the game switched back on since Update is switched off again.
+        private void PhotoPreCull(Camera cam)
+        {
+            if (!photoOn || cam == null || cam != photoCam) return;
+            foreach (Renderer r in floorHidden) if (r != null && r.enabled) r.enabled = false;
+            foreach (Renderer r in backdropHidden) if (r != null && r.enabled) r.enabled = false;
+            foreach (Renderer r in photoHidden) if (r != null && r.enabled) r.enabled = false;
+        }
+
         private void KeepHidden()
         {
             foreach (Renderer r in floorHidden) if (r != null && r.enabled) r.enabled = false;
             foreach (Renderer r in backdropHidden) if (r != null && r.enabled) r.enabled = false;
             foreach (Renderer r in photoHidden) if (r != null && r.enabled) r.enabled = false;
+            // Characters the game shows again or brings in while photo mode is on (in 0.3.3 townsfolk popped back in, half there).
+            if (hideCharacters.Value && keepFrame % 30 == 15) HideCharacters(photoHidden);
             if (floorOn && ++keepFrame % 30 == 0)
                 foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
                     if (r.enabled && r.bounds.max.y < floorY) { r.enabled = false; floorHidden.Add(r); }

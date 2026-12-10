@@ -116,12 +116,41 @@ namespace MapCamera
                 Type rare = Game.Find("DQ8MR.Mods.Toolkit.Ds3RareMonsters");
                 MethodInfo take = rare != null ? rare.GetMethod("TakePending", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static) : null;
                 if (take != null) harmony.Patch(take, null, new HarmonyLib.HarmonyMethod(typeof(SurveyWorld).GetMethod("NoRareFight", BindingFlags.Static | BindingFlags.NonPublic)));
-                MelonLogger.Msg("MapCamera: random fights" + (take != null ? " and rare monster fights" : "") + " are off while survey is on");
+                // The sword-carrying dragon (Dec 9) is one of the game's placed monsters: place_mons.CheckPlaceMonsterBattle, then
+                // btl_cmn.ScoutEncount starts the fight. Every touch-started fight (placed, rare, Masterpiece Reborn's debug ones)
+                // goes through ScoutEncount, so both answer "no" while survey is on.
+                MethodInfo place = Game.Find("place_mons") != null ? Game.Find("place_mons").GetMethod("CheckPlaceMonsterBattle", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static) : null;
+                MethodInfo scout = btl.GetMethod("ScoutEncount", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                HarmonyLib.HarmonyMethod touch = new HarmonyLib.HarmonyMethod(typeof(SurveyWorld).GetMethod("NoTouchFight", BindingFlags.Static | BindingFlags.NonPublic));
+                if (place != null) harmony.Patch(place, touch);
+                if (scout != null) harmony.Patch(scout, touch);
+                MelonLogger.Msg("MapCamera: survey fight blocks: random" + (take != null ? ", rare" : "") + (place != null ? ", placed" : "") + (scout != null ? ", touch" : ""));
             }
             catch (Exception e) { MelonLogger.Msg("MapCamera: could not stop random fights: " + e.Message); }
         }
 
         private static bool NoFight(ref bool __result) { if (!NoFights) return true; __result = false; return false; }
+
+        private static float touchLogged = -10f;
+        private static MethodInfo eventBattle;
+
+        // A story or event fight is never blocked, even with survey on.
+        private static bool StoryBattle()
+        {
+            try
+            {
+                if (eventBattle == null) { Type ext = Game.Find("dq_ctrl_ext"); eventBattle = ext != null ? ext.GetMethod("IsRunEventBattle", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static) : null; }
+                return eventBattle != null && (bool)eventBattle.Invoke(null, null);
+            }
+            catch (Exception) { return false; }
+        }
+        private static bool NoTouchFight(ref bool __result)
+        {
+            if (!NoFights || StoryBattle()) return true;
+            __result = false;
+            if (UnityEngine.Time.unscaledTime - touchLogged > 3f) { touchLogged = UnityEngine.Time.unscaledTime; MelonLogger.Msg("MapCamera: a monster touch fight was skipped (survey is on)"); }
+            return false;
+        }
 
         private static void NoRareFight(ref bool __result)
         {
