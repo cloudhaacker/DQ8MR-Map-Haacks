@@ -109,12 +109,26 @@ namespace MapCamera
                 Type btl = Game.Find("btl_cmn");
                 MethodInfo m = btl != null ? btl.GetMethod("RandomEncount", BindingFlags.Public | BindingFlags.Static) : null;
                 if (m == null) { MelonLogger.Msg("MapCamera: random fight check not found"); return; }
-                new HarmonyLib.Harmony("mapcamera.survey.fights").Patch(m, new HarmonyLib.HarmonyMethod(typeof(SurveyWorld).GetMethod("NoFight", BindingFlags.Static | BindingFlags.NonPublic)));
+                var harmony = new HarmonyLib.Harmony("mapcamera.survey.fights");
+                harmony.Patch(m, new HarmonyLib.HarmonyMethod(typeof(SurveyWorld).GetMethod("NoFight", BindingFlags.Static | BindingFlags.NonPublic)));
+                // Masterpiece Reborn's rare roaming monsters (the sword-carrying dragon on Dec 6) start their fights through their own
+                // pending list, not the random check; a fight they hand over while survey is on is dropped.
+                Type rare = Game.Find("DQ8MR.Mods.Toolkit.Ds3RareMonsters");
+                MethodInfo take = rare != null ? rare.GetMethod("TakePending", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static) : null;
+                if (take != null) harmony.Patch(take, null, new HarmonyLib.HarmonyMethod(typeof(SurveyWorld).GetMethod("NoRareFight", BindingFlags.Static | BindingFlags.NonPublic)));
+                MelonLogger.Msg("MapCamera: random fights" + (take != null ? " and rare monster fights" : "") + " are off while survey is on");
             }
             catch (Exception e) { MelonLogger.Msg("MapCamera: could not stop random fights: " + e.Message); }
         }
 
         private static bool NoFight(ref bool __result) { if (!NoFights) return true; __result = false; return false; }
+
+        private static void NoRareFight(ref bool __result)
+        {
+            if (!NoFights || !__result) return;
+            __result = false;
+            MelonLogger.Msg("MapCamera: a rare monster fight was skipped (survey is on)");
+        }
 
         private static object Scene()
         {

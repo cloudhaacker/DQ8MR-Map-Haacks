@@ -276,7 +276,18 @@ namespace MapCamera
                 b = SurveyBook.Open(outDir, Place.Now(outDir), h, surveyCell.Value, surveyPpu.Value, cutHeights.Value);
             }
             if (b.Count == 0) { surveyNote = "nothing surveyed here yet (" + surveyKey.Value + " starts a survey)"; MelonLogger.Msg("MapCamera: " + surveyNote); return; }
-            var s = new Stitching { Book = b, Cells = b.All() };
+            // A cell with no other cell within two cells of it is a stray (taken mid-warp, for one); on Dec 6 one far-off sea cell
+            // made the field picture twice as big as it needed to be. Strays are left out and named in the log.
+            List<SurveyCell> all = b.All(), kept = new List<SurveyCell>();
+            foreach (SurveyCell c in all)
+            {
+                bool near = false;
+                foreach (SurveyCell o in all) if (o != c && Math.Abs(o.X - c.X) <= 2 && Math.Abs(o.Z - c.Z) <= 2) { near = true; break; }
+                if (near || all.Count < 3) kept.Add(c);
+                else MelonLogger.Msg("MapCamera: left out stray cell " + c.X + "," + c.Z + " of " + b.Folder + " (nothing near it)");
+            }
+            if (kept.Count == 0) kept = all;
+            var s = new Stitching { Book = b, Cells = kept };
             int minX = int.MaxValue, maxX = int.MinValue, minZ = int.MaxValue, maxZ = int.MinValue;
             foreach (SurveyCell c in s.Cells) { minX = Math.Min(minX, c.X); maxX = Math.Max(maxX, c.X); minZ = Math.Min(minZ, c.Z); maxZ = Math.Max(maxZ, c.Z); }
             s.CellPx = Mathf.Clamp(Mathf.RoundToInt(b.Cell * b.Ppu), 64, 2048);

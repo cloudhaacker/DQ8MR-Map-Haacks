@@ -25,6 +25,8 @@ namespace DualScreenBridge
         private static float haveWarnAt = -1f;
         // Maps that did not show without a copy this session: they get the copy again.
         private static readonly HashSet<int> fastFailed = new HashSet<int>();
+        // Seconds the hero has been free to walk since the map changed (talks, menus, the title screen and save loads don't count).
+        private static float freeWaited, lastTimingAt;
 
         private static void CacheLoad()
         {
@@ -118,15 +120,20 @@ namespace DualScreenBridge
                 haveWarnAt = 0f;
                 MelonLogger.Warning("live map: the app never said which town pictures it keeps; it is older than the Phase 1 app (APK 2435854 or newer), so town pictures are sent again every session");
             }
-            if (map != timedMap) { timedMap = map; shownSince = Time.realtimeSinceStartup; return; }
+            float now = Time.realtimeSinceStartup, step = Mathf.Min(now - lastTimingAt, 1f);
+            lastTimingAt = now;
+            if (map != timedMap) { timedMap = map; shownSince = now; freeWaited = 0f; return; }
             if (shownSince < 0f) return;
-            float waited = Time.realtimeSinceStartup - shownSince;
+            float waited = now - shownSince;
+            string detail;
+            if (GameApi.PlayerFree(out detail) && !GameApi.InBattle()) freeWaited += step;
             if (state == null || state == "off" || state == lastState)
             {
-                if (BridgeMod.Fast && waited > 5f && !GameApi.InBattle() && !fastFailed.Contains(map) && SkipCopy(map) != null)
+                // In 0.7.8 this counted every second, so loading a save in the church (held in the priest's talk) gave up on fast mode there.
+                if (BridgeMod.Fast && freeWaited > 5f && !fastFailed.Contains(map) && SkipCopy(map) != null)
                 {
                     fastFailed.Add(map);
-                    MelonLogger.Msg("fast: map " + map + " not shown 5 s after the change without a copy; building copies there again this session");
+                    MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "fast: map {0} not shown after {1:0.0} s of free walking ({2:0.0} s since the change) without a copy; building copies there again this session", map, freeWaited, waited));
                 }
                 return;
             }
