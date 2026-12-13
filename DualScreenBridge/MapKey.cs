@@ -99,7 +99,7 @@ namespace DualScreenBridge
                 case State.Rising:
                     t = Mathf.Min(1f, t + dt / fly);
                     Track(dt);
-                    Show(CamPose.Blend(gamePose, geo.Meet(shown), Ease(t)));
+                    Show(CamPose.Fly(gamePose, geo.Meet(shown), t));
                     if (t >= 1f) { state = State.Meeting; stamp = now; }
                     break;
 
@@ -191,7 +191,7 @@ namespace DualScreenBridge
                 case State.Falling:
                 {
                     t = Mathf.Max(0f, t - dt / fly);
-                    Show(CamPose.Blend(gamePose, fallFrom, Ease(t)));
+                    Show(CamPose.Fly(gamePose, fallFrom, t));
                     string detail;
                     bool back = !BridgeMod.RealMapOpen && (GameApi.PlayerFree(out detail) || now - stamp > 6f);
                     if (back && t > 0f) Pause(true);   // the hero stays put until the camera is home
@@ -305,6 +305,7 @@ namespace DualScreenBridge
             Camera main = MainCamera();
             if (main == null) { MelonLogger.Msg("map key: no fly-away (no game camera)"); return false; }
             if (state == State.Idle) { gamePose = CamPose.Of(main); mainNear = main.nearClipPlane; mainFar = main.farClipPlane; }
+            EnsureOverlay();
             if (flyGo == null)
             {
                 flyGo = new GameObject("MapHaacksFlyAway");
@@ -422,11 +423,23 @@ namespace DualScreenBridge
             Pause(false);
         }
 
-        // Drawn after every camera and over Masterpiece Reborn's map (GUI depth -1100), so it can fade over the map.
-        public static void OnGUI()
+        // MelonLoader draws every mod's OnGUI from one component, whose GUI.depth is whatever the last mod set, so the picture is
+        // drawn from a component of its own, at a depth above Masterpiece Reborn's map (GUI depth -1100).
+        public static void OnGUI() { }
+
+        private static GameObject overlayGo;
+        private static void EnsureOverlay()
         {
+            if (overlayGo != null) return;
+            overlayGo = new GameObject("MapHaacksOverlay");
+            UnityEngine.Object.DontDestroyOnLoad(overlayGo);
+            overlayGo.AddComponent<FlyOverlay>();
+        }
+
+        public static void DrawOverlay()
+        {
+            GUI.depth = -2000;
             if (flyRt == null || flyGo == null || alpha <= 0f || Event.current.type != EventType.Repaint) return;
-            GUI.depth = -1200;
             GUI.color = new Color(1f, 1f, 1f, Mathf.Clamp01(alpha));
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), flyRt, ScaleMode.StretchToFill, false);
             GUI.color = Color.white;
@@ -457,10 +470,21 @@ namespace DualScreenBridge
             return state != State.Gathering && state != State.FadingOut;   // our closing runs first and closes the map itself
         }
 
+        // The game's field camera. The game switches it off while its map is open (so Camera.allCameras no longer lists it),
+        // so the one found when the map was opened is kept for closing.
+        private static Camera gameCam;
         private static Camera MainCamera()
         {
-            foreach (Camera c in Camera.allCameras) if (c.name == "a main") return c;
-            return Camera.main;
+            if (state == State.Idle || gameCam == null)
+            {
+                Camera found = null;
+                foreach (Camera c in Camera.allCameras) if (c.name == "a main") { found = c; break; }
+                if (found == null)
+                    foreach (Camera c in Resources.FindObjectsOfTypeAll<Camera>()) if (c != null && c.name == "a main" && c.gameObject.scene.IsValid()) { found = c; break; }
+                if (found == null) found = Camera.main;
+                if (found != null) gameCam = found;
+            }
+            return gameCam;
         }
 
         private static float HeroHeight(Transform h)
@@ -507,6 +531,15 @@ namespace DualScreenBridge
             if (!Pad.Held(Pad.Back)) return true;
             __result = false;
             return false;
+        }
+    }
+
+    // Draws the fly-away picture; its own component so its GUI depth is its own.
+    internal class FlyOverlay : MonoBehaviour
+    {
+        private void OnGUI()
+        {
+            try { MapKey.DrawOverlay(); } catch (Exception) { }
         }
     }
 

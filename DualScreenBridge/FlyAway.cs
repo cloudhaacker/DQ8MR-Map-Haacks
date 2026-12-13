@@ -38,6 +38,23 @@ namespace DualScreenBridge
             };
         }
 
+        // The flight: rises first and travels across after, so it climbs over walls instead of through them on the way to a
+        // town painting's camera; the lens and turn follow the plain ease. t 0 = a, 1 = b (the fall runs it backwards).
+        public static CamPose Fly(CamPose a, CamPose b, float t)
+        {
+            t = Mathf.Clamp01(t);
+            float e = t * t * (3f - 2f * t);
+            CamPose p = Blend(a, b, e);
+            float up = 1f - (1f - t) * (1f - t) * (1f - t);
+            float across = Mathf.Clamp01((t - 0.15f) / 0.85f);
+            across = across * across * (3f - 2f * across);
+            Vector3 flat = Vector3.Lerp(new Vector3(a.Pos.x, 0f, a.Pos.z), new Vector3(b.Pos.x, 0f, b.Pos.z), across);
+            float dist = Vector2.Distance(new Vector2(a.Pos.x, a.Pos.z), new Vector2(b.Pos.x, b.Pos.z));
+            float y = Mathf.Lerp(a.Pos.y, b.Pos.y, up) + Mathf.Sin(t * Mathf.PI) * dist * 0.1f;
+            p.Pos = new Vector3(flat.x, y, flat.z);
+            return p;
+        }
+
         public static CamPose Of(Camera c)
         {
             Matrix4x4 p = c.projectionMatrix;
