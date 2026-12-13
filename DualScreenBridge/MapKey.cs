@@ -46,11 +46,20 @@ namespace DualScreenBridge
             buttonPref = cat.CreateEntry("MapButton", "Select", null, "Controller button for the map: Select, L3, R3 or None", false, false, null);
             hideUiPref = cat.CreateEntry("MapButtonHidesUi", false, null, "Let Select also do Masterpiece Reborn's Hide/Show UI (off: Select only opens the map)", false, false, null);
             flyPref = cat.CreateEntry("FlyAway", true, null, "Camera flies up into the map and back down", false, false, null);
-            secondsPref = cat.CreateEntry("FlySeconds", 0.8f, null, "How long the flight up (and back down) takes", false, false, null);
+            secondsPref = cat.CreateEntry("FlySeconds", 1.1f, null, "How long the flight up (and back down) takes", false, false, null);
             heightPref = cat.CreateEntry("FlyHeightHeroHeights", 60f, null, "On the field, how much ground the camera shows when the map takes over, in hero heights", false, false, null);
             settlePref = cat.CreateEntry("MapSettleSeconds", 0.7f, null, "Only without Masterpiece Reborn's full-width map: how long the game's map gets to appear before the crossfade", false, false, null);
-            zoomSecondsPref = cat.CreateEntry("MapZoomSeconds", 0.6f, null, "How long the map takes to pull back from the camera's view to its normal view (and to close in again when closing)", false, false, null);
+            zoomSecondsPref = cat.CreateEntry("MapZoomSeconds", 0.8f, null, "How long the map takes to pull back from the camera's view to its normal view (and to close in again when closing)", false, false, null);
             zoomInPref = cat.CreateEntry("TownZoomIn", 1.8f, null, "In towns and dungeons, how much closer than its normal view the map starts before it pulls back", false, false, null);
+            // Settings still at an older release's default move to the current one (a changed value is the player's and stays).
+            var feel = cat.CreateEntry("SettingsVersion", 0, null, "Used by Map Haacks to update untouched settings to new defaults; leave as is", true, false, null);
+            if (feel.Value < 1)
+            {
+                if (Mathf.Approximately(secondsPref.Value, 0.8f)) secondsPref.Value = 1.1f;
+                if (Mathf.Approximately(zoomSecondsPref.Value, 0.6f)) zoomSecondsPref.Value = 0.8f;
+                feel.Value = 1;
+                MelonPreferences.Save();
+            }
             PatchHideShow();
             PatchClose();
             MelonLogger.Msg("map key: " + keyPref.Value + " / " + buttonPref.Value + (flyPref.Value ? ", fly-away on" : ", fly-away off"));
@@ -508,10 +517,38 @@ namespace DualScreenBridge
                     MethodInfo m = guiMap.GetMethod(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
                     if (m != null) harmony.Patch(m, pre);
                 }
+                // Masterpiece Reborn's own close (B on its full-width map) stops drawing the map before it asks the game to close,
+                // so it is caught first; our closing then closes the map itself.
+                Type mrType = GameApi.Find("DQ8MR.Mods.Toolkit.MapUi");
+                MethodInfo mrClose = mrType != null ? mrType.GetMethod("Close", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null) : null;
+                if (mrClose != null) harmony.Patch(mrClose, new HarmonyLib.HarmonyMethod(typeof(MapKey).GetMethod("BeforeMrClose", BindingFlags.Static | BindingFlags.NonPublic)));
                 MethodInfo off = guiMap.GetMethod("FieldOff", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
                 if (off != null) harmony.Patch(off, new HarmonyLib.HarmonyMethod(typeof(MapKey).GetMethod("HoldFieldOff", BindingFlags.Static | BindingFlags.NonPublic)));
             }
             catch (Exception e) { MelonLogger.Msg("map key: map close not hooked: " + e.Message); }
+        }
+
+        private static bool BeforeMrClose()
+        {
+            if (closeOwn || state != State.Open || !flyPref.Value || geo == null) return true;
+            BeginClose();
+            if (state != State.Gathering && state != State.FadingOut) return true;
+            PlayCloseSound();
+            return false;
+        }
+
+        // The sound Masterpiece Reborn's close plays (GUISound.PlaySystemSe 42), since its close does not run.
+        private static void PlayCloseSound()
+        {
+            try
+            {
+                Type snd = GameApi.Find("GUISound");
+                MethodInfo play = snd != null ? snd.GetMethod("PlaySystemSe", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic) : null;
+                if (play == null) return;
+                Type id = play.GetParameters()[0].ParameterType;
+                play.Invoke(null, new object[] { Enum.ToObject(id, 42) });
+            }
+            catch (Exception) { }
         }
 
         private static bool BeforeClose(object __instance)
