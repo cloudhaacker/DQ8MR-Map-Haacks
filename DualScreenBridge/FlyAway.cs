@@ -310,6 +310,9 @@ namespace DualScreenBridge
             try { return cursor.Invoke(mr, new object[] { world }) as Transform; } catch (Exception) { return null; }
         }
 
+        public static Texture Picture(object mr) { return F(mr, "_texture") as Texture; }
+        public static float PictureShare(object mr) { return (int)F(mr, "_height") / (float)Mathf.Max(1, Screen.height); }
+
         public static float Zoom(object mr) { return (float)F(mr, "_zoom"); }
         public static Vector2 Center(object mr) { return (Vector2)F(mr, "_center"); }
 

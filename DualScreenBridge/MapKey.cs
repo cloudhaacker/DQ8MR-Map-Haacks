@@ -60,6 +60,13 @@ namespace DualScreenBridge
                 feel.Value = 1;
                 MelonPreferences.Save();
             }
+            if (feel.Value < 2)
+            {
+                // 0.8.0 shipped 0.7 s, which 0.8.6 missed.
+                if (Mathf.Approximately(secondsPref.Value, 0.7f) || Mathf.Approximately(secondsPref.Value, 0.8f)) secondsPref.Value = 1.1f;
+                feel.Value = 2;
+                MelonPreferences.Save();
+            }
             PatchHideShow();
             PatchClose();
             MelonLogger.Msg("map key: " + keyPref.Value + " / " + buttonPref.Value + (flyPref.Value ? ", fly-away on" : ", fly-away off"));
@@ -88,6 +95,14 @@ namespace DualScreenBridge
             return b >= 0 && Pad.Pressed(b);
         }
 
+        // The zoom takes longer the further it goes: MapZoomSeconds is the time for a 2x zoom (a town), a 5x field zoom takes
+        // about 1.4 times that, a tiny one no less than 0.6 times. Timed by the clock, so the frame rate never changes it.
+        private static float ZoomTime(float from, float to)
+        {
+            float ratio = Mathf.Abs(Mathf.Log(Mathf.Max(0.01f, from) / Mathf.Max(0.01f, to)));
+            return Mathf.Max(0.1f, zoomSecondsPref.Value) * Mathf.Clamp(0.55f + 0.65f * ratio, 0.6f, 1.6f);
+        }
+
         private static float Ease(float x) { x = Mathf.Clamp01(x); return x * x * (3f - 2f * x); }
 
         // Open:  the game starts opening its map at once, behind the picture of the flight; the camera rises to exactly what the
@@ -97,7 +112,7 @@ namespace DualScreenBridge
         public static void Update()
         {
             Pad.Update();
-            float dt = Time.unscaledDeltaTime, fly = Mathf.Max(0.1f, secondsPref.Value), zoomSec = Mathf.Max(0.1f, zoomSecondsPref.Value);
+            float dt = Time.unscaledDeltaTime, fly = Mathf.Max(0.1f, secondsPref.Value);
             float now = Time.unscaledTime;
             switch (state)
             {
@@ -114,7 +129,9 @@ namespace DualScreenBridge
 
                 case State.Meeting:
                     Track(dt);
+                    fillMr = exact ? MrMap.Instance() : null;
                     Show(geo.Meet(shown));
+                    fillMr = null;
                     if (exact && now - exactSince > 0.12f)
                     {
                         lastMeet = cur; haveLastMeet = true;
@@ -145,11 +162,13 @@ namespace DualScreenBridge
                 {
                     object mr; bool world;
                     if (!MrMap.Ready(out mr, out world)) { EndFlight(); state = State.Open; ReleaseField(); break; }
-                    k = Mathf.Min(1f, k + dt / zoomSec);
+                    k = Mathf.Min(1f, k + dt / ZoomTime(zs, z0));
                     float e = Ease(k);
                     MrMap.Drive(mr, Mathf.Exp(Mathf.Lerp(Mathf.Log(zs), Mathf.Log(z0), e)), MarkerXY(mr, world));
                     MapView v; float upm;
+                    fillMr = mr;
                     if (MrMap.Read(mr, world, geo.HeroMu, out v, out upm)) Show(geo.Meet(v)); else Show(cur);
+                    fillMr = null;
                     alpha = 1f - Ease(k / 0.75f);
                     if (k >= 1f)
                     {
@@ -182,11 +201,13 @@ namespace DualScreenBridge
                 {
                     object mr; bool world;
                     if (!MrMap.Ready(out mr, out world)) { alpha = 1f; lastMeet = cur; CloseGameMap(); StartFall(true); break; }
-                    k = Mathf.Min(1f, k + dt / zoomSec);
+                    k = Mathf.Min(1f, k + dt / ZoomTime(gatherZ, zs));
                     float e = Ease(k);
                     MrMap.Drive(mr, Mathf.Exp(Mathf.Lerp(Mathf.Log(gatherZ), Mathf.Log(zs), e)), Vector2.Lerp(gatherC, MarkerXY(mr, world), e));
                     MapView v; float upm;
+                    fillMr = mr;
                     if (MrMap.Read(mr, world, geo.HeroMu, out v, out upm)) Show(geo.Meet(v)); else Show(cur);
+                    fillMr = null;
                     alpha = Ease((k - 0.2f) / 0.8f);
                     if (k >= 1f) { alpha = 1f; lastMeet = cur; haveLastMeet = true; CloseGameMap(); StartFall(true); }
                     break;
@@ -322,6 +343,7 @@ namespace DualScreenBridge
                 flyCam = flyGo.AddComponent<Camera>();
             }
             flyCam.CopyFrom(main);
+            ownClear = main.clearFlags;
             flyCam.rect = new Rect(0, 0, 1, 1);
             flyCam.orthographic = false;
             flyCam.layerCullDistances = new float[32];
@@ -338,6 +360,12 @@ namespace DualScreenBridge
             return true;
         }
 
+        // While our camera is lined up with Masterpiece Reborn's map, the map's own picture is laid down first and the 3D
+        // view drawn over it, so whatever the scene does not have (the blue outside a town, the black below a cave floor)
+        // shows the painted map instead.
+        private static object fillMr;
+        private static CameraClearFlags ownClear = CameraClearFlags.Skybox;
+
         private static void Show(CamPose p)
         {
             cur = p;
@@ -345,6 +373,23 @@ namespace DualScreenBridge
             float far = mainFar;
             if (geo != null) far = Mathf.Max(far, Vector3.Distance(p.Pos, geo.Hero) * 4f + 1000f);
             p.Apply(flyCam, Mathf.Max(0.05f, mainNear), far);
+            bool filled = false;
+            if (fillMr != null)
+            {
+                try
+                {
+                    Texture tex = MrMap.Picture(fillMr);
+                    float g = Mathf.Clamp(MrMap.PictureShare(fillMr), 0.5f, 1f);
+                    if (tex != null)
+                    {
+                        Graphics.Blit(tex, flyRt, new Vector2(1f, 1f / g), new Vector2(0f, -(1f - g) / g));
+                        flyCam.clearFlags = CameraClearFlags.Depth;
+                        filled = true;
+                    }
+                }
+                catch (Exception) { }
+            }
+            if (!filled) flyCam.clearFlags = ownClear;
             flyCam.Render();
         }
 
