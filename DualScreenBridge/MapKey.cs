@@ -135,7 +135,7 @@ namespace DualScreenBridge
                 case State.Blending:
                 {
                     object mr; bool world;
-                    if (!MrMap.Ready(out mr, out world)) { EndFlight(); state = State.Open; break; }
+                    if (!MrMap.Ready(out mr, out world)) { EndFlight(); state = State.Open; ReleaseField(); break; }
                     k = Mathf.Min(1f, k + dt / zoomSec);
                     float e = Ease(k);
                     MrMap.Drive(mr, Mathf.Exp(Mathf.Lerp(Mathf.Log(zs), Mathf.Log(z0), e)), MarkerXY(mr, world));
@@ -147,6 +147,7 @@ namespace DualScreenBridge
                         MrMap.Drive(mr, z0, MarkerXY(mr, world));
                         EndFlight();
                         state = State.Open;
+                        ReleaseField();
                     }
                     break;
                 }
@@ -154,7 +155,7 @@ namespace DualScreenBridge
                 case State.FadingIn:
                     Show(cur);
                     alpha -= dt / FadeSeconds;
-                    if (alpha <= 0f) { EndFlight(); state = State.Open; }
+                    if (alpha <= 0f) { EndFlight(); state = State.Open; ReleaseField(); }
                     break;
 
                 case State.Open:
@@ -372,6 +373,7 @@ namespace DualScreenBridge
             object mr; bool world;
             if (MrMap.Ready(out mr, out world) && world == geo.World)
             {
+                FieldBackOn();
                 gatherZ = MrMap.Zoom(mr);
                 gatherC = MrMap.Center(mr);
                 k = 0f; alpha = 0f;
@@ -381,9 +383,55 @@ namespace DualScreenBridge
                 MelonLogger.Msg(string.Format("map key: closing in from zoom {0:0.00} to {1:0.00}", gatherZ, zs));
                 return;
             }
-            if (haveLastMeet) { cur = lastMeet; alpha = 0f; state = State.FadingOut; Show(cur); return; }
+            if (haveLastMeet) { FieldBackOn(); cur = lastMeet; alpha = 0f; state = State.FadingOut; Show(cur); return; }
             EndFlight();
             CloseGameMap();
+        }
+
+        // The game's own map (not our copy for the second screen).
+        private static UnityEngine.Object RealGuiMap()
+        {
+            Type guiMap = GameApi.Find("GUIMap");
+            if (guiMap == null) return null;
+            foreach (UnityEngine.Object o in UnityEngine.Object.FindObjectsOfType(guiMap))
+                if (!BridgeMod.Map.Owns(o)) return o;
+            return null;
+        }
+
+        // When its map opens the game turns the field off (GUIMap.FieldOff: its camera off, MAIN_DRAW_INFO bit 4 on), which
+        // left our camera filming nothing, so the 3D picture went black just as the map faded in. FieldOff is held back
+        // while we fly and fade, and run once the map has taken over; before the closing fade the field is turned back on
+        // (FieldOn, which the game runs again itself when the map closes).
+        private static UnityEngine.Object heldField;
+        private static bool fieldPass;
+
+        private static bool HoldFieldOff(object __instance)
+        {
+            if (fieldPass || BridgeMod.Map.Owns(__instance)) return true;
+            if (state != State.Rising && state != State.Meeting && state != State.Blending && state != State.FadingIn) return true;
+            heldField = __instance as UnityEngine.Object;
+            MelonLogger.Msg("map key: the game's field stays drawn until the map has taken over");
+            return false;
+        }
+
+        private static void ReleaseField()
+        {
+            if (heldField == null) return;
+            fieldPass = true;
+            try { GameApi.Invoke(heldField, null, "FieldOff"); }
+            catch (Exception e) { MelonLogger.Msg("map key: could not turn the field off: " + (e.InnerException ?? e).Message); }
+            finally { fieldPass = false; heldField = null; }
+        }
+
+        private static void FieldBackOn()
+        {
+            heldField = null;
+            UnityEngine.Object m = RealGuiMap();
+            if (m == null) return;
+            fieldPass = true;
+            try { GameApi.Invoke(m, null, "FieldOn"); }
+            catch (Exception e) { MelonLogger.Msg("map key: could not turn the field back on: " + (e.InnerException ?? e).Message); }
+            finally { fieldPass = false; }
         }
 
         private static void CloseGameMap()
@@ -407,6 +455,7 @@ namespace DualScreenBridge
         // back, then waits for the camera.
         private static void StartFall(bool afterClose)
         {
+            heldField = null;
             if (flyCam == null) { EndFlight(); state = State.Idle; return; }
             fallFrom = cur;
             closing = afterClose;
@@ -459,6 +508,8 @@ namespace DualScreenBridge
                     MethodInfo m = guiMap.GetMethod(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
                     if (m != null) harmony.Patch(m, pre);
                 }
+                MethodInfo off = guiMap.GetMethod("FieldOff", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (off != null) harmony.Patch(off, new HarmonyLib.HarmonyMethod(typeof(MapKey).GetMethod("HoldFieldOff", BindingFlags.Static | BindingFlags.NonPublic)));
             }
             catch (Exception e) { MelonLogger.Msg("map key: map close not hooked: " + e.Message); }
         }
