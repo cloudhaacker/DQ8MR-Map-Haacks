@@ -5,7 +5,7 @@ using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "Map Haacks", "0.8.0", "cloudhaacker (ideas, design, testing) and Claude (code)")]
+[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "Map Haacks", "0.8.1", "cloudhaacker (ideas, design, testing) and Claude (code)")]
 
 namespace DualScreenBridge
 {
@@ -65,6 +65,11 @@ namespace DualScreenBridge
             MapKey.Init();
             MelonLogger.Msg("Map Haacks (formerly DualScreenBridge): ideas, design and testing by John Haack; code written by Claude (AI)");
             MelonLogger.Msg("started, bridge at " + BridgeClient.Host + ":" + BridgeClient.Port);
+        }
+
+        public override void OnGUI()
+        {
+            try { MapKey.OnGUI(); } catch (Exception) { }
         }
 
         public override void OnUpdate()
