@@ -191,6 +191,28 @@ namespace DualScreenBridge
             return true;
         }
 
+        // The ground point under a map spot, on a level plane at height y: straight-down maps by their scale and north, the town
+        // painting by the ray from its camera through that spot of the picture. False where the ray never meets the plane.
+        public bool Ground(Vector2 mu, float y, out Vector3 p)
+        {
+            p = Vector3.zero;
+            if (!Painted)
+            {
+                p = Hero + Right * ((mu.x - HeroMu.x) / Dx) + Up * ((mu.y - HeroMu.y) / Dy);
+                p.y = y;
+                return true;
+            }
+            if (conv == null) return false;
+            conv.fieldOfView = ArtFov; conv.aspect = 4f / 3f;
+            conv.transform.position = ArtPos; conv.transform.rotation = ArtRot;
+            Ray r = conv.ViewportPointToRay(new Vector3(mu.x / ArtW + 0.5f, (mu.y - ArtLift) / ArtH + 0.5f, 0f));
+            if (r.direction.y > -1e-3f) return false;
+            float t = (y - r.origin.y) / r.direction.y;
+            if (t <= 0f || t > 20000f) return false;
+            p = r.origin + r.direction * t;
+            return true;
+        }
+
         public static float FooterShare()
         {
             int h = Mathf.Max(1, Screen.height);

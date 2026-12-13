@@ -33,7 +33,7 @@ namespace DualScreenBridge
         private static CamPose gamePose, cur, fallFrom, lastMeet;
         private static bool haveLastMeet;
         // Masterpiece Reborn's map while we line up with it: zoom it opened with (z0), zoom we meet it at (zs).
-        private static MapView shown;
+        private static MapView shown, shownExact;
         private static bool haveShown, exact;
         private static float z0, zs, exactSince, mapSince, unitsPerMu = 1f, gatherZ;
         private static Vector2 gatherC;
@@ -209,7 +209,12 @@ namespace DualScreenBridge
                     if (MrMap.Read(mr, world, geo.HeroMu, out v, out upm)) Show(geo.Meet(v)); else Show(cur);
                     fillMr = null;
                     alpha = Ease((k - 0.2f) / 0.8f);
-                    if (k >= 1f) { alpha = 1f; lastMeet = cur; haveLastMeet = true; CloseGameMap(); StartFall(true); }
+                    if (k >= 1f)
+                    {
+                        alpha = 1f; lastMeet = cur; haveLastMeet = true;
+                        if (MrMap.Read(mr, world, geo.HeroMu, out v, out upm)) BuildBackdrop(mr, v);
+                        CloseGameMap(); StartFall(true);
+                    }
                     break;
                 }
 
@@ -289,15 +294,18 @@ namespace DualScreenBridge
                 {
                     z0 = MrMap.Zoom(mr);
                     if (MrMap.Read(mr, world, geo.HeroMu, out v, out upm)) unitsPerMu = upm;
-                    zs = geo.World ? Mathf.Max(z0, MrMap.ZoomFor(mr, groundHalf * geo.Dy, unitsPerMu)) : z0 * Mathf.Max(1f, zoomInPref.Value);
+                    // The field's painted art turns to a blur past about 2.5x its normal zoom, so the meeting never goes closer than that.
+                    zs = geo.World ? Mathf.Max(z0, Mathf.Min(MrMap.ZoomFor(mr, groundHalf * geo.Dy, unitsPerMu), z0 * 2.5f)) : z0 * Mathf.Max(1f, zoomInPref.Value);
                     zs = Mathf.Clamp(zs, 0.5f, 12f);
                     MelonLogger.Msg(string.Format("map key: the map is up {0:0.00} s after the press (normal zoom {1:0.00}, meeting at {2:0.00})", Time.unscaledTime - openStamp, z0, zs));
                 }
                 readyFrames++;
                 MrMap.Drive(mr, zs, MarkerXY(mr, world));
+                if (readyFrames == 4 && exact) BuildBackdrop(mr, shownExact);
                 if (MrMap.Read(mr, world, geo.HeroMu, out v, out upm))
                 {
                     target = v;
+                    shownExact = v;
                     if (!exact)
                     {
                         exact = true; exactSince = Time.unscaledTime;
@@ -358,6 +366,81 @@ namespace DualScreenBridge
             }
             flyCam.targetTexture = flyRt;
             return true;
+        }
+
+        // The map's picture laid flat on the ground under the scene (a grid, so the town painting's perspective is undone
+        // properly), so wherever the scene has nothing (outside a town, below a cave floor, beyond the field's draw distance)
+        // the camera sees the painted map, for the whole flight and fall. Taken from Masterpiece Reborn's map picture at the
+        // meeting zoom; opaque geometry covers it, since it is drawn after it and only where nothing is in front.
+        private static GameObject backdropGo;
+        private static Texture2D backdropTex;
+        private static Material backdropMat;
+
+        private static void BuildBackdrop(object mr, MapView v)
+        {
+            try
+            {
+                DropBackdrop();
+                RenderTexture rt = MrMap.Picture(mr) as RenderTexture;
+                if (rt == null || geo == null) return;
+                RenderTexture was = RenderTexture.active;
+                RenderTexture.active = rt;
+                backdropTex = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false);
+                backdropTex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0, false);
+                backdropTex.Apply(false, false);
+                RenderTexture.active = was;
+                backdropTex.wrapMode = TextureWrapMode.Clamp;
+
+                float y = geo.Hero.y - heroH * (geo.Kind == "dungeon" ? 2f : 0.15f);
+                const int N = 24;
+                var verts = new Vector3[(N + 1) * (N + 1)];
+                var uvs = new Vector2[verts.Length];
+                var ok = new bool[verts.Length];
+                for (int j = 0; j <= N; j++)
+                    for (int i = 0; i <= N; i++)
+                    {
+                        float u = i / (float)N, w = j / (float)N;
+                        int n = j * (N + 1) + i;
+                        Vector2 mu = new Vector2(v.C.x + (2f * u - 1f) * v.HalfW, v.C.y + (2f * w - 1f) * v.HalfH);
+                        ok[n] = geo.Ground(mu, y, out verts[n]);
+                        uvs[n] = new Vector2(u, w);
+                    }
+                var tris = new System.Collections.Generic.List<int>();
+                for (int j = 0; j < N; j++)
+                    for (int i = 0; i < N; i++)
+                    {
+                        int a = j * (N + 1) + i, b = a + 1, c = a + N + 1, d = c + 1;
+                        if (!ok[a] || !ok[b] || !ok[c] || !ok[d]) continue;
+                        tris.AddRange(new[] { a, c, b, b, c, d, a, b, c, b, d, c });   // both sides
+                    }
+                if (tris.Count == 0) { MelonLogger.Msg("map key: no painted ground (the picture never meets the ground)"); return; }
+                var mesh = new Mesh();
+                mesh.vertices = verts; mesh.uv = uvs; mesh.triangles = tris.ToArray();
+                mesh.RecalculateBounds();
+                if (backdropMat == null)
+                {
+                    Shader sh = Shader.Find("Unlit/Transparent") ?? Shader.Find("Unlit/Texture") ?? Shader.Find("Sprites/Default");
+                    if (sh == null) { MelonLogger.Msg("map key: no shader for the painted ground"); return; }
+                    backdropMat = new Material(sh);
+                }
+                backdropMat.mainTexture = backdropTex;
+                backdropGo = new GameObject("MapHaacksBackdrop");
+                backdropGo.layer = 0;
+                backdropGo.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var mr2 = backdropGo.AddComponent<MeshRenderer>();
+                mr2.sharedMaterial = backdropMat;
+                mr2.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                mr2.receiveShadows = false;
+                MelonLogger.Msg(string.Format("map key: painted ground laid ({0} of {1} squares, {2}x{3} picture, shader {4})",
+                    tris.Count / 12, N * N, rt.width, rt.height, backdropMat.shader.name));
+            }
+            catch (Exception e) { MelonLogger.Msg("map key: painted ground failed: " + (e.InnerException ?? e).Message); }
+        }
+
+        private static void DropBackdrop()
+        {
+            if (backdropGo != null) { UnityEngine.Object.Destroy(backdropGo.GetComponent<MeshFilter>().sharedMesh); UnityEngine.Object.Destroy(backdropGo); backdropGo = null; }
+            if (backdropTex != null) { UnityEngine.Object.Destroy(backdropTex); backdropTex = null; }
         }
 
         // While our camera is lined up with Masterpiece Reborn's map, the map's own picture is laid down first and the 3D
@@ -521,6 +604,7 @@ namespace DualScreenBridge
 
         private static void EndFlight()
         {
+            DropBackdrop();
             alpha = 0f;
             if (flyGo != null) { UnityEngine.Object.Destroy(flyGo); flyGo = null; flyCam = null; }
             Pause(false);
