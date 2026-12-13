@@ -70,8 +70,15 @@ namespace DualScreenBridge
                 object scene = Invoke(null, Find("mloop"), "GetMainScene");
                 object chara = scene != null ? Invoke(scene, null, "GetControlChara") : null;
                 if (chara == null) return null;
-                Component unity = GetField(chara, null, "unityCharacter") as Component;
-                return unity != null ? unity.transform : null;
+                // unityCharacter is a property on CCharacter2 (0.8.1 only looked for a field, so the fly-away never started).
+                for (Type t = chara.GetType(); t != null; t = t.BaseType)
+                {
+                    PropertyInfo p = t.GetProperty("unityCharacter", All | BindingFlags.DeclaredOnly);
+                    if (p != null && p.GetIndexParameters().Length == 0) { Component c = p.GetValue(chara, null) as Component; if (c != null) return c.transform; }
+                    FieldInfo f = t.GetField("unityCharacter", All | BindingFlags.DeclaredOnly);
+                    if (f != null) { Component c = f.GetValue(chara) as Component; if (c != null) return c.transform; }
+                }
+                return null;
             }
             catch (Exception) { return null; }
         }

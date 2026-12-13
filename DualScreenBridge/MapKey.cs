@@ -147,6 +147,7 @@ namespace DualScreenBridge
             alpha = 1f;
             t = 0f;
             state = State.Rising;
+            MelonLogger.Msg(string.Format("map key: flying up ({0:0} units above the {1})", topDist, Mathf.Approximately(target.x, startPos.x) ? "hero" : "area"));
             Pose(0f);
         }
 
@@ -155,7 +156,7 @@ namespace DualScreenBridge
         {
             Camera main = MainCamera();
             Transform h = GameApi.HeroTransform();
-            if (main == null || h == null) return false;
+            if (main == null || h == null) { MelonLogger.Msg("map key: no fly-away (" + (main == null ? "no game camera" : "hero not found") + ")"); return false; }
             heroH = HeroHeight(h);
             startPos = main.transform.position;
             startRot = main.transform.rotation;
