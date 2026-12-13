@@ -8,8 +8,8 @@ namespace DualScreenBridge
     // The map button (Phase 9, first part). Select on the controller or M on the keyboard opens the game's own map, the same way
     // the phone version's on-screen Map button does (FieldGUIManager.TopToMap), so the game picks the right map (town, dungeon or
     // field) and closes it again with B as usual; the button again closes it too (GUIMap.CloseButton). With the fly-away on, the
-    // camera lifts from the hero up to a bird's-eye view first, the game's map fades in over it, and on closing the camera swoops
-    // back down to exactly where it was. Works without the viewer or a second screen; the same DLL runs on the Thor.
+    // camera lifts from the hero to exactly the view the map shows (FlyAway.cs), the map takes over and pulls back to its normal
+    // view, and on closing it closes in again before the camera swoops back down to exactly where it was. Works without the viewer or a second screen; the same DLL runs on the Thor.
     // Masterpiece Reborn uses Select for Hide/Show UI by default; while Select is the map button, that one action is ignored
     // when it comes from Select (MapButtonHidesUi = true gives it back).
     internal static class MapKey
@@ -18,17 +18,26 @@ namespace DualScreenBridge
         private static MelonPreferences_Entry<bool> flyPref, hideUiPref;
         private static MelonPreferences_Entry<float> secondsPref, heightPref;
 
-        private enum State { Idle, Rising, Opening, FadingIn, Open, FadingOut, Closing, Falling }
+        private enum State { Idle, Rising, Meeting, Blending, FadingIn, Open, Gathering, FadingOut, Falling }
         private static State state = State.Idle;
-        private static float t, alpha, stamp, savedTimeScale = 1f, heroH = 2.3f, startFov, topDist;
-        private static Vector3 startPos, target;
-        private static Quaternion startRot;
+        private static float t, k, alpha, stamp, openDeadline, savedTimeScale = 1f, heroH = 2.3f, mainNear = 0.3f, mainFar = 1000f;
         private static GameObject flyGo;
         private static Camera flyCam;
         private static RenderTexture flyRt;
         private static bool hideShowPatched, closeOwn, paused;
-        private const float FadeSeconds = 0.25f, MapSettle = 0.7f, TopFov = 20f;
-        private static MelonPreferences_Entry<float> settlePref;
+        private const float FadeSeconds = 0.25f;
+        private static MelonPreferences_Entry<float> settlePref, zoomSecondsPref, zoomInPref;
+
+        // The flight: where it started (the game's camera), what it shows now, and where it meets the map.
+        private static MapGeo geo;
+        private static CamPose gamePose, cur, fallFrom, lastMeet;
+        private static bool haveLastMeet;
+        // Masterpiece Reborn's map while we line up with it: zoom it opened with (z0), zoom we meet it at (zs).
+        private static MapView shown;
+        private static bool haveShown, exact;
+        private static float z0, zs, exactSince, mapSince, unitsPerMu = 1f, gatherZ;
+        private static Vector2 gatherC;
+        private static int readyFrames;
 
         public static void Init()
         {
@@ -38,8 +47,10 @@ namespace DualScreenBridge
             hideUiPref = cat.CreateEntry("MapButtonHidesUi", false, null, "Let Select also do Masterpiece Reborn's Hide/Show UI (off: Select only opens the map)", false, false, null);
             flyPref = cat.CreateEntry("FlyAway", true, null, "Camera flies up into the map and back down", false, false, null);
             secondsPref = cat.CreateEntry("FlySeconds", 0.8f, null, "How long the flight up (and back down) takes", false, false, null);
-            heightPref = cat.CreateEntry("FlyHeightHeroHeights", 60f, null, "On the field, how much ground the top view shows, in hero heights", false, false, null);
-            settlePref = cat.CreateEntry("MapSettleSeconds", 0.7f, null, "How long the game's map gets to appear behind the top view before the crossfade", false, false, null);
+            heightPref = cat.CreateEntry("FlyHeightHeroHeights", 60f, null, "On the field, how much ground the camera shows when the map takes over, in hero heights", false, false, null);
+            settlePref = cat.CreateEntry("MapSettleSeconds", 0.7f, null, "Only without Masterpiece Reborn's full-width map: how long the game's map gets to appear before the crossfade", false, false, null);
+            zoomSecondsPref = cat.CreateEntry("MapZoomSeconds", 0.6f, null, "How long the map takes to pull back from the camera's view to its normal view (and to close in again when closing)", false, false, null);
+            zoomInPref = cat.CreateEntry("TownZoomIn", 1.8f, null, "In towns and dungeons, how much closer than its normal view the map starts before it pulls back", false, false, null);
             PatchHideShow();
             PatchClose();
             MelonLogger.Msg("map key: " + keyPref.Value + " / " + buttonPref.Value + (flyPref.Value ? ", fly-away on" : ", fly-away off"));
@@ -60,71 +71,139 @@ namespace DualScreenBridge
         {
             try
             {
-                KeyCode k = (KeyCode)Enum.Parse(typeof(KeyCode), keyPref.Value, true);
-                if (Input.GetKeyDown(k)) return true;
+                KeyCode key = (KeyCode)Enum.Parse(typeof(KeyCode), keyPref.Value, true);
+                if (Input.GetKeyDown(key)) return true;
             }
             catch (Exception) { }
             int b = ButtonIndex();
             return b >= 0 && Pad.Pressed(b);
         }
 
-        // Open:  rise (game paused) -> top view held while the game opens its map behind it -> quick crossfade into the map.
-        // Close: quick crossfade from the map to the top view -> the game closes its map behind it -> swoop back down.
+        private static float Ease(float x) { x = Mathf.Clamp01(x); return x * x * (3f - 2f * x); }
+
+        // Open:  the game starts opening its map at once, behind the picture of the flight; the camera rises to exactly what the
+        //        map will show, zoomed in on the hero; the map takes over and pulls back to its normal view as the 3D view fades.
+        // Close: the map closes in on the hero as the 3D view fades back in over it; the game closes its map behind it; the
+        //        camera swoops back down to where it was.
         public static void Update()
         {
             Pad.Update();
-            float dt = Time.unscaledDeltaTime, fly = Mathf.Max(0.1f, secondsPref.Value);
+            float dt = Time.unscaledDeltaTime, fly = Mathf.Max(0.1f, secondsPref.Value), zoomSec = Mathf.Max(0.1f, zoomSecondsPref.Value);
+            float now = Time.unscaledTime;
             switch (state)
             {
                 case State.Idle:
                     if (Pressed() && CanOpen()) Begin();
                     break;
+
                 case State.Rising:
                     t = Mathf.Min(1f, t + dt / fly);
-                    Pose(t);
-                    if (t >= 1f) OpenGameMap();
+                    Track(dt);
+                    Show(CamPose.Blend(gamePose, geo.Meet(shown), Ease(t)));
+                    if (t >= 1f) { state = State.Meeting; stamp = now; }
                     break;
-                case State.Opening:
-                    Pose(1f);
-                    if (BridgeMod.RealMapOpen) { if (stamp < 0f) stamp = Time.unscaledTime; }
-                    if (stamp >= 0f && Time.unscaledTime - stamp > Mathf.Max(0f, settlePref.Value)) state = State.FadingIn;
-                    else if (stamp < 0f && Time.unscaledTime > openDeadline) { MelonLogger.Msg("map key: the game did not open its map"); EndFlight(); state = State.Idle; }
+
+                case State.Meeting:
+                    Track(dt);
+                    Show(geo.Meet(shown));
+                    if (exact && now - exactSince > 0.12f)
+                    {
+                        lastMeet = cur; haveLastMeet = true;
+                        k = 0f; state = State.Blending;
+                        MelonLogger.Msg(string.Format("map key: the map takes over {0:0.00} s after the press, zooming out {1:0.00} -> {2:0.00}", now - openStamp, zs, z0));
+                    }
+                    else if (BridgeMod.RealMapOpen)
+                    {
+                        if (mapSince < 0f) mapSince = now;
+                        object other; bool otherWorld;
+                        bool mismatch = MrMap.Ready(out other, out otherWorld) && otherWorld != geo.World;   // e.g. the World view in a town
+                        bool mrOff = mismatch || !MrMap.Active() && now - mapSince > Mathf.Max(0f, settlePref.Value);
+                        if (mrOff || now - mapSince > 6f)
+                        {
+                            MelonLogger.Msg("map key: no full-width map to line up with" + (mrOff ? "" : " (it did not get ready in 6 s)") + "; crossfading");
+                            lastMeet = cur; haveLastMeet = true;
+                            state = State.FadingIn;
+                        }
+                    }
+                    else if (now > openDeadline)
+                    {
+                        MelonLogger.Msg("map key: the game did not open its map");
+                        StartFall(false);
+                    }
                     break;
+
+                case State.Blending:
+                {
+                    object mr; bool world;
+                    if (!MrMap.Ready(out mr, out world)) { EndFlight(); state = State.Open; break; }
+                    k = Mathf.Min(1f, k + dt / zoomSec);
+                    float e = Ease(k);
+                    MrMap.Drive(mr, Mathf.Exp(Mathf.Lerp(Mathf.Log(zs), Mathf.Log(z0), e)), MarkerXY(mr, world));
+                    MapView v; float upm;
+                    if (MrMap.Read(mr, world, geo.HeroMu, out v, out upm)) Show(geo.Meet(v)); else Show(cur);
+                    alpha = 1f - Ease(k / 0.75f);
+                    if (k >= 1f)
+                    {
+                        MrMap.Drive(mr, z0, MarkerXY(mr, world));
+                        EndFlight();
+                        state = State.Open;
+                    }
+                    break;
+                }
+
                 case State.FadingIn:
-                    Pose(1f);
+                    Show(cur);
                     alpha -= dt / FadeSeconds;
                     if (alpha <= 0f) { EndFlight(); state = State.Open; }
                     break;
+
                 case State.Open:
                     if (!BridgeMod.RealMapOpen)
                     {
-                        // Closed some way we did not catch: show the top view at once and come down from there.
-                        if (flyPref.Value && StartTopView()) { alpha = 1f; state = State.Closing; stamp = Time.unscaledTime; }
+                        // Closed some way we did not catch: show where the map met the camera at once and come down from there.
+                        if (flyPref.Value && haveLastMeet && MakeCamera()) { cur = lastMeet; alpha = 1f; StartFall(true); }
                         else state = State.Idle;
                         break;
                     }
                     if (Pressed()) BeginClose();
                     break;
+
+                case State.Gathering:
+                {
+                    object mr; bool world;
+                    if (!MrMap.Ready(out mr, out world)) { alpha = 1f; lastMeet = cur; CloseGameMap(); StartFall(true); break; }
+                    k = Mathf.Min(1f, k + dt / zoomSec);
+                    float e = Ease(k);
+                    MrMap.Drive(mr, Mathf.Exp(Mathf.Lerp(Mathf.Log(gatherZ), Mathf.Log(zs), e)), Vector2.Lerp(gatherC, MarkerXY(mr, world), e));
+                    MapView v; float upm;
+                    if (MrMap.Read(mr, world, geo.HeroMu, out v, out upm)) Show(geo.Meet(v)); else Show(cur);
+                    alpha = Ease((k - 0.2f) / 0.8f);
+                    if (k >= 1f) { alpha = 1f; lastMeet = cur; haveLastMeet = true; CloseGameMap(); StartFall(true); }
+                    break;
+                }
+
                 case State.FadingOut:
-                    Pose(1f);
+                    Show(cur);
                     alpha += dt / FadeSeconds;
-                    if (alpha >= 1f) { alpha = 1f; CloseGameMap(); state = State.Closing; stamp = Time.unscaledTime; }
+                    if (alpha >= 1f) { alpha = 1f; CloseGameMap(); StartFall(true); }
                     break;
-                case State.Closing:
-                    Pose(1f);
-                    string detail;
-                    if (!BridgeMod.RealMapOpen && (GameApi.PlayerFree(out detail) || Time.unscaledTime - stamp > 6f)) StartFall();
-                    else if (BridgeMod.RealMapOpen && Time.unscaledTime - stamp > 4f) { MelonLogger.Msg("map key: the map did not close"); EndFlight(); state = State.Open; }
-                    break;
+
                 case State.Falling:
+                {
                     t = Mathf.Max(0f, t - dt / fly);
-                    Pose(t);
-                    if (t <= 0f) { EndFlight(); state = State.Idle; }
+                    Show(CamPose.Blend(gamePose, fallFrom, Ease(t)));
+                    string detail;
+                    bool back = !BridgeMod.RealMapOpen && (GameApi.PlayerFree(out detail) || now - stamp > 6f);
+                    if (back && t > 0f) Pause(true);   // the hero stays put until the camera is home
+                    if (back && t <= 0f) { EndFlight(); state = State.Idle; }
+                    else if (BridgeMod.RealMapOpen && closing && now - stamp > 4f) { MelonLogger.Msg("map key: the map did not close"); EndFlight(); state = State.Open; }
                     break;
+                }
             }
         }
 
-        private static float openDeadline;
+        private static float openStamp;
+        private static bool closing;
 
         // Only while the hero could walk: not in a fight, a menu, a talk or a cutscene.
         private static bool CanOpen()
@@ -142,26 +221,90 @@ namespace DualScreenBridge
 
         private static void Begin()
         {
-            if (!flyPref.Value || !StartTopView()) { OpenGameMap(); return; }
-            Pause(true);
-            alpha = 1f;
+            openStamp = Time.unscaledTime;
+            haveLastMeet = false;
+            geo = null;
+            if (flyPref.Value)
+            {
+                string why = null;
+                try { geo = MapGeo.Build(out why); } catch (Exception e) { why = (e.InnerException ?? e).Message; }
+                if (geo == null) MelonLogger.Msg("map key: no fly-away (" + why + ")");
+            }
+            if (geo == null || !MakeCamera()) { geo = null; OpenGameMap(); return; }
+            Transform h = GameApi.HeroTransform();
+            if (h != null) heroH = HeroHeight(h);
+            haveShown = exact = false;
+            readyFrames = 0;
+            mapSince = -1f;
             t = 0f;
+            alpha = 1f;
             state = State.Rising;
-            MelonLogger.Msg(string.Format("map key: flying up ({0:0} units above the {1})", topDist, Mathf.Approximately(target.x, startPos.x) ? "hero" : "area"));
-            Pose(0f);
+            MelonLogger.Msg("map key: flying up (" + geo.Kind + ")");
+            Show(gamePose);
+            OpenGameMap();   // the game builds its map while we fly
+        }
+
+        // Follows Masterpiece Reborn's map once it is up: sets it to our meeting zoom on the hero and reads back exactly what it
+        // shows; until then, our guess of it.
+        private static void Track(float dt)
+        {
+            float groundHalf = Mathf.Max(10f, heightPref.Value) * heroH * 0.5f;
+            MapView target;
+            object mr; bool world;
+            if (BridgeMod.RealMapOpen && MrMap.Ready(out mr, out world) && world == geo.World)
+            {
+                MapView v; float upm;
+                if (readyFrames == 0)
+                {
+                    z0 = MrMap.Zoom(mr);
+                    if (MrMap.Read(mr, world, geo.HeroMu, out v, out upm)) unitsPerMu = upm;
+                    zs = geo.World ? Mathf.Max(z0, MrMap.ZoomFor(mr, groundHalf * geo.Dy, unitsPerMu)) : z0 * Mathf.Max(1f, zoomInPref.Value);
+                    zs = Mathf.Clamp(zs, 0.5f, 12f);
+                    MelonLogger.Msg(string.Format("map key: the map is up {0:0.00} s after the press (normal zoom {1:0.00}, meeting at {2:0.00})", Time.unscaledTime - openStamp, z0, zs));
+                }
+                readyFrames++;
+                MrMap.Drive(mr, zs, MarkerXY(mr, world));
+                if (MrMap.Read(mr, world, geo.HeroMu, out v, out upm))
+                {
+                    target = v;
+                    if (!exact)
+                    {
+                        exact = true; exactSince = Time.unscaledTime;
+                        MapView g = Guess();
+                        MelonLogger.Msg(string.Format("map key: map shows {0:0.0},{1:0.0} +-{2:0.0}x{3:0.0} (our guess {4:0.0},{5:0.0} +-{6:0.0}x{7:0.0}), picture {8:0.00} of the screen",
+                            v.C.x, v.C.y, v.HalfW, v.HalfH, g.C.x, g.C.y, g.HalfW, g.HalfH, v.G));
+                    }
+                }
+                else target = haveShown ? shown : Guess();
+            }
+            else target = Guess();
+            if (!haveShown) { shown = target; haveShown = true; return; }
+            float a = 1f - Mathf.Exp(-dt * 14f);
+            shown.C = Vector2.Lerp(shown.C, target.C, a);
+            shown.HalfW = Mathf.Exp(Mathf.Lerp(Mathf.Log(shown.HalfW), Mathf.Log(target.HalfW), a));
+            shown.HalfH = Mathf.Exp(Mathf.Lerp(Mathf.Log(shown.HalfH), Mathf.Log(target.HalfH), a));
+            shown.G = Mathf.Lerp(shown.G, target.G, a);
+        }
+
+        private static MapView Guess()
+        {
+            float groundHalf = Mathf.Max(10f, heightPref.Value) * heroH * 0.5f;
+            float zoom = geo.World ? MrMap.DefaultZoom(true) : MrMap.DefaultZoom(false) * Mathf.Max(1f, zoomInPref.Value);
+            return geo.Guess(zoom, groundHalf);
+        }
+
+        private static Vector2 MarkerXY(object mr, bool world)
+        {
+            Transform m = MrMap.Cursor(mr, world);
+            return m != null ? new Vector2(m.position.x, m.position.y) : MrMap.Center(mr);
         }
 
         // Our camera, drawn over everything (OnGUI) from a picture, so it can fade over the game's map.
-        private static bool StartTopView()
+        private static bool MakeCamera()
         {
             Camera main = MainCamera();
-            Transform h = GameApi.HeroTransform();
-            if (main == null || h == null) { MelonLogger.Msg("map key: no fly-away (" + (main == null ? "no game camera" : "hero not found") + ")"); return false; }
-            heroH = HeroHeight(h);
-            startPos = main.transform.position;
-            startRot = main.transform.rotation;
-            startFov = main.fieldOfView;
-            FrameTheArea(h.position);
+            if (main == null) { MelonLogger.Msg("map key: no fly-away (no game camera)"); return false; }
+            if (state == State.Idle) { gamePose = CamPose.Of(main); mainNear = main.nearClipPlane; mainFar = main.farClipPlane; }
             if (flyGo == null)
             {
                 flyGo = new GameObject("MapHaacksFlyAway");
@@ -181,50 +324,17 @@ namespace DualScreenBridge
                 flyRt.antiAliasing = 2;
             }
             flyCam.targetTexture = flyRt;
-            flyCam.aspect = (float)w / hgt;
             return true;
         }
 
-        // Where the top view looks and from how far: a town or dungeon is framed whole and centred, like the game's area map;
-        // on the field the view centres on the hero and shows FlyHeightHeroHeights of ground.
-        private static void FrameTheArea(Vector3 hero)
+        private static void Show(CamPose p)
         {
-            float aspect = Screen.height > 0 ? (float)Screen.width / Screen.height : 16f / 9f;
-            float tanHalf = Mathf.Tan(TopFov * 0.5f * Mathf.Deg2Rad);
-            bool field = false;
-            try { field = Convert.ToInt32(GameApi.MapNo()) == 27; } catch (Exception) { }
-            Bounds area;
-            if (!field && PlaceBounds(hero, out area))
-            {
-                target = new Vector3(area.center.x, hero.y, area.center.z);
-                float halfZ = area.size.z * 0.55f, halfX = area.size.x * 0.55f / aspect;
-                topDist = Mathf.Max(halfZ, halfX, heroH * 6f) / tanHalf;
-            }
-            else
-            {
-                target = hero;
-                topDist = Mathf.Max(10f, heightPref.Value) * heroH * Mathf.Tan(30f * Mathf.Deg2Rad) / tanHalf;
-            }
-        }
-
-        // The ground the place covers: renderers near the hero, leaving out sky domes and other giant backdrops.
-        private static bool PlaceBounds(Vector3 hero, out Bounds area)
-        {
-            area = new Bounds(hero, Vector3.zero);
-            bool any = false;
-            float reach = heroH * 200f, giant = heroH * 150f;
-            foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
-            {
-                if (!r.enabled || !r.gameObject.activeInHierarchy || r is ParticleSystemRenderer) continue;
-                Bounds b = r.bounds;
-                if (b.size.x > giant || b.size.z > giant) continue;
-                string n = r.name.ToLowerInvariant();
-                if (n.Contains("sky") || n.StartsWith("back") || n.Contains("farthest") || n.StartsWith("sea")) continue;
-                Vector3 d = b.center - hero; d.y = 0f;
-                if (d.magnitude > reach) continue;
-                if (!any) { area = b; any = true; } else area.Encapsulate(b);
-            }
-            return any && area.size.x > heroH * 4f;
+            cur = p;
+            if (flyCam == null) return;
+            float far = mainFar;
+            if (geo != null) far = Mathf.Max(far, Vector3.Distance(p.Pos, geo.Hero) * 4f + 1000f);
+            p.Apply(flyCam, Mathf.Max(0.05f, mainNear), far);
+            flyCam.Render();
         }
 
         private static void Pause(bool on)
@@ -237,13 +347,12 @@ namespace DualScreenBridge
 
         private static void OpenGameMap()
         {
-            Pause(false);   // the game's map opening runs on game time
             try
             {
                 UnityEngine.Object gui = FieldGui();
                 if (gui == null) throw new Exception("no field screen");
                 GameApi.Invoke(gui, null, "TopToMap");
-                state = flyGo != null ? State.Opening : State.Open;
+                if (flyGo == null) state = State.Open;
                 stamp = -1f;
                 openDeadline = Time.unscaledTime + 4f;
                 MelonLogger.Msg("map key: opening the map");
@@ -258,8 +367,22 @@ namespace DualScreenBridge
 
         private static void BeginClose()
         {
-            if (flyPref.Value && StartTopView()) { alpha = 0f; state = State.FadingOut; }
-            else CloseGameMap();
+            if (!flyPref.Value || geo == null || !MakeCamera()) { CloseGameMap(); return; }
+            object mr; bool world;
+            if (MrMap.Ready(out mr, out world) && world == geo.World)
+            {
+                gatherZ = MrMap.Zoom(mr);
+                gatherC = MrMap.Center(mr);
+                k = 0f; alpha = 0f;
+                state = State.Gathering;
+                MapView v; float upm;
+                if (MrMap.Read(mr, world, geo.HeroMu, out v, out upm)) Show(geo.Meet(v));
+                MelonLogger.Msg(string.Format("map key: closing in from zoom {0:0.00} to {1:0.00}", gatherZ, zs));
+                return;
+            }
+            if (haveLastMeet) { cur = lastMeet; alpha = 0f; state = State.FadingOut; Show(cur); return; }
+            EndFlight();
+            CloseGameMap();
         }
 
         private static void CloseGameMap()
@@ -279,15 +402,16 @@ namespace DualScreenBridge
             catch (Exception e) { MelonLogger.Msg("map key: could not close the map: " + (e.InnerException ?? e).Message); }
         }
 
-        private static void StartFall()
+        // Swoop down from what is shown now to the game's camera; the game keeps running (it is closing its map) until it is
+        // back, then waits for the camera.
+        private static void StartFall(bool afterClose)
         {
-            Camera main = MainCamera();
-            if (main == null || flyCam == null) { EndFlight(); state = State.Idle; return; }
-            startPos = main.transform.position;
-            startRot = main.transform.rotation;
-            startFov = main.fieldOfView;
-            Pause(true);
+            if (flyCam == null) { EndFlight(); state = State.Idle; return; }
+            fallFrom = cur;
+            closing = afterClose;
             t = 1f;
+            stamp = Time.unscaledTime;
+            alpha = 1f;
             state = State.Falling;
         }
 
@@ -298,32 +422,17 @@ namespace DualScreenBridge
             Pause(false);
         }
 
-        // t 0 = the game's camera, 1 = straight down over the area, north up, with a narrowed lens so the view flattens like a map.
-        private static void Pose(float k)
-        {
-            if (flyCam == null) return;
-            float e = k * k * (3f - 2f * k);
-            float fov = Mathf.Lerp(startFov, TopFov, e);
-            float dist = topDist * Mathf.Tan(TopFov * 0.5f * Mathf.Deg2Rad) / Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad);
-            Quaternion top = Quaternion.Euler(90f, Mathf.LerpAngle(startRot.eulerAngles.y, 0f, e), 0f);
-            flyCam.transform.position = Vector3.Lerp(startPos, target + Vector3.up * dist, e);
-            flyCam.transform.rotation = Quaternion.Slerp(startRot, top, Mathf.Clamp01(e * 1.4f));
-            flyCam.fieldOfView = fov;
-            flyCam.farClipPlane = Mathf.Max(1000f, dist * 3f);
-            flyCam.Render();
-        }
-
-        // Drawn after every camera, so it covers the game's view, menus and the map itself while it fades.
+        // Drawn after every camera and over Masterpiece Reborn's map (GUI depth -1100), so it can fade over the map.
         public static void OnGUI()
         {
             if (flyRt == null || flyGo == null || alpha <= 0f || Event.current.type != EventType.Repaint) return;
-            GUI.depth = -1000;
+            GUI.depth = -1200;
             GUI.color = new Color(1f, 1f, 1f, Mathf.Clamp01(alpha));
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), flyRt, ScaleMode.StretchToFill, false);
             GUI.color = Color.white;
         }
 
-        // The map's own close (its button, B) runs our fade first, then the close.
+        // The map's own close (its button, B) runs our closing first, then the close.
         private static void PatchClose()
         {
             try
@@ -345,7 +454,7 @@ namespace DualScreenBridge
         {
             if (closeOwn || state != State.Open || !flyPref.Value || BridgeMod.Map.Owns(__instance)) return true;
             BeginClose();
-            return state != State.FadingOut;   // our fade runs first and closes the map itself
+            return state != State.Gathering && state != State.FadingOut;   // our closing runs first and closes the map itself
         }
 
         private static Camera MainCamera()
