@@ -33,7 +33,7 @@ namespace DualScreenBridge
         private static CamPose gamePose, cur, fallFrom, lastMeet;
         private static bool haveLastMeet;
         // Masterpiece Reborn's map while we line up with it: zoom it opened with (z0), zoom we meet it at (zs).
-        private static MapView shown, shownExact;
+        private static MapView shown, shownExact, wideView;
         private static bool haveShown, exact;
         private static float z0, zs, exactSince, mapSince, unitsPerMu = 1f, gatherZ;
         private static Vector2 gatherC;
@@ -50,6 +50,7 @@ namespace DualScreenBridge
             heightPref = cat.CreateEntry("FlyHeightHeroHeights", 60f, null, "On the field, how much ground the camera shows when the map takes over, in hero heights", false, false, null);
             settlePref = cat.CreateEntry("MapSettleSeconds", 0.7f, null, "Only without Masterpiece Reborn's full-width map: how long the game's map gets to appear before the crossfade", false, false, null);
             zoomSecondsPref = cat.CreateEntry("MapZoomSeconds", 0.8f, null, "How long the map takes to pull back from the camera's view to its normal view (and to close in again when closing)", false, false, null);
+            tintPref = cat.CreateEntry("MapTint", 0.3f, null, "How strongly the view takes on the map's parchment colour as the camera rises (0 = off, 1 = solid)", false, false, null);
             zoomInPref = cat.CreateEntry("TownZoomIn", 1.8f, null, "In towns and dungeons, how much closer than its normal view the map starts before it pulls back", false, false, null);
             // Settings still at an older release's default move to the current one (a changed value is the player's and stays).
             var feel = cat.CreateEntry("SettingsVersion", 0, null, "Used by Map Haacks to update untouched settings to new defaults; leave as is", true, false, null);
@@ -132,7 +133,7 @@ namespace DualScreenBridge
                     fillMr = exact ? MrMap.Instance() : null;
                     Show(geo.Meet(shown));
                     fillMr = null;
-                    if (exact && now - exactSince > 0.12f)
+                    if (exact && now - exactSince > 0.12f && readyFrames >= 5)
                     {
                         lastMeet = cur; haveLastMeet = true;
                         k = 0f; state = State.Blending;
@@ -212,7 +213,6 @@ namespace DualScreenBridge
                     if (k >= 1f)
                     {
                         alpha = 1f; lastMeet = cur; haveLastMeet = true;
-                        if (MrMap.Read(mr, world, geo.HeroMu, out v, out upm)) BuildBackdrop(mr, v);
                         CloseGameMap(); StartFall(true);
                     }
                     break;
@@ -260,6 +260,7 @@ namespace DualScreenBridge
             openStamp = Time.unscaledTime;
             haveLastMeet = false;
             geo = null;
+            DropBackdrop();
             if (flyPref.Value)
             {
                 string why = null;
@@ -300,8 +301,18 @@ namespace DualScreenBridge
                     MelonLogger.Msg(string.Format("map key: the map is up {0:0.00} s after the press (normal zoom {1:0.00}, meeting at {2:0.00})", Time.unscaledTime - openStamp, z0, zs));
                 }
                 readyFrames++;
+                if (readyFrames == 3)
+                {
+                    // One frame of a wide view (the whole town or cave picture; the field at its normal zoom) under our picture,
+                    // photographed next frame as the painted ground, so it covers far more than the meeting view.
+                    float wide = geo.World ? z0 : Mathf.Min(z0, 0.75f);
+                    MrMap.Drive(mr, wide, MarkerXY(mr, world));
+                    MrMap.Read(mr, world, geo.HeroMu, out wideView, out upm);
+                    target = haveShown ? shown : Guess();
+                    goto Eased;
+                }
+                if (readyFrames == 4) BuildBackdrop(mr, wideView);
                 MrMap.Drive(mr, zs, MarkerXY(mr, world));
-                if (readyFrames == 4 && exact) BuildBackdrop(mr, shownExact);
                 if (MrMap.Read(mr, world, geo.HeroMu, out v, out upm))
                 {
                     target = v;
@@ -317,6 +328,7 @@ namespace DualScreenBridge
                 else target = haveShown ? shown : Guess();
             }
             else target = Guess();
+            Eased:
             if (!haveShown) { shown = target; haveShown = true; return; }
             float a = 1f - Mathf.Exp(-dt * 14f);
             shown.C = Vector2.Lerp(shown.C, target.C, a);
@@ -374,7 +386,8 @@ namespace DualScreenBridge
         // meeting zoom; opaque geometry covers it, since it is drawn after it and only where nothing is in front.
         private static GameObject backdropGo;
         private static Texture2D backdropTex;
-        private static Material backdropMat;
+        private static Material backdropMat, tableMat;
+        private static readonly Color TableColor = new Color(0.22f, 0.15f, 0.09f, 1f);
 
         private static void BuildBackdrop(object mr, MapView v)
         {
@@ -391,7 +404,7 @@ namespace DualScreenBridge
                 RenderTexture.active = was;
                 backdropTex.wrapMode = TextureWrapMode.Clamp;
 
-                float y = geo.Hero.y - heroH * (geo.Kind == "dungeon" ? 2f : 0.15f);
+                float y = geo.Hero.y;
                 const int N = 24;
                 var verts = new Vector3[(N + 1) * (N + 1)];
                 var uvs = new Vector2[verts.Length];
@@ -424,6 +437,9 @@ namespace DualScreenBridge
                     backdropMat = new Material(sh);
                 }
                 backdropMat.mainTexture = backdropTex;
+                // Drawn before anything else and writing no depth, so every bit of the scene covers it whatever its height
+                // (no flicker where the ground dips below it); the table is drawn first of all.
+                backdropMat.renderQueue = 999;
                 backdropGo = new GameObject("MapHaacksBackdrop");
                 backdropGo.layer = 0;
                 backdropGo.AddComponent<MeshFilter>().sharedMesh = mesh;
@@ -431,6 +447,30 @@ namespace DualScreenBridge
                 mr2.sharedMaterial = backdropMat;
                 mr2.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 mr2.receiveShadows = false;
+                // The table the map lies on: a wide plain board under it, so nothing past the picture's edge is empty.
+                if (tableMat == null)
+                {
+                    tableMat = new Material(backdropMat.shader);
+                    tableMat.mainTexture = Texture2D.whiteTexture;
+                    tableMat.color = TableColor;
+                    tableMat.renderQueue = 998;
+                }
+                Bounds bb = mesh.bounds;
+                float half = Mathf.Max(bb.extents.x, bb.extents.z) * 12f + 500f;
+                var tmesh = new Mesh();
+                Vector3 c0 = new Vector3(bb.center.x, y, bb.center.z);
+                tmesh.vertices = new[] { c0 + new Vector3(-half, 0, -half), c0 + new Vector3(half, 0, -half), c0 + new Vector3(-half, 0, half), c0 + new Vector3(half, 0, half) };
+                tmesh.uv = new[] { Vector2.zero, Vector2.right, Vector2.up, Vector2.one };
+                tmesh.triangles = new[] { 0, 2, 1, 1, 2, 3, 0, 1, 2, 1, 3, 2 };
+                tmesh.RecalculateBounds();
+                var table = new GameObject("MapHaacksTable");
+                table.layer = 0;
+                table.transform.SetParent(backdropGo.transform, false);
+                table.AddComponent<MeshFilter>().sharedMesh = tmesh;
+                var tr = table.AddComponent<MeshRenderer>();
+                tr.sharedMaterial = tableMat;
+                tr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                tr.receiveShadows = false;
                 MelonLogger.Msg(string.Format("map key: painted ground laid ({0} of {1} squares, {2}x{3} picture, shader {4})",
                     tris.Count / 12, N * N, rt.width, rt.height, backdropMat.shader.name));
             }
@@ -439,7 +479,12 @@ namespace DualScreenBridge
 
         private static void DropBackdrop()
         {
-            if (backdropGo != null) { UnityEngine.Object.Destroy(backdropGo.GetComponent<MeshFilter>().sharedMesh); UnityEngine.Object.Destroy(backdropGo); backdropGo = null; }
+            if (backdropGo != null)
+            {
+                foreach (MeshFilter m in backdropGo.GetComponentsInChildren<MeshFilter>(true)) UnityEngine.Object.Destroy(m.sharedMesh);
+                UnityEngine.Object.Destroy(backdropGo);
+                backdropGo = null;
+            }
             if (backdropTex != null) { UnityEngine.Object.Destroy(backdropTex); backdropTex = null; }
         }
 
@@ -472,7 +517,11 @@ namespace DualScreenBridge
                 }
                 catch (Exception) { }
             }
-            if (!filled) flyCam.clearFlags = ownClear;
+            if (!filled)
+            {
+                if (backdropGo != null && backdropGo.activeSelf) { flyCam.clearFlags = CameraClearFlags.SolidColor; flyCam.backgroundColor = TableColor; }
+                else flyCam.clearFlags = ownClear;
+            }
             flyCam.Render();
         }
 
@@ -511,6 +560,7 @@ namespace DualScreenBridge
             if (MrMap.Ready(out mr, out world) && world == geo.World)
             {
                 FieldBackOn();
+                if (backdropGo != null) backdropGo.SetActive(true);
                 gatherZ = MrMap.Zoom(mr);
                 gatherC = MrMap.Center(mr);
                 k = 0f; alpha = 0f;
@@ -520,6 +570,7 @@ namespace DualScreenBridge
                 MelonLogger.Msg(string.Format("map key: closing in from zoom {0:0.00} to {1:0.00}", gatherZ, zs));
                 return;
             }
+            if (backdropGo != null) backdropGo.SetActive(true);
             if (haveLastMeet) { FieldBackOn(); cur = lastMeet; alpha = 0f; state = State.FadingOut; Show(cur); return; }
             EndFlight();
             CloseGameMap();
@@ -592,6 +643,7 @@ namespace DualScreenBridge
         // back, then waits for the camera.
         private static void StartFall(bool afterClose)
         {
+            if (backdropGo != null) backdropGo.SetActive(true);
             heldField = null;
             if (flyCam == null) { EndFlight(); state = State.Idle; return; }
             fallFrom = cur;
@@ -604,7 +656,7 @@ namespace DualScreenBridge
 
         private static void EndFlight()
         {
-            DropBackdrop();
+            if (backdropGo != null) backdropGo.SetActive(false);   // kept for the closing flight; replaced at the next opening
             alpha = 0f;
             if (flyGo != null) { UnityEngine.Object.Destroy(flyGo); flyGo = null; flyCam = null; }
             Pause(false);
@@ -623,12 +675,33 @@ namespace DualScreenBridge
             overlayGo.AddComponent<FlyOverlay>();
         }
 
+        private static readonly Color Parchment = new Color(0.85f, 0.74f, 0.52f, 1f);
+        private static MelonPreferences_Entry<float> tintPref;
+
+        private static float TintProgress()
+        {
+            switch (state)
+            {
+                case State.Rising: case State.Falling: return Ease(t);
+                case State.Idle: case State.Open: return 0f;
+                default: return 1f;
+            }
+        }
+
         public static void DrawOverlay()
         {
             GUI.depth = -2000;
             if (flyRt == null || flyGo == null || alpha <= 0f || Event.current.type != EventType.Repaint) return;
             GUI.color = new Color(1f, 1f, 1f, Mathf.Clamp01(alpha));
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), flyRt, ScaleMode.StretchToFill, false);
+            // A parchment veil that grows as the camera rises, so the 3D view moves toward the map's colours before the map
+            // fades in (MapTint 0 turns it off).
+            float veil = Mathf.Clamp01(tintPref != null ? tintPref.Value : 0f) * TintProgress();
+            if (veil > 0f)
+            {
+                GUI.color = new Color(Parchment.r, Parchment.g, Parchment.b, Mathf.Clamp01(alpha) * veil);
+                GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture, ScaleMode.StretchToFill, true);
+            }
             GUI.color = Color.white;
         }
 
