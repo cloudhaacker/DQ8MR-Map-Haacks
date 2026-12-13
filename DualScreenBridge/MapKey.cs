@@ -51,6 +51,7 @@ namespace DualScreenBridge
             settlePref = cat.CreateEntry("MapSettleSeconds", 0.7f, null, "Only without Masterpiece Reborn's full-width map: how long the game's map gets to appear before the crossfade", false, false, null);
             zoomSecondsPref = cat.CreateEntry("MapZoomSeconds", 0.8f, null, "How long the map takes to pull back from the camera's view to its normal view (and to close in again when closing)", false, false, null);
             tintPref = cat.CreateEntry("MapTint", 0.3f, null, "How strongly the view takes on the map's parchment colour as the camera rises (0 = off, 1 = solid)", false, false, null);
+            caveFogPref = cat.CreateEntry("CaveFog", 1f, null, "In caves, how strongly the view fades into the map's paper colour as the camera rises (0 = off)", false, false, null);
             zoomInPref = cat.CreateEntry("TownZoomIn", 1.8f, null, "In towns and dungeons, how much closer than its normal view the map starts before it pulls back", false, false, null);
             // Settings still at an older release's default move to the current one (a changed value is the player's and stays).
             var feel = cat.CreateEntry("SettingsVersion", 0, null, "Used by Map Haacks to update untouched settings to new defaults; leave as is", true, false, null);
@@ -277,6 +278,7 @@ namespace DualScreenBridge
             alpha = 1f;
             state = State.Rising;
             MelonLogger.Msg("map key: flying up (" + geo.Kind + ")");
+            try { FindSkies(); } catch (Exception) { skies.Clear(); }
             Show(gamePose);
             OpenGameMap();   // the game builds its map while we fly
         }
@@ -437,6 +439,7 @@ namespace DualScreenBridge
                     backdropMat = new Material(sh);
                 }
                 backdropMat.mainTexture = backdropTex;
+                if (tableMat != null) tableMat.color = Table();
                 // Drawn before anything else and writing no depth, so every bit of the scene covers it whatever its height
                 // (no flicker where the ground dips below it); the table is drawn first of all.
                 backdropMat.renderQueue = 999;
@@ -452,7 +455,7 @@ namespace DualScreenBridge
                 {
                     tableMat = new Material(backdropMat.shader);
                     tableMat.mainTexture = Texture2D.whiteTexture;
-                    tableMat.color = TableColor;
+                    tableMat.color = Table();
                     tableMat.renderQueue = 998;
                 }
                 Bounds bb = mesh.bounds;
@@ -517,12 +520,74 @@ namespace DualScreenBridge
                 }
                 catch (Exception) { }
             }
+            bool ground = backdropGo != null && backdropGo.activeSelf;
             if (!filled)
             {
-                if (backdropGo != null && backdropGo.activeSelf) { flyCam.clearFlags = CameraClearFlags.SolidColor; flyCam.backgroundColor = TableColor; }
+                if (ground) { flyCam.clearFlags = CameraClearFlags.SolidColor; flyCam.backgroundColor = Table(); }
                 else flyCam.clearFlags = ownClear;
             }
-            flyCam.Render();
+            RenderOurs(ground);
+        }
+
+        // The sky dome hides the painted ground once the camera looks down from high up (the dome's lower half wraps the land),
+        // so it is left out of our picture, but only when the horizon is out of view and it could not be seen anyway.
+        private static readonly System.Collections.Generic.List<Renderer> skies = new System.Collections.Generic.List<Renderer>();
+        private static readonly System.Collections.Generic.List<Renderer> skiesOff = new System.Collections.Generic.List<Renderer>();
+
+        private static void FindSkies()
+        {
+            skies.Clear();
+            foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
+            {
+                Material m = r.sharedMaterial;
+                string sh = m != null && m.shader != null ? m.shader.name : "";
+                string n = r.name.ToLowerInvariant();
+                if (sh.StartsWith("Map/Sky") || sh.ToLowerInvariant().Contains("skydome") || n.Contains("sky")) skies.Add(r);
+            }
+            if (skies.Count > 0) MelonLogger.Msg("map key: " + skies.Count + " sky pieces (left out once the horizon is out of view)");
+        }
+
+        private static bool HorizonOutOfView()
+        {
+            foreach (float x in new[] { 0f, 0.5f, 1f })
+                if (flyCam.ViewportPointToRay(new Vector3(x, 1f, 0f)).direction.y > -0.02f) return false;
+            return true;
+        }
+
+        private static readonly Color CaveTable = new Color(0.78f, 0.66f, 0.46f, 1f);
+        private static Color Table() { return geo != null && geo.Kind == "dungeon" ? CaveTable : TableColor; }
+
+        private static void RenderOurs(bool ground)
+        {
+            skiesOff.Clear();
+            if (ground && skies.Count > 0 && HorizonOutOfView())
+                foreach (Renderer r in skies) if (r != null && r.enabled) { r.enabled = false; skiesOff.Add(r); }
+            // Caves: a parchment fog thickening as the camera rises, so the dark walls and the black below melt into the map's
+            // colour before it fades in (the painted ground under it takes no fog and stays sharp). CaveFog 0 turns it off.
+            bool fog = geo != null && geo.Kind == "dungeon" && caveFogPref != null && caveFogPref.Value > 0f;
+            bool oFog = RenderSettings.fog; Color oCol = RenderSettings.fogColor; FogMode oMode = RenderSettings.fogMode;
+            float oStart = RenderSettings.fogStartDistance, oEnd = RenderSettings.fogEndDistance;
+            if (fog)
+            {
+                float k2 = Mathf.Clamp01(caveFogPref.Value) * TintProgress();
+                float d = Vector3.Distance(cur.Pos, geo.Hero);
+                RenderSettings.fog = true;
+                RenderSettings.fogMode = FogMode.Linear;
+                RenderSettings.fogColor = CaveTable;
+                RenderSettings.fogStartDistance = d * Mathf.Lerp(4f, 0.6f, k2);
+                RenderSettings.fogEndDistance = d * Mathf.Lerp(8f, 1.5f, k2);
+            }
+            try { flyCam.Render(); }
+            finally
+            {
+                if (fog)
+                {
+                    RenderSettings.fog = oFog; RenderSettings.fogColor = oCol; RenderSettings.fogMode = oMode;
+                    RenderSettings.fogStartDistance = oStart; RenderSettings.fogEndDistance = oEnd;
+                }
+                foreach (Renderer r in skiesOff) if (r != null) r.enabled = true;
+                skiesOff.Clear();
+            }
         }
 
         private static void Pause(bool on)
@@ -676,7 +741,7 @@ namespace DualScreenBridge
         }
 
         private static readonly Color Parchment = new Color(0.85f, 0.74f, 0.52f, 1f);
-        private static MelonPreferences_Entry<float> tintPref;
+        private static MelonPreferences_Entry<float> tintPref, caveFogPref;
 
         private static float TintProgress()
         {
