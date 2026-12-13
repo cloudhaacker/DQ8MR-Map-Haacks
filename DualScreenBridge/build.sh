@@ -7,7 +7,7 @@ melon=${2:?MelonLoader directory}
 out=${3:-.}
 here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$out"
-mcs -target:library -nostdlib -noconfig -nowarn:1701,1702 -out:"$out/DualScreenBridge.dll" \
+mcs -target:library -nostdlib -noconfig -nowarn:1701,1702 -out:"$out/MapHaacks.dll" \
   -r:"$managed/mscorlib.dll" -r:"$managed/System.dll" -r:"$managed/System.Core.dll" \
   -r:"$managed/UnityEngine.dll" -r:"$managed/UnityEngine.CoreModule.dll" \
   -r:"$managed/UnityEngine.ImageConversionModule.dll" -r:"$managed/UnityEngine.ScreenCaptureModule.dll" \

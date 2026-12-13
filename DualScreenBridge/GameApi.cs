@@ -62,6 +62,20 @@ namespace DualScreenBridge
             throw new MissingFieldException(start.Name, name);
         }
 
+        // The hero's model (the controlled character's unityCharacter), or null.
+        public static Transform HeroTransform()
+        {
+            try
+            {
+                object scene = Invoke(null, Find("mloop"), "GetMainScene");
+                object chara = scene != null ? Invoke(scene, null, "GetControlChara") : null;
+                if (chara == null) return null;
+                Component unity = GetField(chara, null, "unityCharacter") as Component;
+                return unity != null ? unity.transform : null;
+            }
+            catch (Exception) { return null; }
+        }
+
         public static bool HasPlayer()
         {
             try

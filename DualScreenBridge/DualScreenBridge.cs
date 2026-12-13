@@ -5,7 +5,7 @@ using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "DualScreenBridge", "0.7.10", "DroidDeck Dual Screen")]
+[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "Map Haacks", "0.8.0", "cloudhaacker (ideas, design, testing) and Claude (code)")]
 
 namespace DualScreenBridge
 {
@@ -44,7 +44,7 @@ namespace DualScreenBridge
             {
                 string folder = System.IO.Directory.GetParent(Application.dataPath).FullName;
                 NoCopy = System.IO.File.Exists(System.IO.Path.Combine(folder, "DualScreenBridge.nocopy"));
-                Fast = !System.IO.File.Exists(System.IO.Path.Combine(folder, "DualScreenBridge.slow"));
+                Fast = !System.IO.File.Exists(System.IO.Path.Combine(folder, "DualScreenBridge.slow")) && !System.IO.File.Exists(System.IO.Path.Combine(folder, "MapHaacks.slow"));
                 KeepMiniMap = System.IO.File.Exists(System.IO.Path.Combine(folder, "DualScreenBridge.keepminimap"));
                 Crop = !System.IO.File.Exists(System.IO.Path.Combine(folder, "DualScreenBridge.nocrop"));
                 if (System.IO.File.Exists(System.IO.Path.Combine(folder, "DualScreenBridge.zoom1"))) StartZoom = 1f;
@@ -62,7 +62,14 @@ namespace DualScreenBridge
             StallProbe.Start();
             FrameTrace.Start();
             MiniMapHider.Start();
+            MapKey.Init();
+            MelonLogger.Msg("Map Haacks (formerly DualScreenBridge): ideas, design and testing by John Haack; code written by Claude (AI)");
             MelonLogger.Msg("started, bridge at " + BridgeClient.Host + ":" + BridgeClient.Port);
+        }
+
+        public override void OnUpdate()
+        {
+            try { MapKey.Update(); } catch (Exception e) { MelonLogger.Msg("map key: " + e.Message); }
         }
 
         public override void OnDeinitializeMelon()
