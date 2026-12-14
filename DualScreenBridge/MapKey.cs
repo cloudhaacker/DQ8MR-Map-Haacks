@@ -307,6 +307,7 @@ namespace DualScreenBridge
 
         private static void Begin()
         {
+            townIconsChecked = false; lastTownVp = new Vector2(0.5f, 0.5f);
             openStamp = Time.unscaledTime;
             haveLastMeet = false;
             geo = null;
@@ -1158,6 +1159,20 @@ namespace DualScreenBridge
         private static bool snapOn, switching, swToWorld, swCloseAfter, switchOwn;
         private static float snapAlpha, snapFadeStart = -1f, swK, swFrom, swTo, swTime, swEff, gatherPace = 1f, nextGatherPace = 1f, revealAt;
         private const float SnapFade = 0.3f, MrMaxZoom = 12f;
+        // 0.11.2: where the arrow sits on screen moves smoothly from the old view's spot to the new view's, so the town picture
+        // no longer jumps sideways at the switch (MR centres a zoomed-out town on the artwork, the World view on the arrow).
+        private static Vector2 swVpFrom = new Vector2(0.5f, 0.5f), swVpTo = new Vector2(0.5f, 0.5f), lastTownVp = new Vector2(0.5f, 0.5f);
+
+        // Drives MR's view to a zoom with the arrow at the given viewport spot (MR still keeps the view on the picture).
+        private static void DriveAt(object mr, bool world, float zoom, Vector2 vp)
+        {
+            Vector2 arrow = MarkerXY(mr, world);
+            MrMap.Drive(mr, zoom, arrow);
+            Camera cam = MrMap.Cam(mr);
+            if (cam == null || !cam.orthographic) return;
+            float h = cam.orthographicSize * 2f, w = h * cam.aspect;
+            MrMap.Drive(mr, zoom, arrow - new Vector2((vp.x - 0.5f) * w, (vp.y - 0.5f) * h));
+        }
 
         private static bool SwitchOn() { return viewZoomPref == null || viewZoomPref.Value > 0.5f; }
         private static float TownWorldScale() { return townWorldPref != null ? Mathf.Clamp(townWorldPref.Value, 1f, 200f) : 48f; }
@@ -1197,6 +1212,7 @@ namespace DualScreenBridge
             snapTown.Apply(false, false);
             snapTex = snapTown; snapBlend = true;
             snapAnchor = ArrowViewport(mr, false);
+            lastTownVp = snapAnchor;
             return true;
         }
 
@@ -1260,7 +1276,8 @@ namespace DualScreenBridge
                 swTo = MrMap.Zoom(mr);                     // the player's World zoom
                 swTime = SwitchTime(swFrom, swTo);
                 swK = 0f; swEff = swFrom;
-                MrMap.Drive(mr, Mathf.Min(MrMaxZoom, swEff), MarkerXY(mr, true));
+                swVpFrom = snapAnchor; swVpTo = new Vector2(0.5f, 0.5f);
+                DriveAt(mr, true, Mathf.Min(MrMaxZoom, swEff), swVpFrom);
                 snapOn = true; snapAlpha = 1f; snapFadeStart = -1f;
                 switching = true;
                 MelonLogger.Msg(string.Format("map key: World view, zooming {0:0.0} -> {1:0.00} over {2:0.00} s (town picture fades on top)", swFrom, swTo, swTime));
@@ -1273,8 +1290,10 @@ namespace DualScreenBridge
             swToWorld = false; swCloseAfter = closeAfter;
             swFrom = zWorldNow;
             swTo = TownWorldScale() * MrMap.DefaultZoom(false);
-            swTime = SwitchTime(swFrom, swTo) * (closeAfter ? 0.8f : 1f);
+            // John (0.11.1): the zoom back in went too fast to follow; slower now, the closing one a little quicker than A's.
+            swTime = SwitchTime(swFrom, swTo) * (closeAfter ? 1.15f : 1.4f);
             swK = 0f; swEff = swFrom;
+            swVpFrom = ArrowViewport(mr, true); swVpTo = lastTownVp;
             snapOn = false; snapFadeStart = -1f;
             switching = true;
             MelonLogger.Msg(string.Format("map key: {0}: World view zooming {1:0.00} -> {2:0.0} over {3:0.00} s, then the town map", closeAfter ? "closing from the World view" : "back to the town map", swFrom, swTo, swTime));
@@ -1286,11 +1305,11 @@ namespace DualScreenBridge
             if (!MrMap.Ready(out mr, out world) || !world) { switching = false; snapOn = false; return; }
             swK = Mathf.Min(1f, swK + dt / Mathf.Max(0.05f, swTime));
             swEff = Mathf.Exp(Mathf.Lerp(Mathf.Log(swFrom), Mathf.Log(swTo), Ease(swK)));
-            MrMap.Drive(mr, Mathf.Min(MrMaxZoom, swEff), MarkerXY(mr, true));
+            DriveAt(mr, true, Mathf.Min(MrMaxZoom, swEff), Vector2.Lerp(swVpFrom, swVpTo, Ease(swK)));
             if (swToWorld) snapAlpha = 1f - Ease(swK / 0.35f);
             if (swK < 1f) return;
             switching = false;
-            if (swToWorld) { snapOn = false; MrMap.Drive(mr, swTo, MarkerXY(mr, true)); return; }
+            if (swToWorld) { snapOn = false; DriveAt(mr, true, swTo, swVpTo); return; }
             // Zoomed in to the town's size: the World picture (at MR's zoom, enlarged as drawn) over the town map, dissolving.
             float shot = Mathf.Min(MrMaxZoom, swEff);
             bool snapped = SnapWorld(mr);
@@ -1363,7 +1382,46 @@ namespace DualScreenBridge
             if (switching) TickSwitch(dt);
             TickSnapFade();
             object mr; bool world;
-            if (MrMap.Ready(out mr, out world) && world) RevealPlaces(mr, false);
+            if (!MrMap.Ready(out mr, out world)) return;
+            if (world) RevealPlaces(mr, false);
+            else if (geo != null && geo.Kind == "town") TownIcons(mr);
+        }
+
+        // 0.11.2: John: the town map shows no church/inn/shop icons. The game adds them under T&D_Map(Clone)/map/icon
+        // (GUIMapTownAndDungeon.SetTownIconPos, from guidmap's town marks), the same parent as the arrow, which MR draws (its
+        // _townIcons). Not known yet why they do not show: this lists what is there once per opening and moves anything not on
+        // MR's drawing layer onto it (NGUI only copies the parent's layer when a child is added).
+        private static float townIconsAt;
+        private static string townIconsLog;
+        private static int townIconsLogs;
+        internal static bool townIconsChecked;
+        private static void TownIcons(object mr)
+        {
+            float now = Time.unscaledTime;
+            if (now < townIconsAt) return;
+            townIconsAt = now + 0.5f;
+            try
+            {
+                Transform icons = MrMap.Field(mr, "_townIcons") as Transform;
+                int layer = Convert.ToInt32(MrMap.Field(mr, "_layer"));
+                if (icons == null) return;
+                int n = 0, inactive = 0, moved = 0;
+                var names = new System.Text.StringBuilder();
+                foreach (Transform t in icons.GetComponentsInChildren<Transform>(true))
+                {
+                    if (t == icons) continue;
+                    n++;
+                    if (!t.gameObject.activeInHierarchy) inactive++;
+                    if (t.gameObject.layer != layer) { t.gameObject.layer = layer; moved++; }
+                    if (n <= 24) names.Append(n > 1 ? ", " : "").Append(t.name).Append(t.gameObject.activeSelf ? "" : " (off)");
+                }
+                object marks = GameApi.Invoke(null, GameApi.Find("guidmap"), "get_GetTownMarkNum");
+                string line = string.Format("map key: town icons: {0} objects under map/icon ({1} not showing, {2} moved to MR's layer {3}), the game lists {4} town marks: {5}",
+                    n, inactive, moved, layer, marks, names);
+                if ((!townIconsChecked || moved > 0) && line != townIconsLog && townIconsLogs < 8) { townIconsLogs++; townIconsLog = line; MelonLogger.Msg(line); }
+                townIconsChecked = true;
+            }
+            catch (Exception e) { if (townIconsLogs < 8) { townIconsLogs++; MelonLogger.Msg("map key: town icon check failed: " + (e.InnerException ?? e).Message); } }
         }
 
         // The World view enlarged past MR's 12x around the arrow, then the snapshot pinned on the arrow, both over MR's picture

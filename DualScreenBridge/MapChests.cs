@@ -318,6 +318,7 @@ namespace DualScreenBridge
             if (Event.current.type != EventType.Repaint || spots.Count == 0 || ModePref() == 0 || !MapKey.ChestsAllowed()) return;
             object mr; bool world;
             if (!MrMap.Ready(out mr, out world) || !Pictures()) return;
+            if (!MrMap.IconsOn(mr)) return;   // 0.11.2: MR's Icons button (R1) hides our chests along with its own icons
             Vector3 hero, rot;
             Vector2 heroMu; bool placeWorld;
             if (!LivePosProbe.Read(out hero, out rot) || !MapGeo.MuNow(hero, hero, out heroMu, out placeWorld)) return;
