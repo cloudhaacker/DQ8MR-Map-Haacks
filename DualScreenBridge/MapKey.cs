@@ -670,45 +670,91 @@ namespace DualScreenBridge
         // off behind the parchment veil, like the sky). Found by name only: shader, material or object containing water words
         // (0.10.2: the render-queue rule is gone; this game draws walls, floors and characters at queues 11000-15000, so it
         // hid the whole cave). Waterfall Cave: shader Anim_d/d01_Waterfall_bf01_12__a1_n1, 6 pieces.
-        private static readonly System.Collections.Generic.List<Renderer> waters = new System.Collections.Generic.List<Renderer>();
-        private static readonly string[] WaterWords = { "water", "wtr", "fall", "taki", "mizu", "river", "kawa", "wave", "splash", "spray", "foam", "flow", "mist", "suimen", "pool" };
+        // 0.10.3: water is looked for per material, not per piece. The Waterfall Cave's walls, channels and falls are painted
+        // parts of the cave's big models (same FlagComb shaders as the floors), so a piece can hold floor and water together.
+        // A material whose shader, material name or texture name has a water word is swapped for an invisible one in our
+        // render only (restored straight after); a piece that is all water is switched off as before.
+        private sealed class WaterHit { public Renderer R; public Material[] Orig, Swap; public bool Whole; }
+        private static readonly System.Collections.Generic.List<WaterHit> waters = new System.Collections.Generic.List<WaterHit>();
+        private static readonly System.Collections.Generic.List<WaterHit> watersSwapped = new System.Collections.Generic.List<WaterHit>();
+        private static readonly string[] WaterWords = { "water", "wtr", "fall", "taki", "mizu", "river", "kawa", "wave", "splash", "spray", "foam", "flow", "mist", "suimen", "pool", "sibuki", "shibuki", "suiro", "numa", "aqua" };
         private static readonly System.Collections.Generic.HashSet<string> censused = new System.Collections.Generic.HashSet<string>();
+        private static Material invisibleMat;
+
+        private static string TexName(Material m)
+        {
+            try { return m != null && m.HasProperty("_MainTex") && m.mainTexture != null ? m.mainTexture.name : ""; }
+            catch (Exception) { return ""; }
+        }
+
+        private static bool IsWater(Material m)
+        {
+            if (m == null) return false;
+            string all = ((m.shader != null ? m.shader.name : "") + " " + m.name + " " + TexName(m)).ToLowerInvariant();
+            foreach (string w in WaterWords) if (all.Contains(w)) return true;
+            return false;
+        }
 
         private static void FindWaters()
         {
             waters.Clear();
             if (geo == null || geo.Kind != "dungeon") return;
-            var shaders = new System.Collections.Generic.Dictionary<string, int>();
+            if (invisibleMat == null)
+            {
+                Shader sh = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Transparent");
+                if (sh != null) { invisibleMat = new Material(sh); invisibleMat.color = new Color(0f, 0f, 0f, 0f); invisibleMat.name = "MapHaacksInvisible"; }
+            }
+            var found = new System.Collections.Generic.List<Renderer>();
             var hidden = new System.Collections.Generic.Dictionary<string, int>();
+            int swapped = 0, whole = 0;
             foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
             {
-                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy || skies.Contains(r)) continue;
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy || skies.Contains(r) || r is ParticleSystemRenderer) continue;
                 if (flyGo != null && r.transform.IsChildOf(flyGo.transform)) continue;
                 if (backdropGo != null && r.transform.IsChildOf(backdropGo.transform)) continue;
-                Material m = r.sharedMaterial;
-                string shName = m != null && m.shader != null ? m.shader.name : "-";
-                string sh = shName.ToLowerInvariant();
-                string mat = m != null ? m.name.ToLowerInvariant() : "";
-                string n = r.name.ToLowerInvariant();
-                string parent = r.transform.parent != null ? r.transform.parent.name.ToLowerInvariant() : "";
-                int c; shaders.TryGetValue(shName, out c); shaders[shName] = c + 1;
-                bool water = false;
-                foreach (string w in WaterWords)
-                    if (sh.Contains(w) || mat.Contains(w) || n.Contains(w) || parent.Contains(w)) { water = true; break; }
-                if (!water) continue;
-                waters.Add(r);
-                string label = r.name + " (" + shName + ", q" + (m != null ? m.renderQueue : 0) + ")";
-                hidden.TryGetValue(label, out c); hidden[label] = c + 1;
+                found.Add(r);
+                Material[] mats = r.sharedMaterials;
+                if (mats == null || mats.Length == 0) continue;
+                string n = (r.name + " " + (r.transform.parent != null ? r.transform.parent.name : "")).ToLowerInvariant();
+                bool byName = false;
+                foreach (string w in WaterWords) if (n.Contains(w)) { byName = true; break; }
+                int wet = 0;
+                var swap = new Material[mats.Length];
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    bool w = byName || IsWater(mats[i]);
+                    if (w) { wet++; string label = (mats[i] != null ? mats[i].name : "-") + " [" + TexName(mats[i]) + "]"; int c; hidden.TryGetValue(label, out c); hidden[label] = c + 1; }
+                    swap[i] = w ? invisibleMat : mats[i];
+                }
+                if (wet == 0) continue;
+                bool all = wet == mats.Length || invisibleMat == null;
+                waters.Add(new WaterHit { R = r, Orig = mats, Swap = swap, Whole = all });
+                if (all) whole++; else swapped++;
             }
             var hb = new System.Text.StringBuilder();
             int k = 0;
-            foreach (var kv in hidden) { if (k++ >= 12) { hb.Append(", ..."); break; } hb.Append(k > 1 ? ", " : "").Append(kv.Key).Append(kv.Value > 1 ? " x" + kv.Value : ""); }
-            MelonLogger.Msg("map key: " + waters.Count + " water pieces left out once the flight is under way" + (waters.Count > 0 ? ": " + hb : ""));
-            if (censused.Add(geo.Key))
+            foreach (var kv in hidden) { if (k++ >= 16) { hb.Append(", ..."); break; } hb.Append(k > 1 ? ", " : "").Append(kv.Key).Append(kv.Value > 1 ? " x" + kv.Value : ""); }
+            MelonLogger.Msg("map key: water left out once the flight is under way: " + whole + " whole pieces, " + swapped + " pieces with water parts" + (hidden.Count > 0 ? ": " + hb : ""));
+            if (censused.Add(geo.Key)) Census(found);
+        }
+
+        // Once per cave per session: every piece the cave is drawn with, biggest first, with its materials and textures and
+        // its height range against the hero's feet, so water and the dark ground around it can be named in the next build.
+        private static void Census(System.Collections.Generic.List<Renderer> found)
+        {
+            found.Sort((a, b) => b.bounds.size.sqrMagnitude.CompareTo(a.bounds.size.sqrMagnitude));
+            float foot = geo.Hero.y;
+            MelonLogger.Msg("map key: cave " + geo.Key + " census: " + found.Count + " pieces (biggest first; y relative to the hero's feet)");
+            for (int i = 0; i < found.Count && i < 120; i++)
             {
+                Renderer r = found[i];
+                Bounds bb = r.bounds;
                 var sb = new System.Text.StringBuilder();
-                foreach (var kv in shaders) sb.Append(sb.Length > 0 ? ", " : "").Append(kv.Key).Append(" x").Append(kv.Value);
-                MelonLogger.Msg("map key: cave " + geo.Key + " is drawn with: " + sb);
+                sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "  {0}/{1} size {2:0}x{3:0}x{4:0} y {5:0.0}..{6:0.0}:",
+                    r.transform.parent != null ? r.transform.parent.name : "-", r.name, bb.size.x, bb.size.y, bb.size.z, bb.min.y - foot, bb.max.y - foot);
+                foreach (Material m in r.sharedMaterials)
+                    sb.Append(" ").Append(m != null ? m.name : "-").Append("[").Append(TexName(m)).Append("|").Append(m != null && m.shader != null ? m.shader.name : "-").Append("]");
+                MelonLogger.Msg(sb.ToString());
             }
         }
 
@@ -728,8 +774,14 @@ namespace DualScreenBridge
             ApplyGroundAlpha();
             if (ground && skies.Count > 0 && groundAlpha >= 0.99f)
                 foreach (Renderer r in skies) if (r != null && r.enabled) { r.enabled = false; skiesOff.Add(r); }
+            watersSwapped.Clear();
             if (waters.Count > 0 && TintProgress() >= 0.4f)
-                foreach (Renderer r in waters) if (r != null && r.enabled) { r.enabled = false; skiesOff.Add(r); }
+                foreach (WaterHit w in waters)
+                {
+                    if (w.R == null || !w.R.enabled) continue;
+                    if (w.Whole) { w.R.enabled = false; skiesOff.Add(w.R); }
+                    else { w.R.sharedMaterials = w.Swap; watersSwapped.Add(w); }
+                }
             // Caves: a parchment fog thickening as the camera rises, so the dark walls and the black below melt into the map's
             // colour before it fades in (the painted ground under it takes no fog and stays sharp). CaveFog 0 turns it off.
             bool fog = false;
@@ -755,6 +807,8 @@ namespace DualScreenBridge
                 }
                 foreach (Renderer r in skiesOff) if (r != null) r.enabled = true;
                 skiesOff.Clear();
+                foreach (WaterHit w in watersSwapped) if (w.R != null) w.R.sharedMaterials = w.Orig;
+                watersSwapped.Clear();
             }
         }
 
