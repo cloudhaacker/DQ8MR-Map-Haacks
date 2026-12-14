@@ -16,6 +16,7 @@ namespace DualScreenBridge
     //   Map zoom speed           Slow ... Fast (MapZoomSeconds)
     //   Map colour fade          Off / Light / Normal / Strong (MapTint)
     //   Cave fade                Off / Light / Normal (CaveFog)
+    //   Chests on map            Off / Unopened / All (MapChests)
     //   Save painted maps        Off / On; switching on asks first, with the space it may use
     //   Clear saved maps (X MB)  asks first
     //
@@ -23,11 +24,11 @@ namespace DualScreenBridge
     // written to MelonPreferences.cfg straight away and takes effect on the next map press.
     internal class OptionsScreen : DQ8MR.Mods.Toolkit.ISubScreen
     {
-        private const int Rows = 9;
-        private const int SaveRow = 7, ClearRow = 8;
+        private const int Rows = 10;
+        private const int ChestRow = 7, SaveRow = 8, ClearRow = 9;
         private const int PopupClickBase = 100;
         private const float PanelX = 260f, PanelY = 83f, PanelW = 760f, PanelH = 554f;
-        private const float RowX = PanelX + 40f, RowW = 680f, RowH = 42f, RowStep = 47f, RowTop = PanelY + 66f;
+        private const float RowX = PanelX + 40f, RowW = 680f, RowH = 40f, RowStep = 44f, RowTop = PanelY + 66f;
         private const float PopW = 520f, PopItemH = 56f, PopItemStep = 64f;
         // What a whole playthrough of saved pictures may come to (about 1-2 MB per place).
         private const int SpaceEstimateMb = 300;
@@ -35,7 +36,7 @@ namespace DualScreenBridge
         private static readonly string[] Labels =
         {
             "Fly-away", "Map button", "Select also hides the UI", "Flight speed", "Map zoom speed",
-            "Map colour fade", "Cave fade", "Save painted maps", "Clear saved maps",
+            "Map colour fade", "Cave fade", "Chests on map", "Save painted maps", "Clear saved maps",
         };
 
         private static readonly string[] Hints =
@@ -47,6 +48,7 @@ namespace DualScreenBridge
             "How long the map takes to pull back to its normal view, and to close in again.",
             "How much the view takes on the map's parchment colour as the camera rises.",
             "In caves, how far the dark areas fade into the map's paper colour as the camera rises.",
+            "Chests on the full map: all (opened ones grey), unopened only, or none. Separate from the minimap's chests.",
             "Keep each place's painted map on disk, so the fly-away is smooth from the first press.",
             "Deletes the saved painted maps and remembered views. Each place is learned again.",
         };
@@ -58,6 +60,7 @@ namespace DualScreenBridge
         private static readonly string[] TintNames = { "Off", "Light", "Normal", "Strong" };
         private static readonly float[] Tints = { 0f, 0.15f, 0.3f, 0.5f };
         private static readonly string[] CaveNames = { "Off", "Light", "Normal" };
+        private static readonly string[] ChestNames = { "Off", "Unopened", "All" };
         private static readonly float[] Caves = { 0f, 0.5f, 1f };
 
         private enum Ask { None, EnableSaving, Clear, Done }
@@ -178,6 +181,7 @@ namespace DualScreenBridge
                 case 4: return Named(MapKey.zoomSecondsPref.Value, ZoomSeconds, SpeedNames, " s");
                 case 5: return Named(MapKey.tintPref.Value, Tints, TintNames, "");
                 case 6: return Named(MapKey.caveFogPref.Value, Caves, CaveNames, "");
+                case ChestRow: return ChestNames[Mathf.Clamp(MapKey.chestsPref.Value, 0, 2)];
                 case SaveRow: return MapKey.savePicsPref.Value ? "On" : "Off";
                 default: return "";
             }
@@ -200,6 +204,7 @@ namespace DualScreenBridge
                 case 4: MapKey.zoomSecondsPref.Value = Step(MapKey.zoomSecondsPref.Value, ZoomSeconds, dx); break;
                 case 5: MapKey.tintPref.Value = Step(MapKey.tintPref.Value, Tints, dx); break;
                 case 6: MapKey.caveFogPref.Value = Step(MapKey.caveFogPref.Value, Caves, dx); break;
+                case ChestRow: MapKey.chestsPref.Value = (Mathf.Clamp(MapKey.chestsPref.Value, 0, 2) + dx + 3) % 3; break;
                 case SaveRow: Press(row); return;
                 default: return;
             }

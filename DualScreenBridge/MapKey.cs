@@ -70,6 +70,7 @@ namespace DualScreenBridge
                 MelonPreferences.Save();
             }
             savePicsPref = cat.CreateEntry("SaveMapPictures", false, null, "Keep each place's painted map on disk (about 1-2 MB per place, up to a few hundred MB for the whole game) so the fly-away is ready from the first press, even after a restart. Off by default", false, false, null);
+            chestsPref = cat.CreateEntry("MapChests", 2, null, "Chests on the full-width map: 0 off, 1 unopened only, 2 all (opened ones grey). Separate from Masterpiece Reborn's minimap chests", false, false, null);
             clearSavedPref = cat.CreateEntry("ClearSavedMaps", false, null, "Set to true to delete everything the fly-away saved (pictures and remembered views) at the next start; it turns itself back off", false, false, null);
             if (clearSavedPref.Value) { PlaceMemory.ClearSaved(); clearSavedPref.Value = false; MelonPreferences.Save(); }
             PlaceMemory.SaveEnabled = savePicsPref.Value;
@@ -1067,6 +1068,7 @@ namespace DualScreenBridge
         private static readonly Color Parchment = new Color(0.85f, 0.74f, 0.52f, 1f);
         internal static MelonPreferences_Entry<float> tintPref, caveFogPref;
         internal static MelonPreferences_Entry<bool> savePicsPref, clearSavedPref;
+        internal static MelonPreferences_Entry<int> chestsPref;
 
         private static float TintProgress()
         {
