@@ -177,8 +177,11 @@ namespace DualScreenBridge
             int size = ChestArt.Size;
             byte[] flipped = new byte[src.Length];   // ChestArt rows go top down; Unity's go bottom up
             for (int y = 0; y < size; y++) Buffer.BlockCopy(src, y * size * 4, flipped, (size - 1 - y) * size * 4, size * 4);
+            // 0.10.9: filled with SetPixels32 (LoadRawTextureData needs the whole mip chain when the texture has mipmaps).
+            var px = new Color32[size * size];
+            for (int i = 0; i < px.Length; i++) px[i] = new Color32(flipped[i * 4], flipped[i * 4 + 1], flipped[i * 4 + 2], flipped[i * 4 + 3]);
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, true);
-            tex.LoadRawTextureData(flipped);
+            tex.SetPixels32(px);
             tex.Apply(true, true);
             tex.wrapMode = TextureWrapMode.Clamp;
             tex.filterMode = FilterMode.Trilinear;
@@ -190,7 +193,7 @@ namespace DualScreenBridge
         {
             try
             {
-                Pictures();
+                try { Pictures(); } catch (Exception e) { if (logs < 20) { logs++; MelonLogger.Msg("map chests: chest picture: " + e.Message); } rgba = null; }
                 object mr; bool world;
                 Refresh(MrMap.Ready(out mr, out world));
             }
