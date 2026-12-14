@@ -414,6 +414,7 @@ namespace DualScreenBridge
         public static Texture Picture(object mr) { return F(mr, "_texture") as Texture; }
         public static Camera Cam(object mr) { return F(mr, "_camera") as Camera; }
         public static Bounds ArtBounds(object mr) { return (Bounds)F(mr, "_bounds"); }
+        public static Transform WorldRoot(object mr) { return F(mr, "_world") as Transform; }
 
         // MR's own switch between the town/dungeon view and the World view (what its A button calls).
         public static bool SelectView(object mr, bool world)
