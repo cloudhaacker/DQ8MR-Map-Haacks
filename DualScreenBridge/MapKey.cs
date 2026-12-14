@@ -14,9 +14,9 @@ namespace DualScreenBridge
     // when it comes from Select (MapButtonHidesUi = true gives it back).
     internal static class MapKey
     {
-        private static MelonPreferences_Entry<string> keyPref, buttonPref;
-        private static MelonPreferences_Entry<bool> flyPref, hideUiPref;
-        private static MelonPreferences_Entry<float> secondsPref, heightPref;
+        internal static MelonPreferences_Entry<string> keyPref, buttonPref;
+        internal static MelonPreferences_Entry<bool> flyPref, hideUiPref;
+        internal static MelonPreferences_Entry<float> secondsPref, heightPref;
 
         private enum State { Idle, Rising, Meeting, Blending, FadingIn, Open, Gathering, FadingOut, Falling }
         private static State state = State.Idle;
@@ -26,7 +26,7 @@ namespace DualScreenBridge
         private static RenderTexture flyRt;
         private static bool hideShowPatched, closeOwn, paused;
         private const float FadeSeconds = 0.25f;
-        private static MelonPreferences_Entry<float> settlePref, zoomSecondsPref, zoomInPref;
+        internal static MelonPreferences_Entry<float> settlePref, zoomSecondsPref, zoomInPref;
 
         // The flight: where it started (the game's camera), what it shows now, and where it meets the map.
         private static MapGeo geo;
@@ -859,8 +859,8 @@ namespace DualScreenBridge
         }
 
         private static readonly Color Parchment = new Color(0.85f, 0.74f, 0.52f, 1f);
-        private static MelonPreferences_Entry<float> tintPref, caveFogPref;
-        private static MelonPreferences_Entry<bool> savePicsPref, clearSavedPref;
+        internal static MelonPreferences_Entry<float> tintPref, caveFogPref;
+        internal static MelonPreferences_Entry<bool> savePicsPref, clearSavedPref;
 
         private static float TintProgress()
         {

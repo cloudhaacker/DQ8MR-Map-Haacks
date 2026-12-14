@@ -5,7 +5,7 @@ using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "Map Haacks", "0.9.1", "cloudhaacker (ideas, design, testing) and Claude (code)")]
+[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "Map Haacks", "0.10.0", "cloudhaacker (ideas, design, testing) and Claude (code)")]
 
 namespace DualScreenBridge
 {
@@ -63,6 +63,8 @@ namespace DualScreenBridge
             FrameTrace.Start();
             MiniMapHider.Start();
             MapKey.Init();
+            try { OptionsHook.Install(HarmonyInstance); }
+            catch (Exception e) { MelonLogger.Warning("options page unavailable: " + e.Message); }
             MelonLogger.Msg("Map Haacks (formerly DualScreenBridge): ideas, design and testing by John Haack; code written by Claude (AI)");
             MelonLogger.Msg("started, bridge at " + BridgeClient.Host + ":" + BridgeClient.Port);
         }

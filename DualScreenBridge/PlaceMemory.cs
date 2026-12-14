@@ -159,6 +159,20 @@ namespace DualScreenBridge
             catch (Exception e) { MelonLogger.Msg("map key: could not save the painted map: " + e.Message); }
         }
 
+        // Saving was just switched on: saves the pictures already held this session that aren't on disk yet.
+        public static void SaveHeld()
+        {
+            int n = 0;
+            foreach (var kv in new List<KeyValuePair<string, Picture>>(pictures))
+            {
+                if (kv.Value.Tex == null || File.Exists(PicturePath(kv.Key))) continue;
+                Save(kv.Key, kv.Value.Tex, kv.Value.View);
+                n++;
+            }
+            missing.Clear();
+            if (n > 0) MelonLogger.Msg("map key: saving " + n + " painted map(s) already held this session");
+        }
+
         // Starts reading a saved picture in the background (arriving in a place); Pump hands it over on the main thread.
         public static void Preload(string key)
         {
