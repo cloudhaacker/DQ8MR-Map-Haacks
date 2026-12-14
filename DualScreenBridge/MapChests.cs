@@ -71,11 +71,20 @@ namespace DualScreenBridge
             try { return Convert.ToInt32(GameApi.Invoke(null, tm, "get_Mode")); } catch (Exception) { return 0; }
         }
 
+        // MiniMap is a plain object, not a Unity component (0.10.10 crashed asking Unity to find it): MR keeps the one it
+        // used in TreasureMarkers._owner, and the game keeps it on its ButtonPanelWindow (field miniMap).
         private static object MiniMapNow()
         {
             object o = ownerField != null ? ownerField.GetValue(null) : null;
-            if (o is UnityEngine.Object && (UnityEngine.Object)o != null) return o;
-            return UnityEngine.Object.FindObjectOfType(miniMapType);
+            if (o != null) return o;
+            Type panel = GameApi.Find("ButtonPanelWindow");
+            if (panel == null) return null;
+            foreach (UnityEngine.Object w in UnityEngine.Object.FindObjectsOfType(panel))
+            {
+                object m = GameApi.GetField(w, null, "miniMap");
+                if (m != null) return m;
+            }
+            return null;
         }
 
         // The chest list for this place. With MR's own minimap option on, MR keeps it; with it off, we ask MR's toolkit to build
