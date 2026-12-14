@@ -101,7 +101,7 @@ namespace DualScreenBridge
         }
 
         // ---- Saved pictures (opt-in: SaveMapPictures) -------------------------------------------------------------------------
-        // Each picture is saved at half size, compressed, in UserData/DualScreenBridge/flyaway/<key>.map (about 1-2 MB each),
+        // Each picture is saved at full size (half size before 0.10.1), compressed, in UserData/DualScreenBridge/flyaway/<key>.map (about 1-2 MB each),
         // written on a worker thread so the flight never waits. On arriving in a place its saved picture is read in the
         // background, so the painted map is ready before the first press, even after a restart.
         public static bool SaveEnabled;
@@ -123,7 +123,7 @@ namespace DualScreenBridge
             if (!SaveEnabled || key == null || tex == null) return;
             try
             {
-                int w = Mathf.Max(64, tex.width / 2), h = Mathf.Max(64, tex.height / 2);
+                int w = tex.width, h = tex.height; // full size (0.10.1): the painted map must stay as sharp as a fresh capture
                 RenderTexture rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32);
                 Graphics.Blit(tex, rt);
                 RenderTexture was = RenderTexture.active;
@@ -219,6 +219,15 @@ namespace DualScreenBridge
                 {
                     if (br.ReadUInt32() != Magic) return;
                     int w = br.ReadInt32(), h = br.ReadInt32();
+                    if (w < Screen.width * 0.75f)
+                    {
+                        // A half-size picture from 0.9.1-0.10.0: dropped, so the next press there captures a sharp one.
+                        br.Close();
+                        try { File.Delete(PicturePath(key)); } catch (Exception) { }
+                        missing.Add(key);
+                        MelonLogger.Msg("map key: old half-size picture for " + key + " dropped; the next map press there saves a full-size one");
+                        return;
+                    }
                     var view = new MapView { C = new Vector2(br.ReadSingle(), br.ReadSingle()), HalfW = br.ReadSingle(), HalfH = br.ReadSingle(), G = br.ReadSingle() };
                     byte[] raw = new byte[w * h * 4];
                     using (var gz = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionMode.Decompress))

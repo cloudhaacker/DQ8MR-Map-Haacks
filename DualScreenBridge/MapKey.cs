@@ -315,6 +315,7 @@ namespace DualScreenBridge
             }
             MelonLogger.Msg("map key: flying up (" + geo.Kind + (PlaceMemory.Get(geo.Key) != null ? ", place known" : ", first visit") + (groundFromMemory ? ", painted map ready" : "") + ")");
             try { FindSkies(); } catch (Exception) { skies.Clear(); }
+            try { FindWaters(); } catch (Exception e) { waters.Clear(); MelonLogger.Msg("map key: water search failed: " + e.Message); }
             Show(gamePose);
             OpenGameMap();   // the game builds its map while we fly
         }
@@ -664,6 +665,53 @@ namespace DualScreenBridge
             MelonLogger.Msg("map key: " + skies.Count + " sky pieces left out while the painted map is down" + (skies.Count > 0 ? ": " + names : ""));
         }
 
+        // Caves (0.10.1): the game's map shows only the floors you can walk on, so waterfalls, pools and their spray make
+        // shapes that don't match it. In dungeons, water is left out of our picture once the flight is under way (it pops
+        // off behind the parchment veil, like the sky). Found by name: shader, material or object containing water words,
+        // and see-through surfaces (render queue 2900+), which in a cave are water, mist and light shafts, not walls.
+        private static readonly System.Collections.Generic.List<Renderer> waters = new System.Collections.Generic.List<Renderer>();
+        private static readonly string[] WaterWords = { "water", "wtr", "fall", "taki", "mizu", "river", "kawa", "wave", "splash", "spray", "foam", "flow", "mist", "suimen", "pool" };
+        private static readonly System.Collections.Generic.HashSet<string> censused = new System.Collections.Generic.HashSet<string>();
+
+        private static void FindWaters()
+        {
+            waters.Clear();
+            if (geo == null || geo.Kind != "dungeon") return;
+            var shaders = new System.Collections.Generic.Dictionary<string, int>();
+            var hidden = new System.Collections.Generic.Dictionary<string, int>();
+            foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
+            {
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy || skies.Contains(r)) continue;
+                if (flyGo != null && r.transform.IsChildOf(flyGo.transform)) continue;
+                if (backdropGo != null && r.transform.IsChildOf(backdropGo.transform)) continue;
+                Material m = r.sharedMaterial;
+                string shName = m != null && m.shader != null ? m.shader.name : "-";
+                string sh = shName.ToLowerInvariant();
+                string mat = m != null ? m.name.ToLowerInvariant() : "";
+                string n = r.name.ToLowerInvariant();
+                string parent = r.transform.parent != null ? r.transform.parent.name.ToLowerInvariant() : "";
+                int c; shaders.TryGetValue(shName, out c); shaders[shName] = c + 1;
+                bool water = false;
+                foreach (string w in WaterWords)
+                    if (sh.Contains(w) || mat.Contains(w) || n.Contains(w) || parent.Contains(w)) { water = true; break; }
+                if (!water && m != null && m.renderQueue >= 2900 && !(r is ParticleSystemRenderer)) water = true;
+                if (!water) continue;
+                waters.Add(r);
+                string label = r.name + " (" + shName + ", q" + (m != null ? m.renderQueue : 0) + ")";
+                hidden.TryGetValue(label, out c); hidden[label] = c + 1;
+            }
+            var hb = new System.Text.StringBuilder();
+            int k = 0;
+            foreach (var kv in hidden) { if (k++ >= 12) { hb.Append(", ..."); break; } hb.Append(k > 1 ? ", " : "").Append(kv.Key).Append(kv.Value > 1 ? " x" + kv.Value : ""); }
+            MelonLogger.Msg("map key: " + waters.Count + " water pieces left out once the flight is under way" + (waters.Count > 0 ? ": " + hb : ""));
+            if (censused.Add(geo.Key))
+            {
+                var sb = new System.Text.StringBuilder();
+                foreach (var kv in shaders) sb.Append(sb.Length > 0 ? ", " : "").Append(kv.Key).Append(" x").Append(kv.Value);
+                MelonLogger.Msg("map key: cave " + geo.Key + " is drawn with: " + sb);
+            }
+        }
+
         private static bool HorizonOutOfView()
         {
             foreach (float x in new[] { 0f, 0.5f, 1f })
@@ -680,6 +728,8 @@ namespace DualScreenBridge
             ApplyGroundAlpha();
             if (ground && skies.Count > 0 && groundAlpha >= 0.99f)
                 foreach (Renderer r in skies) if (r != null && r.enabled) { r.enabled = false; skiesOff.Add(r); }
+            if (waters.Count > 0 && TintProgress() >= 0.4f)
+                foreach (Renderer r in waters) if (r != null && r.enabled) { r.enabled = false; skiesOff.Add(r); }
             // Caves: a parchment fog thickening as the camera rises, so the dark walls and the black below melt into the map's
             // colour before it fades in (the painted ground under it takes no fog and stays sharp). CaveFog 0 turns it off.
             bool fog = false;
