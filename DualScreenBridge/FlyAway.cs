@@ -80,6 +80,7 @@ namespace DualScreenBridge
     {
         public const int FieldMap = 27;
         public string Kind;            // "town", "dungeon", "field"
+        public string Key;             // the place, for PlaceMemory (map number, and the floor's map for dungeons)
         public bool Painted;           // town: perspective painting; otherwise straight down
         public bool World;             // MR shows its world view here (the field)
         public Vector3 Hero;           // hero's feet, Unity space
@@ -99,7 +100,7 @@ namespace DualScreenBridge
             var g = new MapGeo { Hero = new Vector3(-pos.x * 0.05f, pos.y * 0.05f, pos.z * 0.05f) };
             if (GameApi.MapNo() == FieldMap)
             {
-                g.Kind = "field"; g.World = true;
+                g.Kind = "field"; g.World = true; g.Key = "field";
                 g.HeroMu = FieldMu(pos);
                 return g.Down(p => FieldMu(p), pos, out why) ? g : null;
             }
@@ -110,7 +111,7 @@ namespace DualScreenBridge
                 object info = GameApi.Invoke(null, gm, "get_GetTownMapInfo");
                 if (info == null) { why = "no town map info"; return null; }
                 if (Convert.ToInt32(GameApi.GetField(info, null, "Interior")) != 0) { why = "indoors"; return null; }
-                g.Kind = "town"; g.Painted = true;
+                g.Kind = "town"; g.Painted = true; g.Key = "town" + GameApi.MapNo();
                 Vector3 cp = (Vector3)GameApi.GetField(info, null, "TownCamPos"), cr = (Vector3)GameApi.GetField(info, null, "TownCamRef");
                 g.ArtFov = Convert.ToSingle(GameApi.GetField(info, null, "TownDebugFov"));
                 // The game projects in its own (mirrored) space and negates x; in Unity space that is the same camera mirrored back.
@@ -144,6 +145,8 @@ namespace DualScreenBridge
                 object info = GameApi.Invoke(null, gm, "GetNowActiveDngBaseInfo", pos);
                 if (info == null) { why = "no dungeon map info"; return null; }
                 g.Kind = "dungeon";
+                float[] off = (float[])GameApi.GetField(info, null, "center_offset");
+                g.Key = string.Format(System.Globalization.CultureInfo.InvariantCulture, "dungeon{0}_{1:0}_{2:0}", GameApi.MapNo(), off[0], off[1]);
                 Func<Vector3, Vector2> mu = p => DungeonMu(gm, info, p);
                 g.HeroMu = mu(pos);
                 return g.Down(mu, pos, out why) ? g : null;
@@ -376,6 +379,23 @@ namespace DualScreenBridge
                 if (layer != null) return layer.transform;
             }
             return null;
+        }
+
+        // The map picture's bounds (MR's _bounds, the artwork) in map units.
+        public static bool BoundsMu(object mr, bool world, Vector2 heroMu, out Vector2 min, out Vector2 max)
+        {
+            min = max = Vector2.zero;
+            Transform mark = Cursor(mr, world);
+            if (mark == null) return false;
+            Transform layer = UnitsLayer(mr, world, mark);
+            if (layer == null) return false;
+            Vector3 fix = mark.position - layer.TransformPoint(new Vector3(heroMu.x, heroMu.y, 0f));
+            Bounds b = (Bounds)F(mr, "_bounds");
+            Vector3 a = layer.InverseTransformPoint(new Vector3(b.min.x, b.min.y, mark.position.z) - fix);
+            Vector3 c = layer.InverseTransformPoint(new Vector3(b.max.x, b.max.y, mark.position.z) - fix);
+            min = new Vector2(Mathf.Min(a.x, c.x), Mathf.Min(a.y, c.y));
+            max = new Vector2(Mathf.Max(a.x, c.x), Mathf.Max(a.y, c.y));
+            return max.x - min.x > 1f && max.y - min.y > 1f;
         }
 
         // What MR's camera shows now, in map units, anchored on the hero's marker.

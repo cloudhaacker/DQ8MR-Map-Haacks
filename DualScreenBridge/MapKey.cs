@@ -124,6 +124,9 @@ namespace DualScreenBridge
 
                 case State.Rising:
                     t = Mathf.Min(1f, t + dt / fly);
+                    // First visit to a place whose view cannot be worked out in advance: wait about half way up for the real view,
+                    // so any correction happens early and gently, not near the top.
+                    if (!exact && !geo.Painted && !knownPlace && Time.unscaledTime - openStamp < 3f) t = Mathf.Min(t, 0.5f);
                     Track(dt);
                     Show(CamPose.Fly(gamePose, geo.Meet(shown), t));
                     if (t >= 1f) { state = State.Meeting; stamp = now; }
@@ -277,7 +280,14 @@ namespace DualScreenBridge
             t = 0f;
             alpha = 1f;
             state = State.Rising;
-            MelonLogger.Msg("map key: flying up (" + geo.Kind + ")");
+            groundFromMemory = false;
+            knownPlace = PlaceMemory.Get(geo.Key) != null;
+            PlaceMemory.Picture pic = PlaceMemory.GetPicture(geo.Key);
+            if (pic != null && PictureCovers(pic))
+            {
+                groundFromMemory = LayGround(pic.Tex, pic.View, true);
+            }
+            MelonLogger.Msg("map key: flying up (" + geo.Kind + (PlaceMemory.Get(geo.Key) != null ? ", place known" : ", first visit") + (groundFromMemory ? ", painted map ready" : "") + ")");
             try { FindSkies(); } catch (Exception) { skies.Clear(); }
             Show(gamePose);
             OpenGameMap();   // the game builds its map while we fly
@@ -303,7 +313,7 @@ namespace DualScreenBridge
                     MelonLogger.Msg(string.Format("map key: the map is up {0:0.00} s after the press (normal zoom {1:0.00}, meeting at {2:0.00})", Time.unscaledTime - openStamp, z0, zs));
                 }
                 readyFrames++;
-                if (readyFrames == 3)
+                if (readyFrames == 3 && !groundFromMemory)
                 {
                     // One frame of a wide view (the whole town or cave picture; the field at its normal zoom) under our picture,
                     // photographed next frame as the painted ground, so it covers far more than the meeting view.
@@ -313,7 +323,7 @@ namespace DualScreenBridge
                     target = haveShown ? shown : Guess();
                     goto Eased;
                 }
-                if (readyFrames == 4) BuildBackdrop(mr, wideView);
+                if (readyFrames == 4 && !groundFromMemory) BuildBackdrop(mr, wideView);
                 MrMap.Drive(mr, zs, MarkerXY(mr, world));
                 if (MrMap.Read(mr, world, geo.HeroMu, out v, out upm))
                 {
@@ -322,6 +332,13 @@ namespace DualScreenBridge
                     if (!exact)
                     {
                         exact = true; exactSince = Time.unscaledTime;
+                        try
+                        {
+                            var memo = new PlaceMemory.Memo { KW = v.HalfW * zs, KH = v.HalfH * zs, G = v.G };
+                            memo.HasBounds = !geo.World && MrMap.BoundsMu(mr, world, geo.HeroMu, out memo.BMin, out memo.BMax);
+                            PlaceMemory.Put(geo.Key, memo);
+                        }
+                        catch (Exception) { }
                         MapView g = Guess();
                         MelonLogger.Msg(string.Format("map key: map shows {0:0.0},{1:0.0} +-{2:0.0}x{3:0.0} (our guess {4:0.0},{5:0.0} +-{6:0.0}x{7:0.0}), picture {8:0.00} of the screen",
                             v.C.x, v.C.y, v.HalfW, v.HalfH, g.C.x, g.C.y, g.HalfW, g.HalfH, v.G));
@@ -343,7 +360,20 @@ namespace DualScreenBridge
         {
             float groundHalf = Mathf.Max(10f, heightPref.Value) * heroH * 0.5f;
             float zoom = geo.World ? MrMap.DefaultZoom(true) : MrMap.DefaultZoom(false) * Mathf.Max(1f, zoomInPref.Value);
-            return geo.Guess(zoom, groundHalf);
+            PlaceMemory.Memo m = PlaceMemory.Get(geo.Key);
+            if (m == null) return geo.Guess(zoom, groundHalf);
+            // Known place: the same sums Masterpiece Reborn's map will do, so this is its exact view.
+            float z0g = MrMap.DefaultZoom(geo.World);
+            float zsg = geo.World ? Mathf.Max(z0g, Mathf.Min(m.KH / Mathf.Max(1e-3f, groundHalf * geo.Dy), z0g * 2.5f)) : z0g * Mathf.Max(1f, zoomInPref.Value);
+            zsg = Mathf.Clamp(zsg, 0.5f, 12f);
+            var v = new MapView { HalfW = m.KW / zsg, HalfH = m.KH / zsg, G = m.G, C = geo.HeroMu };
+            if (m.HasBounds)
+            {
+                Vector2 mid = (m.BMin + m.BMax) * 0.5f;
+                v.C.x = 2f * v.HalfW >= m.BMax.x - m.BMin.x ? mid.x : Mathf.Clamp(v.C.x, m.BMin.x + v.HalfW, m.BMax.x - v.HalfW);
+                v.C.y = 2f * v.HalfH >= m.BMax.y - m.BMin.y ? mid.y : Mathf.Clamp(v.C.y, m.BMin.y + v.HalfH, m.BMax.y - v.HalfH);
+            }
+            return v;
         }
 
         private static Vector2 MarkerXY(object mr, bool world)
@@ -391,20 +421,55 @@ namespace DualScreenBridge
         private static Material backdropMat, tableMat;
         private static readonly Color TableColor = new Color(0.22f, 0.15f, 0.09f, 1f);
 
+        private static bool groundFromMemory, knownPlace;
+        private static float groundAlpha = 1f, groundSince;
+
+        // The field picture covers only the land around where it was taken; it is used again while the hero is well inside it.
+        private static bool PictureCovers(PlaceMemory.Picture pic)
+        {
+            if (!geo.World) return true;
+            Vector2 d = geo.HeroMu - pic.View.C;
+            return Mathf.Abs(d.x) < pic.View.HalfW * 0.5f && Mathf.Abs(d.y) < pic.View.HalfH * 0.5f;
+        }
+
         private static void BuildBackdrop(object mr, MapView v)
         {
             try
             {
-                DropBackdrop();
                 RenderTexture rt = MrMap.Picture(mr) as RenderTexture;
                 if (rt == null || geo == null) return;
                 RenderTexture was = RenderTexture.active;
                 RenderTexture.active = rt;
-                backdropTex = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false);
-                backdropTex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0, false);
-                backdropTex.Apply(false, false);
+                var tex = new Texture2D(rt.width, rt.height, TextureFormat.RGBA32, false);
+                tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0, false);
                 RenderTexture.active = was;
-                backdropTex.wrapMode = TextureWrapMode.Clamp;
+                // The black around the map picture (outside the artwork) is made see-through, so the table (or the cave's dark)
+                // shows there instead of a black frame.
+                Color32[] px = tex.GetPixels32();
+                for (int i = 0; i < px.Length; i++)
+                {
+                    Color32 c = px[i];
+                    c.a = (byte)(c.r + c.g + c.b < 24 ? 0 : 255);
+                    px[i] = c;
+                }
+                tex.SetPixels32(px);
+                tex.Apply(false, false);
+                tex.wrapMode = TextureWrapMode.Clamp;
+                PlaceMemory.PutPicture(geo.Key, tex, v);
+                LayGround(tex, v, false);
+            }
+            catch (Exception e) { MelonLogger.Msg("map key: painted ground failed: " + (e.InnerException ?? e).Message); }
+        }
+
+        // Lays a map picture on the ground; at once (from memory, before the flight shows) or fading in over a quarter second.
+        private static bool LayGround(Texture2D tex, MapView v, bool atOnce)
+        {
+            try
+            {
+                DropBackdrop();
+                backdropTex = tex;
+                groundAlpha = atOnce ? 1f : 0f;
+                groundSince = Time.unscaledTime;
 
                 float y = geo.Hero.y;
                 const int N = 24;
@@ -428,14 +493,14 @@ namespace DualScreenBridge
                         if (!ok[a] || !ok[b] || !ok[c] || !ok[d]) continue;
                         tris.AddRange(new[] { a, c, b, b, c, d, a, b, c, b, d, c });   // both sides
                     }
-                if (tris.Count == 0) { MelonLogger.Msg("map key: no painted ground (the picture never meets the ground)"); return; }
+                if (tris.Count == 0) { MelonLogger.Msg("map key: no painted ground (the picture never meets the ground)"); return false; }
                 var mesh = new Mesh();
                 mesh.vertices = verts; mesh.uv = uvs; mesh.triangles = tris.ToArray();
                 mesh.RecalculateBounds();
                 if (backdropMat == null)
                 {
                     Shader sh = Shader.Find("Unlit/Transparent") ?? Shader.Find("Unlit/Texture") ?? Shader.Find("Sprites/Default");
-                    if (sh == null) { MelonLogger.Msg("map key: no shader for the painted ground"); return; }
+                    if (sh == null) { MelonLogger.Msg("map key: no shader for the painted ground"); return false; }
                     backdropMat = new Material(sh);
                 }
                 backdropMat.mainTexture = backdropTex;
@@ -450,7 +515,10 @@ namespace DualScreenBridge
                 mr2.sharedMaterial = backdropMat;
                 mr2.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 mr2.receiveShadows = false;
-                // The table the map lies on: a wide plain board under it, so nothing past the picture's edge is empty.
+                // The table the map lies on: a wide plain board under it, so nothing past the picture's edge is empty (not in caves,
+                // where the cave's own dark is kept around the map).
+                if (geo.Kind != "dungeon")
+                {
                 if (tableMat == null)
                 {
                     tableMat = new Material(backdropMat.shader);
@@ -474,10 +542,22 @@ namespace DualScreenBridge
                 tr.sharedMaterial = tableMat;
                 tr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 tr.receiveShadows = false;
-                MelonLogger.Msg(string.Format("map key: painted ground laid ({0} of {1} squares, {2}x{3} picture, shader {4})",
-                    tris.Count / 12, N * N, rt.width, rt.height, backdropMat.shader.name));
+                }
+                MelonLogger.Msg(string.Format("map key: painted ground laid ({0} of {1} squares, {2}x{3} picture{4})",
+                    tris.Count / 12, N * N, tex.width, tex.height, atOnce ? ", from memory" : ""));
+                ApplyGroundAlpha();
+                return true;
             }
-            catch (Exception e) { MelonLogger.Msg("map key: painted ground failed: " + (e.InnerException ?? e).Message); }
+            catch (Exception e) { MelonLogger.Msg("map key: painted ground failed: " + (e.InnerException ?? e).Message); return false; }
+        }
+
+        private static void ApplyGroundAlpha()
+        {
+            if (backdropGo == null) return;
+            if (groundAlpha < 1f) groundAlpha = Mathf.Clamp01((Time.unscaledTime - groundSince) / 0.3f);
+            Color c = Color.white; c.a = groundAlpha;
+            if (backdropMat != null) backdropMat.color = c;
+            if (tableMat != null) { Color t = Table(); t.a = groundAlpha; tableMat.color = t; }
         }
 
         private static void DropBackdrop()
@@ -488,7 +568,8 @@ namespace DualScreenBridge
                 UnityEngine.Object.Destroy(backdropGo);
                 backdropGo = null;
             }
-            if (backdropTex != null) { UnityEngine.Object.Destroy(backdropTex); backdropTex = null; }
+            if (backdropTex != null && !PlaceMemory.Holds(backdropTex)) UnityEngine.Object.Destroy(backdropTex);
+            backdropTex = null;
         }
 
         // While our camera is lined up with Masterpiece Reborn's map, the map's own picture is laid down first and the 3D
@@ -564,12 +645,13 @@ namespace DualScreenBridge
         }
 
         private static readonly Color CaveTable = new Color(0.78f, 0.66f, 0.46f, 1f);
-        private static Color Table() { return geo != null && geo.Kind == "dungeon" ? CaveTable : TableColor; }
+        private static Color Table() { return geo != null && geo.Kind == "dungeon" ? Color.black : TableColor; }
 
         private static void RenderOurs(bool ground)
         {
             skiesOff.Clear();
-            if (ground && skies.Count > 0)
+            ApplyGroundAlpha();
+            if (ground && skies.Count > 0 && groundAlpha >= 0.99f)
                 foreach (Renderer r in skies) if (r != null && r.enabled) { r.enabled = false; skiesOff.Add(r); }
             // Caves: a parchment fog thickening as the camera rises, so the dark walls and the black below melt into the map's
             // colour before it fades in (the painted ground under it takes no fog and stays sharp). CaveFog 0 turns it off.
