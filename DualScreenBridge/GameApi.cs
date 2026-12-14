@@ -29,6 +29,8 @@ namespace DualScreenBridge
         public static object Invoke(object target, Type type, string name, params object[] args)
         {
             Type start = target != null ? target.GetType() : type;
+            if (start == null) throw new MissingMethodException("(no object or type for " + name + ")");
+            if (args == null) args = new object[] { null };
             for (Type t = start; t != null; t = t.BaseType)
             {
                 foreach (MethodInfo m in t.GetMethods(All))
@@ -43,6 +45,7 @@ namespace DualScreenBridge
         public static object GetField(object target, Type type, string name)
         {
             Type start = target != null ? target.GetType() : type;
+            if (start == null) throw new MissingFieldException("(no object or type)", name);
             for (Type t = start; t != null; t = t.BaseType)
             {
                 FieldInfo f = t.GetField(name, All);

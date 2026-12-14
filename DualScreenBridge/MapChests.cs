@@ -106,8 +106,11 @@ namespace DualScreenBridge
         }
 
         // Twice a second: which chests to show here and whether each is opened, the way MR's minimap decides (TreasureMarkers.Move).
+        private static string step = "-";
+
         private static void Refresh(bool mapOpen)
         {
+            step = "start";
             float now = Time.realtimeSinceStartup;
             if (now < nextRead) return;
             nextRead = now + 0.5f;
@@ -115,20 +118,25 @@ namespace DualScreenBridge
             if (mode == 0 || !Load()) { spots.Clear(); return; }
             Vector3 hero, rot;
             if (!LivePosProbe.Read(out hero, out rot)) return;
+            step = "map mode";
             object dq = GameApi.Invoke(null, GameApi.Find("guidmap"), "get_GetDQMapMode");
             int dqi = Convert.ToInt32(dq);
             int mapNo = GameApi.MapNo();
             bool fieldish = dqi == 0 || dqi == 3;
             object world = fieldish ? GameApi.Invoke(null, GameApi.Find("dq_fieldmap"), "GetFieldActiveWorldID") : (object)0;
+            step = "minimap";
             object map = MiniMapNow();
+            step = "marker list";
             IList markers = MarkersHere(map, mapNo, dq, world);
             if (markers == null) return;
             if (fieldish && Convert.ToInt32(world) != 15 && map != null && interiorM != null && Convert.ToInt32(interiorM.Invoke(null, new[] { map })) != 0) { spots.Clear(); return; }
+            step = "treasure records";
             object treasures = GameApi.Invoke(null, GameApi.Find("ScriptFunc"), "GetTreasureManager");
             object saveData = GameApi.Invoke(null, GameApi.Find("dq_main"), "get_SaveData");
             object scenario = saveData != null ? GameApi.Invoke(saveData, null, "get_Scenario") : null;
             FieldInfo dngInfo = dngTexField != null ? dngTexField.GetValue(null) as FieldInfo : null;   // MR keeps MiniMap's field here
             string floor = dqi == 1 && dngInfo != null && map != null ? dngInfo.GetValue(map) as string : null;
+            step = "chests";
             var found = new List<Spot>();
             int noTreasure = 0, noPlace = 0;
             foreach (object m in markers)
@@ -142,6 +150,7 @@ namespace DualScreenBridge
                 int flag = Convert.ToInt32(GameApi.GetField(t, null, "save_flag"));
                 bool opened = flag >= 0 && scenario != null && (bool)GameApi.Invoke(scenario, null, "GetTreasureFlag", flag);
                 if (opened && mode != 2) continue;
+                step = "chest place";
                 Vector3 pos = (Vector3)whereM.Invoke(null, new[] { m });
                 Vector2 mu; bool w;
                 if (!MapGeo.MuNow(pos, hero, out mu, out w)) { noPlace++; continue; }
@@ -197,7 +206,17 @@ namespace DualScreenBridge
                 object mr; bool world;
                 Refresh(MrMap.Ready(out mr, out world));
             }
-            catch (Exception e) { if (logs < 20) { logs++; MelonLogger.Msg("map chests: " + e.GetType().Name + ": " + e.Message); } }
+            catch (Exception e)
+            {
+                if (logs < 6)
+                {
+                    logs++;
+                    Exception inner = e is TargetInvocationException && e.InnerException != null ? e.InnerException : e;
+                    string where = (inner.StackTrace ?? "").Replace("\r", "").Replace("\n", " | ");
+                    if (where.Length > 600) where = where.Substring(0, 600);
+                    MelonLogger.Msg("map chests: " + inner.GetType().Name + ": " + inner.Message + " at " + where + " (step " + step + ")");
+                }
+            }
         }
 
         // From our overlay's OnGUI, before the fly-away's own picture (which covers the chests while it is up).
