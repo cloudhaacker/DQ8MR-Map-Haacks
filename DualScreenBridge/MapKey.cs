@@ -340,6 +340,7 @@ namespace DualScreenBridge
                     MelonLogger.Msg(string.Format("map key: the map is up {0:0.00} s after the press (normal zoom {1:0.00}, meeting at {2:0.00})", Time.unscaledTime - openStamp, z0, zs));
                 }
                 readyFrames++;
+                if (readyFrames == 2 && !groundFromMemory) HideArrow(MrMap.Cursor(mr, world));
                 if (readyFrames == 3 && !groundFromMemory)
                 {
                     // One frame of a wide view (the whole town or cave picture; the field at its normal zoom) under our picture,
@@ -350,7 +351,7 @@ namespace DualScreenBridge
                     target = haveShown ? shown : Guess();
                     goto Eased;
                 }
-                if (readyFrames == 4 && !groundFromMemory) BuildBackdrop(mr, wideView);
+                if (readyFrames == 4 && !groundFromMemory) { BuildBackdrop(mr, wideView); ShowArrow(); }
                 MrMap.Drive(mr, zs, MarkerXY(mr, world));
                 if (MrMap.Read(mr, world, geo.HeroMu, out v, out upm))
                 {
@@ -457,6 +458,35 @@ namespace DualScreenBridge
             if (!geo.World) return true;
             Vector2 d = geo.HeroMu - pic.View.C;
             return Mathf.Abs(d.x) < pic.View.HalfW * 0.5f && Mathf.Abs(d.y) < pic.View.HalfH * 0.5f;
+        }
+
+        // 0.10.6: the hero's arrow is hidden on Masterpiece Reborn's map for the two frames around the painted-map photo, so the
+        // saved picture is the map alone (our view covers MR's map then, so the arrow never visibly blinks).
+        private static readonly System.Collections.Generic.List<Behaviour> arrowOff = new System.Collections.Generic.List<Behaviour>();
+        private static readonly System.Collections.Generic.List<Renderer> arrowROff = new System.Collections.Generic.List<Renderer>();
+
+        private static void HideArrow(Transform mark)
+        {
+            ShowArrow();
+            if (mark == null) return;
+            try
+            {
+                foreach (Renderer r in mark.GetComponentsInChildren<Renderer>(false)) if (r.enabled) { r.enabled = false; arrowROff.Add(r); }
+                foreach (Behaviour b in mark.GetComponentsInChildren<Behaviour>(false))
+                {
+                    for (Type t = b.GetType(); t != null; t = t.BaseType)
+                        if (t.Name == "UIWidget") { if (b.enabled) { b.enabled = false; arrowOff.Add(b); } break; }
+                }
+            }
+            catch (Exception) { }
+        }
+
+        private static void ShowArrow()
+        {
+            foreach (Behaviour b in arrowOff) if (b != null) b.enabled = true;
+            foreach (Renderer r in arrowROff) if (r != null) r.enabled = true;
+            arrowOff.Clear();
+            arrowROff.Clear();
         }
 
         private static void BuildBackdrop(object mr, MapView v)
@@ -1012,6 +1042,7 @@ namespace DualScreenBridge
 
         private static void EndFlight()
         {
+            ShowArrow();
             if (backdropGo != null) backdropGo.SetActive(false);   // kept for the closing flight; replaced at the next opening
             alpha = 0f;
             if (flyGo != null) { UnityEngine.Object.Destroy(flyGo); flyGo = null; flyCam = null; }

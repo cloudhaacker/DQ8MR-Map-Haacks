@@ -105,7 +105,8 @@ namespace DualScreenBridge
         // written on a worker thread so the flight never waits. On arriving in a place its saved picture is read in the
         // background, so the painted map is ready before the first press, even after a restart.
         public static bool SaveEnabled;
-        private const uint Magic = 0x4D484650;   // "PFHM"
+        private const uint Magic = 0x3248464D;   // "MFH2" (0.10.6: pictures without the hero's arrow)
+        private const uint OldMagic = 0x4D484650; // "PFHM": 0.9.1-0.10.5 pictures, which have the arrow painted in
         private static readonly Queue<KeyValuePair<string, byte[]>> loadedRaw = new Queue<KeyValuePair<string, byte[]>>();
         private static readonly HashSet<string> loading = new HashSet<string>(), missing = new HashSet<string>();
 
@@ -217,7 +218,16 @@ namespace DualScreenBridge
                 using (var ms = new MemoryStream(all))
                 using (var br = new BinaryReader(ms))
                 {
-                    if (br.ReadUInt32() != Magic) return;
+                    uint magic = br.ReadUInt32();
+                    if (magic == OldMagic)
+                    {
+                        br.Close();
+                        try { File.Delete(PicturePath(key)); } catch (Exception) { }
+                        missing.Add(key);
+                        MelonLogger.Msg("map key: old picture for " + key + " (with the hero's arrow) dropped; the next map press there saves a clean one");
+                        return;
+                    }
+                    if (magic != Magic) return;
                     int w = br.ReadInt32(), h = br.ReadInt32();
                     if (w < Screen.width * 0.75f)
                     {
