@@ -687,12 +687,22 @@ namespace DualScreenBridge
             catch (Exception) { return ""; }
         }
 
+        // The game's own water code (0.10.4, from the Waterfall Cave census): area code + "w" + number, as in d01w01, d01w06,
+        // d01w11, e01w01, on the material or its texture; and the water effect shaders (Reflection paints the water's blue
+        // sheen onto the walls, Ripple the rings on the surface).
+        private static readonly System.Text.RegularExpressions.Regex WaterCode =
+            new System.Text.RegularExpressions.Regex(@"(^|[^a-z0-9])[a-z]\d\dw\d\d", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        private static readonly string[] WaterShaderWords = { "reflection", "ripple" };
+
         private static bool IsWater(Material m)
         {
             if (m == null) return false;
-            string all = ((m.shader != null ? m.shader.name : "") + " " + m.name + " " + TexName(m)).ToLowerInvariant();
+            string shader = m.shader != null ? m.shader.name : "";
+            string all = (shader + " " + m.name + " " + TexName(m)).ToLowerInvariant();
             foreach (string w in WaterWords) if (all.Contains(w)) return true;
-            return false;
+            string sh = shader.ToLowerInvariant();
+            foreach (string w in WaterShaderWords) if (sh.Contains(w)) return true;
+            return WaterCode.IsMatch(m.name) || WaterCode.IsMatch(TexName(m));
         }
 
         private static void FindWaters()
