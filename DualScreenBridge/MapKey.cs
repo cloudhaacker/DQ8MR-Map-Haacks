@@ -69,6 +69,11 @@ namespace DualScreenBridge
                 feel.Value = 2;
                 MelonPreferences.Save();
             }
+            savePicsPref = cat.CreateEntry("SaveMapPictures", false, null, "Keep each place's painted map on disk (about 1-2 MB per place, up to a few hundred MB for the whole game) so the fly-away is ready from the first press, even after a restart. Off by default", false, false, null);
+            clearSavedPref = cat.CreateEntry("ClearSavedMaps", false, null, "Set to true to delete everything the fly-away saved (pictures and remembered views) at the next start; it turns itself back off", false, false, null);
+            if (clearSavedPref.Value) { PlaceMemory.ClearSaved(); clearSavedPref.Value = false; MelonPreferences.Save(); }
+            PlaceMemory.SaveEnabled = savePicsPref.Value;
+            if (PlaceMemory.SaveEnabled) MelonLogger.Msg(string.Format("map key: saving painted maps is on ({0:0.0} MB saved so far)", PlaceMemory.SavedMegabytes()));
             PatchHideShow();
             PatchClose();
             MelonLogger.Msg("map key: " + keyPref.Value + " / " + buttonPref.Value + (flyPref.Value ? ", fly-away on" : ", fly-away off"));
@@ -119,6 +124,8 @@ namespace DualScreenBridge
             switch (state)
             {
                 case State.Idle:
+                    PlaceMemory.Pump();
+                    WatchArrival(now);
                     if (Pressed() && CanOpen()) Begin();
                     break;
 
@@ -242,7 +249,26 @@ namespace DualScreenBridge
             }
         }
 
-        private static float openStamp;
+        private static float openStamp, arrivalCheck;
+        private static string arrivalKey;
+
+        // Arriving in a place (or a new part of the field): read its saved painted map in the background, so it is ready
+        // before the first press. Checked twice a second while the hero can walk.
+        private static void WatchArrival(float now)
+        {
+            if (!PlaceMemory.SaveEnabled || now < arrivalCheck) return;
+            arrivalCheck = now + 0.5f;
+            try
+            {
+                string detail;
+                if (!GameApi.PlayerFree(out detail) || GameApi.InBattle()) return;
+                string key = MapGeo.PictureKeyNow();
+                if (key == null || key == arrivalKey) return;
+                arrivalKey = key;
+                PlaceMemory.Preload(key);
+            }
+            catch (Exception) { }
+        }
         private static bool closing;
 
         // Only while the hero could walk: not in a fight, a menu, a talk or a cutscene.
@@ -282,7 +308,7 @@ namespace DualScreenBridge
             state = State.Rising;
             groundFromMemory = false;
             knownPlace = PlaceMemory.Get(geo.Key) != null;
-            PlaceMemory.Picture pic = PlaceMemory.GetPicture(geo.Key);
+            PlaceMemory.Picture pic = PlaceMemory.LoadNow(geo.PictureKey);
             if (pic != null && PictureCovers(pic))
             {
                 groundFromMemory = LayGround(pic.Tex, pic.View, true);
@@ -455,7 +481,8 @@ namespace DualScreenBridge
                 tex.SetPixels32(px);
                 tex.Apply(false, false);
                 tex.wrapMode = TextureWrapMode.Clamp;
-                PlaceMemory.PutPicture(geo.Key, tex, v);
+                PlaceMemory.PutPicture(geo.PictureKey, tex, v);
+                PlaceMemory.Save(geo.PictureKey, tex, v);
                 LayGround(tex, v, false);
             }
             catch (Exception e) { MelonLogger.Msg("map key: painted ground failed: " + (e.InnerException ?? e).Message); }
@@ -833,6 +860,7 @@ namespace DualScreenBridge
 
         private static readonly Color Parchment = new Color(0.85f, 0.74f, 0.52f, 1f);
         private static MelonPreferences_Entry<float> tintPref, caveFogPref;
+        private static MelonPreferences_Entry<bool> savePicsPref, clearSavedPref;
 
         private static float TintProgress()
         {

@@ -100,6 +100,161 @@ namespace DualScreenBridge
             }
         }
 
+        // ---- Saved pictures (opt-in: SaveMapPictures) -------------------------------------------------------------------------
+        // Each picture is saved at half size, compressed, in UserData/DualScreenBridge/flyaway/<key>.map (about 1-2 MB each),
+        // written on a worker thread so the flight never waits. On arriving in a place its saved picture is read in the
+        // background, so the painted map is ready before the first press, even after a restart.
+        public static bool SaveEnabled;
+        private const uint Magic = 0x4D484650;   // "PFHM"
+        private static readonly Queue<KeyValuePair<string, byte[]>> loadedRaw = new Queue<KeyValuePair<string, byte[]>>();
+        private static readonly HashSet<string> loading = new HashSet<string>(), missing = new HashSet<string>();
+
+        private static string PictureDir()
+        {
+            string dir = Path.Combine(Path.GetDirectoryName(FilePath()), "flyaway");
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+
+        private static string PicturePath(string key) { return Path.Combine(PictureDir(), key + ".map"); }
+
+        public static void Save(string key, Texture2D tex, MapView view)
+        {
+            if (!SaveEnabled || key == null || tex == null) return;
+            try
+            {
+                int w = Mathf.Max(64, tex.width / 2), h = Mathf.Max(64, tex.height / 2);
+                RenderTexture rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32);
+                Graphics.Blit(tex, rt);
+                RenderTexture was = RenderTexture.active;
+                RenderTexture.active = rt;
+                var small = new Texture2D(w, h, TextureFormat.RGBA32, false);
+                small.ReadPixels(new Rect(0, 0, w, h), 0, 0, false);
+                RenderTexture.active = was;
+                RenderTexture.ReleaseTemporary(rt);
+                byte[] raw = small.GetRawTextureData();
+                UnityEngine.Object.Destroy(small);
+                string path = PicturePath(key);
+                missing.Remove(key);
+                System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try
+                    {
+                        string tmp = path + ".tmp";
+                        using (var fs = File.Create(tmp))
+                        using (var bw = new BinaryWriter(fs))
+                        {
+                            bw.Write(Magic); bw.Write(w); bw.Write(h);
+                            bw.Write(view.C.x); bw.Write(view.C.y); bw.Write(view.HalfW); bw.Write(view.HalfH); bw.Write(view.G);
+                            using (var gz = new System.IO.Compression.GZipStream(fs, System.IO.Compression.CompressionMode.Compress, true))
+                                gz.Write(raw, 0, raw.Length);
+                        }
+                        if (File.Exists(path)) File.Delete(path);
+                        File.Move(tmp, path);
+                    }
+                    catch (Exception) { }
+                });
+                MelonLogger.Msg("map key: saving the painted map for " + key);
+            }
+            catch (Exception e) { MelonLogger.Msg("map key: could not save the painted map: " + e.Message); }
+        }
+
+        // Starts reading a saved picture in the background (arriving in a place); Pump hands it over on the main thread.
+        public static void Preload(string key)
+        {
+            if (!SaveEnabled || key == null || pictures.ContainsKey(key) || loading.Contains(key) || missing.Contains(key)) return;
+            string path = PicturePath(key);
+            if (!File.Exists(path)) { missing.Add(key); return; }
+            loading.Add(key);
+            System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+            {
+                byte[] all = null;
+                try { all = File.ReadAllBytes(path); } catch (Exception) { }
+                lock (loadedRaw) loadedRaw.Enqueue(new KeyValuePair<string, byte[]>(key, all));
+            });
+        }
+
+        // Reads a saved picture now (a press before the background read finished).
+        public static Picture LoadNow(string key)
+        {
+            Picture p = GetPicture(key);
+            if (p != null || !SaveEnabled || key == null || missing.Contains(key)) return p;
+            string path = PicturePath(key);
+            if (!File.Exists(path)) { missing.Add(key); return null; }
+            try { Unpack(key, File.ReadAllBytes(path)); } catch (Exception) { }
+            return GetPicture(key);
+        }
+
+        public static void Pump()
+        {
+            KeyValuePair<string, byte[]> item;
+            while (true)
+            {
+                lock (loadedRaw) { if (loadedRaw.Count == 0) return; item = loadedRaw.Dequeue(); }
+                loading.Remove(item.Key);
+                if (item.Value != null && !pictures.ContainsKey(item.Key)) Unpack(item.Key, item.Value);
+            }
+        }
+
+        private static void Unpack(string key, byte[] all)
+        {
+            try
+            {
+                using (var ms = new MemoryStream(all))
+                using (var br = new BinaryReader(ms))
+                {
+                    if (br.ReadUInt32() != Magic) return;
+                    int w = br.ReadInt32(), h = br.ReadInt32();
+                    var view = new MapView { C = new Vector2(br.ReadSingle(), br.ReadSingle()), HalfW = br.ReadSingle(), HalfH = br.ReadSingle(), G = br.ReadSingle() };
+                    byte[] raw = new byte[w * h * 4];
+                    using (var gz = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionMode.Decompress))
+                    {
+                        int read = 0;
+                        while (read < raw.Length) { int n = gz.Read(raw, read, raw.Length - read); if (n <= 0) break; read += n; }
+                    }
+                    var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+                    tex.LoadRawTextureData(raw);
+                    tex.Apply(false, false);
+                    tex.wrapMode = TextureWrapMode.Clamp;
+                    PutPicture(key, tex, view);
+                    MelonLogger.Msg("map key: painted map for " + key + " ready from disk");
+                }
+            }
+            catch (Exception e) { MelonLogger.Msg("map key: saved painted map for " + key + " unreadable: " + e.Message); }
+        }
+
+        // Deletes everything saved (pictures and remembered views).
+        public static void ClearSaved()
+        {
+            try
+            {
+                string dir = Path.Combine(Path.GetDirectoryName(FilePath()), "flyaway");
+                long bytes = 0; int files = 0;
+                if (Directory.Exists(dir))
+                {
+                    foreach (string f in Directory.GetFiles(dir)) { bytes += new FileInfo(f).Length; files++; File.Delete(f); }
+                }
+                if (File.Exists(FilePath())) File.Delete(FilePath());
+                memos.Clear(); missing.Clear();
+                MelonLogger.Msg(string.Format("map key: cleared the fly-away's saved data ({0} pictures, {1:0.0} MB)", files, bytes / 1048576f));
+            }
+            catch (Exception e) { MelonLogger.Msg("map key: could not clear the saved data: " + e.Message); }
+        }
+
+        // Space the saved pictures take now.
+        public static float SavedMegabytes()
+        {
+            try
+            {
+                string dir = Path.Combine(Path.GetDirectoryName(FilePath()), "flyaway");
+                if (!Directory.Exists(dir)) return 0f;
+                long b = 0;
+                foreach (string f in Directory.GetFiles(dir)) b += new FileInfo(f).Length;
+                return b / 1048576f;
+            }
+            catch (Exception) { return 0f; }
+        }
+
         public static bool Holds(Texture2D tex)
         {
             foreach (var kv in pictures) if (kv.Value.Tex == tex) return true;

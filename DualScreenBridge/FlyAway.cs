@@ -155,6 +155,39 @@ namespace DualScreenBridge
             return null;
         }
 
+        // The place key of where the hero stands now, without logging (for reading saved pictures on arrival); the field gives
+        // its picture key for the hero's area. Null where there is no map.
+        public static string PictureKeyNow()
+        {
+            Vector3 pos, rot;
+            if (!LivePosProbe.Read(out pos, out rot)) return null;
+            if (GameApi.MapNo() == FieldMap) return FieldCell(FieldMu(pos));
+            Type gm = GameApi.Find("guidmap");
+            int mode = Convert.ToInt32(GameApi.Invoke(null, gm, "get_GetDQMapMode"));
+            if (mode == 2)
+            {
+                object info = GameApi.Invoke(null, gm, "get_GetTownMapInfo");
+                if (info == null || Convert.ToInt32(GameApi.GetField(info, null, "Interior")) != 0) return null;
+                return "town" + GameApi.MapNo();
+            }
+            if (mode == 1)
+            {
+                object info = GameApi.Invoke(null, gm, "GetNowActiveDngBaseInfo", pos);
+                if (info == null) return null;
+                float[] off = (float[])GameApi.GetField(info, null, "center_offset");
+                return string.Format(System.Globalization.CultureInfo.InvariantCulture, "dungeon{0}_{1:0}_{2:0}", GameApi.MapNo(), off[0], off[1]);
+            }
+            return null;
+        }
+
+        // Field pictures are kept per 250-map-unit square of the field (each covers about 1500 across).
+        public static string FieldCell(Vector2 mu)
+        {
+            return string.Format(System.Globalization.CultureInfo.InvariantCulture, "field_{0}_{1}", Mathf.RoundToInt(mu.x / 250f), Mathf.RoundToInt(mu.y / 250f));
+        }
+
+        public string PictureKey { get { return World ? FieldCell(HeroMu) : Key; } }
+
         private static Vector2 FieldMu(Vector3 p)
         {
             return new Vector2((p.x + 58000f) / 16000f * 512f, -(p.z + 42000f) / 16000f * 448f);
