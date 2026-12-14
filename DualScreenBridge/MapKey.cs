@@ -667,8 +667,9 @@ namespace DualScreenBridge
 
         // Caves (0.10.1): the game's map shows only the floors you can walk on, so waterfalls, pools and their spray make
         // shapes that don't match it. In dungeons, water is left out of our picture once the flight is under way (it pops
-        // off behind the parchment veil, like the sky). Found by name: shader, material or object containing water words,
-        // and see-through surfaces (render queue 2900+), which in a cave are water, mist and light shafts, not walls.
+        // off behind the parchment veil, like the sky). Found by name only: shader, material or object containing water words
+        // (0.10.2: the render-queue rule is gone; this game draws walls, floors and characters at queues 11000-15000, so it
+        // hid the whole cave). Waterfall Cave: shader Anim_d/d01_Waterfall_bf01_12__a1_n1, 6 pieces.
         private static readonly System.Collections.Generic.List<Renderer> waters = new System.Collections.Generic.List<Renderer>();
         private static readonly string[] WaterWords = { "water", "wtr", "fall", "taki", "mizu", "river", "kawa", "wave", "splash", "spray", "foam", "flow", "mist", "suimen", "pool" };
         private static readonly System.Collections.Generic.HashSet<string> censused = new System.Collections.Generic.HashSet<string>();
@@ -694,7 +695,6 @@ namespace DualScreenBridge
                 bool water = false;
                 foreach (string w in WaterWords)
                     if (sh.Contains(w) || mat.Contains(w) || n.Contains(w) || parent.Contains(w)) { water = true; break; }
-                if (!water && m != null && m.renderQueue >= 2900 && !(r is ParticleSystemRenderer)) water = true;
                 if (!water) continue;
                 waters.Add(r);
                 string label = r.name + " (" + shName + ", q" + (m != null ? m.renderQueue : 0) + ")";
