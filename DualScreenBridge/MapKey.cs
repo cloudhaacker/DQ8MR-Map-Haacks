@@ -81,6 +81,7 @@ namespace DualScreenBridge
                 MelonPreferences.Save();
             }
             savePicsPref = cat.CreateEntry("SaveMapPictures", false, null, "Keep each place's painted map on disk (about 1-2 MB per place, up to a few hundred MB for the whole game) so the fly-away is ready from the first press, even after a restart. Off by default", false, false, null);
+            viewZoomPref = cat.CreateEntry("ViewSwitchZoom", 2.5f, null, "Switching between the town/dungeon map and the World view (A) zooms out or in by this much while the old view fades (1 = plain switch)", false, false, null);
             chestsPref = cat.CreateEntry("MapChests", 2, null, "Chests on the full-width map: 0 off, 1 unopened only, 2 all (opened ones grey). Separate from Masterpiece Reborn's minimap chests", false, false, null);
             clearSavedPref = cat.CreateEntry("ClearSavedMaps", false, null, "Set to true to delete everything the fly-away saved (pictures and remembered views) at the next start; it turns itself back off", false, false, null);
             if (clearSavedPref.Value) { PlaceMemory.ClearSaved(); clearSavedPref.Value = false; MelonPreferences.Save(); }
@@ -213,8 +214,10 @@ namespace DualScreenBridge
                     break;
 
                 case State.Open:
+                    if (switching) TickSwitch(dt);
                     if (!BridgeMod.RealMapOpen)
                     {
+                        switching = false; snapOn = false;
                         // Closed some way we did not catch: show where the map met the camera at once and come down from there.
                         if (flyPref.Value && haveLastMeet && MakeCamera()) { cur = lastMeet; alpha = 1f; StartFall(true); }
                         else state = State.Idle;
@@ -226,10 +229,18 @@ namespace DualScreenBridge
                 case State.Gathering:
                 {
                     object mr; bool world;
-                    if (!MrMap.Ready(out mr, out world)) { alpha = 1f; lastMeet = cur; CloseGameMap(); StartFall(true); break; }
-                    k = Mathf.Min(1f, k + dt / ZoomTime(gatherZ, zs));
+                    if (!MrMap.Ready(out mr, out world)) { snapOn = false; alpha = 1f; lastMeet = cur; CloseGameMap(); StartFall(true); break; }
+                    k = Mathf.Min(1f, k + dt / (ZoomTime(gatherZ, zs) * gatherPace));
                     float e = Ease(k);
-                    MrMap.Drive(mr, Mathf.Exp(Mathf.Lerp(Mathf.Log(gatherZ), Mathf.Log(zs), e)), Vector2.Lerp(gatherC, MarkerXY(mr, world), e));
+                    float gz = Mathf.Exp(Mathf.Lerp(Mathf.Log(gatherZ), Mathf.Log(zs), e));
+                    MrMap.Drive(mr, gz, Vector2.Lerp(gatherC, MarkerXY(mr, world), e));
+                    if (snapOn)
+                    {
+                        // Closing from the World view: the World picture grows and fades as the town map closes in.
+                        snapScale = gz / Mathf.Max(0.01f, gatherZ);
+                        snapAlpha = 1f - Ease(k / 0.45f);
+                        if (snapAlpha <= 0f) snapOn = false;
+                    }
                     MapView v; float upm;
                     fillMr = mr;
                     if (MrMap.Read(mr, world, geo.HeroMu, out v, out upm)) Show(geo.Meet(v)); else Show(cur);
@@ -237,7 +248,7 @@ namespace DualScreenBridge
                     alpha = Ease((k - 0.2f) / 0.8f);
                     if (k >= 1f)
                     {
-                        alpha = 1f; lastMeet = cur; haveLastMeet = true;
+                        alpha = 1f; lastMeet = cur; haveLastMeet = true; snapOn = false;
                         CloseGameMap(); StartFall(true);
                     }
                     break;
@@ -957,6 +968,9 @@ namespace DualScreenBridge
         {
             if (!flyPref.Value || geo == null || !MakeCamera()) { CloseGameMap(); return; }
             object mr; bool world;
+            gatherPace = 1f;
+            if (switching) { switching = false; snapOn = false; }
+            if (MrMap.Ready(out mr, out world) && world != geo.World) BackFromOtherView(mr, world);
             if (MrMap.Ready(out mr, out world) && world == geo.World)
             {
                 FieldBackOn();
@@ -1077,7 +1091,7 @@ namespace DualScreenBridge
         }
 
         private static readonly Color Parchment = new Color(0.85f, 0.74f, 0.52f, 1f);
-        internal static MelonPreferences_Entry<float> tintPref, caveFogPref;
+        internal static MelonPreferences_Entry<float> tintPref, caveFogPref, viewZoomPref;
         internal static MelonPreferences_Entry<bool> savePicsPref, clearSavedPref;
         internal static MelonPreferences_Entry<int> chestsPref;
 
@@ -1101,6 +1115,7 @@ namespace DualScreenBridge
         {
             GUI.depth = -2000;
             try { MapChests.Draw(); } catch (Exception) { }
+            try { DrawSnapshot(); } catch (Exception) { }
             if (flyRt == null || flyGo == null || alpha <= 0f || Event.current.type != EventType.Repaint) return;
             GUI.color = new Color(1f, 1f, 1f, Mathf.Clamp01(alpha));
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), flyRt, ScaleMode.StretchToFill, false);
@@ -1116,6 +1131,134 @@ namespace DualScreenBridge
                 GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture, ScaleMode.StretchToFill, true);
             }
             GUI.color = Color.white;
+        }
+
+        // 0.11.0: the switch between the town/dungeon map and the World view (MR's A, MapUi.SelectView), and closing from the
+        // World view. MR's switch is a hard cut. At the switch we copy MR's last picture of the old view (snapRt) with the spot
+        // of the hero's arrow on it; the new view starts ViewSwitchZoom closer (town -> World) or further out (World -> town)
+        // and pulls to its normal zoom over the opening zoom's time, while the old picture, pinned on the arrow, shrinks or
+        // grows with it and fades out on top. So town -> World reads as one zoom out and World -> town as one zoom in.
+        // Closing from the World view: the same snapshot, MR is switched back to the town view underneath, and the usual
+        // closing zoom runs from there, a little faster (gatherPace), with the World picture growing and fading at its start.
+        private static RenderTexture snapRt;
+        private static Vector2 snapAnchor;           // the arrow on the snapshot, viewport units (0..1, y up)
+        private static Rect snapUv = new Rect(0f, 0f, 1f, 1f);   // the artwork's part of the snapshot (no black margins)
+        private static bool snapOn, switching, switchPending, switchTo, switchOwn;
+        private static float snapScale = 1f, snapAlpha, swK, swFrom, swTo, swTime, gatherPace = 1f;
+
+        private static float SwitchZoom() { return viewZoomPref != null ? Mathf.Clamp(viewZoomPref.Value, 1f, 6f) : 2.5f; }
+
+        private static bool TakeSnapshot(object mr, bool world)
+        {
+            Texture tex = MrMap.Picture(mr);
+            Camera cam = MrMap.Cam(mr);
+            Transform mark = MrMap.Cursor(mr, world);
+            if (tex == null || cam == null || mark == null) return false;
+            if (snapRt == null || snapRt.width != tex.width || snapRt.height != tex.height)
+            {
+                if (snapRt != null) { snapRt.Release(); UnityEngine.Object.Destroy(snapRt); }
+                snapRt = new RenderTexture(tex.width, tex.height, 0, RenderTextureFormat.ARGB32);
+                snapRt.Create();
+            }
+            Graphics.Blit(tex, snapRt);
+            Vector3 p = cam.WorldToViewportPoint(mark.position);
+            snapAnchor = new Vector2(p.x, p.y);
+            Bounds b = MrMap.ArtBounds(mr);
+            Vector3 a0 = cam.WorldToViewportPoint(new Vector3(b.min.x, b.min.y, mark.position.z));
+            Vector3 a1 = cam.WorldToViewportPoint(new Vector3(b.max.x, b.max.y, mark.position.z));
+            float x0 = Mathf.Clamp01(Mathf.Min(a0.x, a1.x)), x1 = Mathf.Clamp01(Mathf.Max(a0.x, a1.x));
+            float y0 = Mathf.Clamp01(Mathf.Min(a0.y, a1.y)), y1 = Mathf.Clamp01(Mathf.Max(a0.y, a1.y));
+            snapUv = x1 - x0 > 0.05f && y1 - y0 > 0.05f ? Rect.MinMaxRect(x0, y0, x1, y1) : new Rect(0f, 0f, 1f, 1f);
+            snapScale = 1f; snapAlpha = 1f;
+            return true;
+        }
+
+        private static void BeforeSelectView(object __instance, object[] __args)
+        {
+            switchPending = false;
+            if (switchOwn || state != State.Open || SwitchZoom() <= 1.001f) return;
+            try
+            {
+                bool to = (bool)__args[0];
+                object mr; bool world;
+                if (!MrMap.Ready(out mr, out world) || !ReferenceEquals(mr, __instance) || to == world) return;
+                if (switching) { switching = false; snapOn = false; }
+                if (TakeSnapshot(mr, world)) { switchPending = true; switchTo = to; }
+            }
+            catch (Exception e) { MelonLogger.Msg("map key: view switch snapshot failed: " + (e.InnerException ?? e).Message); }
+        }
+
+        private static void AfterSelectView()
+        {
+            if (!switchPending) return;
+            switchPending = false;
+            try
+            {
+                object mr; bool world;
+                if (!MrMap.Ready(out mr, out world) || world != switchTo) return;
+                float zN = MrMap.Zoom(mr), r = SwitchZoom();
+                swFrom = world ? Mathf.Min(12f, zN * r) : Mathf.Max(0.5f, zN / r);
+                swTo = zN;
+                swTime = ZoomTime(swFrom, swTo);
+                swK = 0f;
+                MrMap.Drive(mr, swFrom, MarkerXY(mr, world));
+                snapOn = true; switching = true;
+                MelonLogger.Msg(string.Format("map key: {0} view, zooming {1:0.00} -> {2:0.00} over {3:0.00} s while the {4} view fades", world ? "World" : "area", swFrom, swTo, swTime, world ? "area" : "World"));
+            }
+            catch (Exception e) { switching = false; snapOn = false; MelonLogger.Msg("map key: view switch failed: " + (e.InnerException ?? e).Message); }
+        }
+
+        private static void TickSwitch(float dt)
+        {
+            object mr; bool world;
+            if (!MrMap.Ready(out mr, out world) || world != switchTo) { switching = false; snapOn = false; return; }
+            swK = Mathf.Min(1f, swK + dt / Mathf.Max(0.05f, swTime));
+            float z = Mathf.Exp(Mathf.Lerp(Mathf.Log(swFrom), Mathf.Log(swTo), Ease(swK)));
+            MrMap.Drive(mr, z, MarkerXY(mr, world));
+            snapScale = z / Mathf.Max(0.01f, swFrom);
+            snapAlpha = 1f - Ease(swK / 0.7f);
+            if (swK >= 1f) { MrMap.Drive(mr, swTo, MarkerXY(mr, world)); switching = false; snapOn = false; }
+        }
+
+        // Closing while MR shows the other view (the World view in a town or cave): back to this place's view under a snapshot.
+        private static void BackFromOtherView(object mr, bool world)
+        {
+            try
+            {
+                if (!TakeSnapshot(mr, world)) return;
+                switchOwn = true;
+                try { MrMap.SelectView(mr, geo.World); } finally { switchOwn = false; }
+                object mr2; bool w2;
+                if (!MrMap.Ready(out mr2, out w2) || w2 != geo.World) { snapOn = false; return; }
+                float zN = MrMap.Zoom(mr2);
+                MrMap.Drive(mr2, geo.World ? Mathf.Min(12f, zN * SwitchZoom()) : Mathf.Max(0.5f, zN / SwitchZoom()), MarkerXY(mr2, w2));
+                snapOn = SwitchZoom() > 1.001f;
+                gatherPace = 0.8f;
+                MelonLogger.Msg("map key: closing from the " + (world ? "World" : "area") + " view: back to this place's map first");
+            }
+            catch (Exception e) { snapOn = false; MelonLogger.Msg("map key: could not switch back before closing: " + (e.InnerException ?? e).Message); }
+        }
+
+        // The snapshot, pinned on the hero's arrow, over MR's picture (under the fly-away's 3D view).
+        private static void DrawSnapshot()
+        {
+            if (!snapOn || snapRt == null || snapAlpha <= 0f || Event.current.type != EventType.Repaint) return;
+            object mr; bool world;
+            if (!MrMap.Ready(out mr, out world)) return;
+            Camera cam = MrMap.Cam(mr);
+            Transform mark = MrMap.Cursor(mr, world);
+            if (cam == null || mark == null) return;
+            Vector3 p = cam.WorldToViewportPoint(mark.position);
+            float W = Screen.width, picH = Screen.height * Mathf.Clamp01(MrMap.PictureShare(mr)), s = snapScale;
+            float ax = p.x * W, ay = (1f - p.y) * picH;
+            float ox = snapAnchor.x * W * s, oy = (1f - snapAnchor.y) * picH * s;
+            GUI.BeginGroup(new Rect(0f, 0f, W, picH));
+            GUI.color = new Color(1f, 1f, 1f, Mathf.Clamp01(snapAlpha));
+            Rect r = new Rect(ax - ox, ay - oy, W * s, picH * s);
+            Rect dest = new Rect(r.x + snapUv.xMin * r.width, r.y + (1f - snapUv.yMax) * r.height, snapUv.width * r.width, snapUv.height * r.height);
+            GUI.DrawTextureWithTexCoords(dest, snapRt, snapUv, false);
+            GUI.color = Color.white;
+            GUI.EndGroup();
         }
 
         // The map's own close (its button, B) runs our closing first, then the close.
@@ -1137,6 +1280,11 @@ namespace DualScreenBridge
                 Type mrType = GameApi.Find("DQ8MR.Mods.Toolkit.MapUi");
                 MethodInfo mrClose = mrType != null ? mrType.GetMethod("Close", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, Type.EmptyTypes, null) : null;
                 if (mrClose != null) harmony.Patch(mrClose, new HarmonyLib.HarmonyMethod(typeof(MapKey).GetMethod("BeforeMrClose", BindingFlags.Static | BindingFlags.NonPublic)));
+                MethodInfo select = mrType != null ? mrType.GetMethod("SelectView", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) : null;
+                if (select != null)
+                    harmony.Patch(select, new HarmonyLib.HarmonyMethod(typeof(MapKey).GetMethod("BeforeSelectView", BindingFlags.Static | BindingFlags.NonPublic)),
+                        new HarmonyLib.HarmonyMethod(typeof(MapKey).GetMethod("AfterSelectView", BindingFlags.Static | BindingFlags.NonPublic)));
+                else MelonLogger.Msg("map key: Masterpiece Reborn's view switch not found; the town/World switch stays a plain cut");
                 MethodInfo off = guiMap.GetMethod("FieldOff", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
                 if (off != null) harmony.Patch(off, new HarmonyLib.HarmonyMethod(typeof(MapKey).GetMethod("HoldFieldOff", BindingFlags.Static | BindingFlags.NonPublic)));
             }

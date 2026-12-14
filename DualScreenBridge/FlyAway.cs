@@ -412,6 +412,17 @@ namespace DualScreenBridge
         }
 
         public static Texture Picture(object mr) { return F(mr, "_texture") as Texture; }
+        public static Camera Cam(object mr) { return F(mr, "_camera") as Camera; }
+        public static Bounds ArtBounds(object mr) { return (Bounds)F(mr, "_bounds"); }
+
+        // MR's own switch between the town/dungeon view and the World view (what its A button calls).
+        public static bool SelectView(object mr, bool world)
+        {
+            MethodInfo m = type != null ? type.GetMethod("SelectView", All) : null;
+            if (m == null) return false;
+            m.Invoke(mr, new object[] { world });
+            return true;
+        }
         public static float PictureShare(object mr) { return (int)F(mr, "_height") / (float)Mathf.Max(1, Screen.height); }
 
         public static float Zoom(object mr) { return (float)F(mr, "_zoom"); }
