@@ -76,6 +76,7 @@ namespace DualScreenBridge
             if (PlaceMemory.SaveEnabled) MelonLogger.Msg(string.Format("map key: saving painted maps is on ({0:0.0} MB saved so far)", PlaceMemory.SavedMegabytes()));
             PatchHideShow();
             PatchClose();
+            EnsureOverlay();   // also draws the chests on the map when the fly-away is off
             MelonLogger.Msg("map key: " + keyPref.Value + " / " + buttonPref.Value + (flyPref.Value ? ", fly-away on" : ", fly-away off"));
         }
 
@@ -119,6 +120,7 @@ namespace DualScreenBridge
         public static void Update()
         {
             Pad.Update();
+            MapChests.Tick();
             float dt = Time.unscaledDeltaTime, fly = Mathf.Max(0.1f, secondsPref.Value);
             float now = Time.unscaledTime;
             switch (state)
@@ -1076,9 +1078,16 @@ namespace DualScreenBridge
             }
         }
 
+        // Chests show on the map itself only: never while the camera flies up to it or back down (the preview).
+        internal static bool ChestsAllowed()
+        {
+            return state != State.Rising && state != State.Meeting && state != State.Falling;
+        }
+
         public static void DrawOverlay()
         {
             GUI.depth = -2000;
+            try { MapChests.Draw(); } catch (Exception) { }
             if (flyRt == null || flyGo == null || alpha <= 0f || Event.current.type != EventType.Repaint) return;
             GUI.color = new Color(1f, 1f, 1f, Mathf.Clamp01(alpha));
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), flyRt, ScaleMode.StretchToFill, false);

@@ -155,6 +155,49 @@ namespace DualScreenBridge
             return null;
         }
 
+        // 0.10.7: a game-space point (the hero, a chest) on the map of the place the hero is in now, with the same sums as the
+        // hero's own spot; world = the place uses MR's world view (the field). False indoors or where there is no map.
+        public static bool MuNow(Vector3 game, Vector3 heroGame, out Vector2 mu, out bool world)
+        {
+            mu = Vector2.zero; world = false;
+            if (GameApi.MapNo() == FieldMap) { world = true; mu = FieldMu(game); return true; }
+            Type gm = GameApi.Find("guidmap");
+            int mode = Convert.ToInt32(GameApi.Invoke(null, gm, "get_GetDQMapMode"));
+            if (mode == 2)
+            {
+                object info = GameApi.Invoke(null, gm, "get_GetTownMapInfo");
+                if (info == null || Convert.ToInt32(GameApi.GetField(info, null, "Interior")) != 0) return false;
+                Vector3 cp = (Vector3)GameApi.GetField(info, null, "TownCamPos"), cr = (Vector3)GameApi.GetField(info, null, "TownCamRef");
+                if (conv == null)
+                {
+                    GameObject go = new GameObject("MapHaacksTownConv");
+                    UnityEngine.Object.DontDestroyOnLoad(go);
+                    conv = go.AddComponent<Camera>();
+                    conv.enabled = false;
+                }
+                conv.fieldOfView = Convert.ToSingle(GameApi.GetField(info, null, "TownDebugFov"));
+                conv.nearClipPlane = 1f; conv.farClipPlane = 5000f; conv.aspect = 4f / 3f;
+                conv.transform.position = cp * 20f;
+                conv.transform.LookAt(cr * 20f);
+                Vector3 v = conv.WorldToViewportPoint(game);
+                if (v.z <= 0f) return false;
+                mu = new Vector2(-(v.x - 0.5f) * ArtW, (v.y - 0.5f) * ArtH + ArtLift);
+                return true;
+            }
+            if (mode == 1)
+            {
+                // The floor the hero is on; a chest on another floor of the same map does not belong on this picture.
+                object info = GameApi.Invoke(null, gm, "GetNowActiveDngBaseInfo", heroGame);
+                object here = GameApi.Invoke(null, gm, "GetNowActiveDngBaseInfo", game);
+                if (info == null || here == null) return false;
+                float[] a = (float[])GameApi.GetField(info, null, "center_offset"), b = (float[])GameApi.GetField(here, null, "center_offset");
+                if (Mathf.Abs(a[0] - b[0]) > 0.5f || Mathf.Abs(a[1] - b[1]) > 0.5f) return false;
+                mu = DungeonMu(gm, info, game);
+                return true;
+            }
+            return false;
+        }
+
         // The place key of where the hero stands now, without logging (for reading saved pictures on arrival); the field gives
         // its picture key for the hero's area. Null where there is no map.
         public static string PictureKeyNow()
