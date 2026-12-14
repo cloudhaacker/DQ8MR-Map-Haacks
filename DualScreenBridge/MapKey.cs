@@ -692,7 +692,7 @@ namespace DualScreenBridge
         // sheen onto the walls, Ripple the rings on the surface).
         private static readonly System.Text.RegularExpressions.Regex WaterCode =
             new System.Text.RegularExpressions.Regex(@"(^|[^a-z0-9])[a-z]\d\dw\d\d", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        private static readonly string[] WaterShaderWords = { "reflection", "ripple" };
+        private static readonly string[] WaterShaderWords = { "reflection", "ripple", "trnsp" };
 
         private static bool IsWater(Material m)
         {
@@ -708,6 +708,7 @@ namespace DualScreenBridge
         private static void FindWaters()
         {
             waters.Clear();
+            haveCaveCut = false;
             if (geo == null || geo.Kind != "dungeon") return;
             if (invisibleMat == null)
             {
@@ -746,6 +747,61 @@ namespace DualScreenBridge
             foreach (var kv in hidden) { if (k++ >= 16) { hb.Append(", ..."); break; } hb.Append(k > 1 ? ", " : "").Append(kv.Key).Append(kv.Value > 1 ? " x" + kv.Value : ""); }
             MelonLogger.Msg("map key: water left out once the flight is under way: " + whole + " whole pieces, " + swapped + " pieces with water parts" + (hidden.Count > 0 ? ": " + hb : ""));
             if (censused.Add(geo.Key)) Census(found);
+            // 0.10.5: what sits far below every walkway (channel beds and the lower walls the water ran between) is cut away
+            // by an invisible floor a little below the lowest thing that stands on a walkway: torches, chests, monsters' shadows.
+            float low = geo.Hero.y;
+            foreach (Renderer r in found)
+            {
+                string n = r.name.ToLowerInvariant();
+                if (n.Contains("flame") || n.Contains("torch") || n.Contains("taimatu") || n.StartsWith("ibox") || n.Contains("charactershadow"))
+                    low = Mathf.Min(low, r.bounds.min.y);
+            }
+            caveCutY = low - CaveCutMargin;
+            haveCaveCut = MakeCaveCut();
+            MelonLogger.Msg(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "map key: cave floor cut {0:0.0} m below the hero's feet{1}", geo.Hero.y - caveCutY, haveCaveCut ? "" : " (no depth shader found, cut off)"));
+        }
+
+        private const float CaveCutMargin = 2f;
+        private static float caveCutY;
+        private static bool haveCaveCut;
+        private static GameObject caveCutGo;
+        private static Renderer caveCutR;
+
+        // A big flat black plane, drawn before the cave with depth on, so everything under it is hidden behind it (and the painted
+        // map, drawn above it, shows instead). Only switched on for our own render.
+        private static bool MakeCaveCut()
+        {
+            if (caveCutGo == null)
+            {
+                Shader sh = null;
+                foreach (string name in new[] { "Unlit/Color", "Unlit/Texture", "Legacy Shaders/Diffuse", "Mobile/Unlit (Supports Lightmap)", "Standard" })
+                {
+                    sh = Shader.Find(name);
+                    if (sh != null) { MelonLogger.Msg("map key: cave floor cut drawn with " + name); break; }
+                }
+                if (sh == null) return false;
+                var mesh = new Mesh();
+                mesh.vertices = new[] { new Vector3(-1f, 0f, -1f), new Vector3(-1f, 0f, 1f), new Vector3(1f, 0f, 1f), new Vector3(1f, 0f, -1f) };
+                mesh.uv = new[] { Vector2.zero, Vector2.up, Vector2.one, Vector2.right };
+                mesh.triangles = new[] { 0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2 };
+                mesh.RecalculateBounds();
+                caveCutGo = new GameObject("MapHaacksCaveCut");
+                UnityEngine.Object.DontDestroyOnLoad(caveCutGo);
+                caveCutGo.layer = 0;
+                caveCutGo.AddComponent<MeshFilter>().sharedMesh = mesh;
+                caveCutR = caveCutGo.AddComponent<MeshRenderer>();
+                var mat = new Material(sh) { name = "MapHaacksCaveCut", color = Color.black, renderQueue = 997 };
+                if (mat.HasProperty("_MainTex")) mat.mainTexture = Texture2D.blackTexture;
+                caveCutR.sharedMaterial = mat;
+                caveCutR.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                caveCutR.receiveShadows = false;
+                caveCutR.enabled = false;
+            }
+            caveCutGo.transform.position = new Vector3(geo.Hero.x, caveCutY, geo.Hero.z);
+            caveCutGo.transform.rotation = Quaternion.identity;
+            caveCutGo.transform.localScale = new Vector3(2000f, 1f, 2000f);
+            return true;
         }
 
         // Once per cave per session: every piece the cave is drawn with, biggest first, with its materials and textures and
@@ -785,6 +841,8 @@ namespace DualScreenBridge
             if (ground && skies.Count > 0 && groundAlpha >= 0.99f)
                 foreach (Renderer r in skies) if (r != null && r.enabled) { r.enabled = false; skiesOff.Add(r); }
             watersSwapped.Clear();
+            bool cut = haveCaveCut && caveCutR != null && ground && geo != null && geo.Kind == "dungeon" && TintProgress() >= 0.4f;
+            if (cut) caveCutR.enabled = true;
             if (waters.Count > 0 && TintProgress() >= 0.4f)
                 foreach (WaterHit w in waters)
                 {
@@ -819,6 +877,7 @@ namespace DualScreenBridge
                 skiesOff.Clear();
                 foreach (WaterHit w in watersSwapped) if (w.R != null) w.R.sharedMaterials = w.Orig;
                 watersSwapped.Clear();
+                if (caveCutR != null) caveCutR.enabled = false;
             }
         }
 
