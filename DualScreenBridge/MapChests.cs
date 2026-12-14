@@ -9,9 +9,9 @@ namespace DualScreenBridge
 {
     // 0.10.7: chests on Masterpiece Reborn's full-width map (Phase 6).
     //
-    // The chests come from MR's own chest option (DQ8MR.Mods.Toolkit.TreasureMarkers): its marker list, each with the chest's
-    // position and two minimap icons, Unopened and Opened, of which MR shows the one that applies (neither when the option is
-    // off). The bottom-screen live map reads the same list (LiveMapChests.cs).
+    // The chests come from the game's own chest data, picked by the same rules as MR's chest option
+    // (DQ8MR.Mods.Toolkit.TreasureMarkers), whose helpers we borrow; since 0.10.12 we build the list ourselves (MarkersHere)
+    // instead of reading MR's, so it is right from the first map press in a new place and MR's minimap is never touched.
     //
     // Each shown chest is placed with the same map sums as the hero's arrow (MapGeo.MuNow), then on screen with the view read
     // from MR's map every frame (MrMap.Read), so it follows zoom and pan. The picture is the live map's chest (ChestArt, style C):
@@ -24,7 +24,10 @@ namespace DualScreenBridge
         private const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
         private static Type tm, miniMapType;
         private static FieldInfo markersList, modeField, ownerField, dngTexField, nameF, partF, floorF;
-        private static MethodInfo whereM, buildM, clearM, interiorM;
+        private static MethodInfo whereM, interiorM, hasContentsM, fieldBuiltM, dungeonBaseM, wherePartM;
+        private static Type markerType;
+        private static FieldInfo worldF;
+        private static bool ownMissing;
         private static bool missing;
         private static readonly List<Spot> spots = new List<Spot>();
         private static readonly List<object> ours = new List<object>();   // markers we built ourselves (MR's option off)
@@ -55,13 +58,11 @@ namespace DualScreenBridge
             ownerField = tm.GetField("_owner", All);
             dngTexField = tm.GetField("DngTexName", All);
             whereM = tm.GetMethod("Where", All, null, new[] { marker }, null);
-            clearM = tm.GetMethod("Clear", All, null, Type.EmptyTypes, null);
             interiorM = tm.GetMethod("Interior", All);
-            foreach (MethodInfo m in tm.GetMethods(All)) if (m.Name == "Build" && m.GetParameters().Length == 5) buildM = m;
             nameF = marker.GetField("Name", All);
             partF = marker.GetField("Part", All);
             floorF = marker.GetField("Floor", All);
-            if (markersList == null || whereM == null || buildM == null || clearM == null || nameF == null || partF == null || floorF == null)
+            if (whereM == null || nameF == null || partF == null || floorF == null)
             { missing = true; MelonLogger.Msg("map chests: TreasureMarkers has changed shape; no chests on the map"); return false; }
             return true;
         }
@@ -87,30 +88,113 @@ namespace DualScreenBridge
             return null;
         }
 
-        // The chest list for this place. With MR's own minimap option on, MR keeps it; with it off, we ask MR's toolkit to build
-        // it once per place (as its option would), keep the list, and clear MR's copy again so its minimap stays as the player set it.
-        private static IList MarkersHere(object map, int mapNo, object dq, object world)
+        // 0.10.12: the chest list for this place, built by us from the game's own data with the same rules as MR's
+        // TreasureMarkers.Build (field: the field's chest list, chests with contents whose block exists; towns and dungeons:
+        // the map's place parts that are chests with contents, dungeon chests with their floor), but without MR's minimap icons
+        // and without touching MR's list. Before, we read MR's list, which only follows the place once MR's minimap has rebuilt
+        // it: on arriving in the field it still held the cave's chests, and while the map was open it was empty, so the first
+        // map press in a new place showed no chests. Rebuilt on arrival and every 3 s after (field blocks load as the hero
+        // walks; parts can appear late).
+        private static float nextBuild;
+        private static int builtCount = -1;
+
+        private static bool LoadOwn()
         {
-            if (MrMode() != 0) { ours.Clear(); oursKey = null; return markersList.GetValue(null) as IList; }
+            if (ownMissing) return false;
+            if (markerType != null && hasContentsM != null) return true;
+            markerType = GameApi.Find("DQ8MR.Mods.Toolkit.TreasureMarkers+Marker");
+            worldF = markerType != null ? markerType.GetField("World", All) : null;
+            hasContentsM = tm.GetMethod("HasContents", All);
+            fieldBuiltM = tm.GetMethod("FieldChestBuilt", All);
+            dungeonBaseM = tm.GetMethod("DungeonBase", All);
+            Type parts = GameApi.Find("CMapParts");
+            if (parts != null) wherePartM = tm.GetMethod("Where", All, null, new[] { parts }, null);
+            if (worldF == null || hasContentsM == null || fieldBuiltM == null || dungeonBaseM == null || wherePartM == null)
+            { ownMissing = true; MelonLogger.Msg("map chests: TreasureMarkers has changed shape; no chests on the map"); return false; }
+            return true;
+        }
+
+        private static object NewMarker(string name, Vector3 world, object part, string floor)
+        {
+            object m = Activator.CreateInstance(markerType, true);
+            nameF.SetValue(m, name);
+            worldF.SetValue(m, world);
+            partF.SetValue(m, part);
+            floorF.SetValue(m, floor);
+            return m;
+        }
+
+        private static IList MarkersHere(int mapNo, int dqi, object dq, object world)
+        {
             string key = mapNo + "/" + dq + "/" + world;
-            if (key == oursKey) return ours;
-            ours.Clear();
+            float now = Time.realtimeSinceStartup;
+            if (key == oursKey && now < nextBuild) return ours;
+            nextBuild = now + 3f;
+            var list = new List<object>();
+            object treasures = GameApi.Invoke(null, GameApi.Find("ScriptFunc"), "GetTreasureManager");
+            if (treasures == null) return ours;   // still loading: keep what we had
+            if (dqi == 0 || dqi == 3)
+            {
+                object node = GameApi.Invoke(null, GameApi.Find("field_sub"), "GetFieldTreasureList");
+                object worldArg = Enum.ToObject(fieldBuiltM.GetParameters()[1].ParameterType, Convert.ToInt32(world));
+                for (int guard = 0; node != null && guard < 5000; guard++)
+                {
+                    object box = GameApi.Invoke(node, null, "pGetData");
+                    if (box != null)
+                    {
+                        string name = GameApi.GetField(box, null, "m_kanri_str") as string;
+                        object t = name != null ? GameApi.Invoke(treasures, null, "GetTreasure", name) : null;
+                        if ((bool)hasContentsM.Invoke(null, new[] { t }) && (bool)fieldBuiltM.Invoke(null, new[] { box, worldArg }))
+                            list.Add(NewMarker(name, (Vector3)GameApi.GetField(box, null, "m_pos"), null, null));
+                    }
+                    node = GameApi.Invoke(node, null, "GetNext");
+                }
+            }
+            else if (dqi == 1 || dqi == 2)
+            {
+                bool interior = false;
+                if (dqi == 2)
+                {
+                    object info = GameApi.Invoke(null, GameApi.Find("guidmap"), "get_GetTownMapInfo");
+                    interior = info != null && Convert.ToInt32(GameApi.GetField(info, null, "Interior")) != 0;
+                }
+                object scene = interior ? null : GameApi.Invoke(null, GameApi.Find("mloop"), "GetMainScene");
+                object cmap = scene != null ? GameApi.Invoke(scene, null, "GetMainMap") : null;
+                MethodInfo getParts = null;
+                if (cmap != null) foreach (MethodInfo mi in cmap.GetType().GetMethods(All)) if (mi.Name == "GetPlaceParts" && mi.GetParameters().Length == 2) getParts = mi;
+                if (getParts != null)
+                {
+                    object[] args = { Enum.ToObject(getParts.GetParameters()[0].ParameterType, 0), 0 };
+                    Array parts = getParts.Invoke(cmap, args) as Array;
+                    int n = parts != null ? Math.Min(Convert.ToInt32(args[1]), parts.Length) : 0;
+                    for (int i = 0; i < n; i++)
+                    {
+                        object part = parts.GetValue(i);
+                        if (part == null) continue;
+                        string id = GameApi.Invoke(part, null, "GetPartsID") as string;
+                        if (string.IsNullOrEmpty(id)) continue;
+                        object t = GameApi.Invoke(treasures, null, "GetTreasure", id);
+                        if (!(bool)hasContentsM.Invoke(null, new[] { t })) continue;
+                        string floor = null;
+                        if (dqi == 1)
+                        {
+                            object bi = dungeonBaseM.Invoke(null, new[] { wherePartM.Invoke(null, new[] { part }) });
+                            if (bi == null) continue;
+                            floor = GameApi.GetField(bi, null, "tex_name") as string;
+                        }
+                        list.Add(NewMarker(id, (Vector3)GameApi.Invoke(part, null, "GetPosition"), part, floor));
+                    }
+                }
+            }
+            if (key != oursKey || list.Count > 0 || builtCount != 0)
+            {
+                ours.Clear();
+                ours.AddRange(list);
+            }
+            if (key != oursKey || list.Count != builtCount)
+                MelonLogger.Msg("map chests: chest list for map " + mapNo + ": " + list.Count + " chest(s) (our own list; Masterpiece Reborn's minimap chests " + (MrMode() == 0 ? "off" : "on") + ")");
             oursKey = key;
-            if (map == null) return ours;
-            try
-            {
-                ParameterInfo[] ps = buildM.GetParameters();
-                buildM.Invoke(null, new[] { map, mapNo, dq, 2, Enum.ToObject(ps[4].ParameterType, Convert.ToInt32(world)) });
-                IList built = markersList.GetValue(null) as IList;
-                if (built != null) foreach (object m in built) ours.Add(m);
-            }
-            catch (Exception e)
-            {
-                Exception inner = e.InnerException ?? e;
-                MelonLogger.Msg("map chests: could not build the chest list for map " + mapNo + ": " + inner.GetType().Name + ": " + inner.Message);
-            }
-            try { clearM.Invoke(null, null); } catch (Exception) { }
-            MelonLogger.Msg("map chests: built the chest list for map " + mapNo + " (" + ours.Count + " chests; Masterpiece Reborn's minimap chests are off)");
+            builtCount = list.Count;
             return ours;
         }
 
@@ -136,8 +220,8 @@ namespace DualScreenBridge
             step = "minimap";
             object map = MiniMapNow();
             step = "marker list";
-            IList markers = MarkersHere(map, mapNo, dq, world);
-            if (markers == null) return;
+            if (!LoadOwn()) { spots.Clear(); return; }
+            IList markers = MarkersHere(mapNo, dqi, dq, world);
             if (fieldish && Convert.ToInt32(world) != 15 && map != null && interiorM != null && Convert.ToInt32(interiorM.Invoke(null, new[] { map })) != 0) { spots.Clear(); return; }
             step = "treasure records";
             object treasures = GameApi.Invoke(null, GameApi.Find("ScriptFunc"), "GetTreasureManager");

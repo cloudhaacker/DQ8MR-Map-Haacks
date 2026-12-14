@@ -42,7 +42,7 @@ namespace DualScreenBridge
         public static void Init()
         {
             var cat = MelonPreferences.CreateCategory("MapHaacks", "Map Haacks");
-            keyPref = cat.CreateEntry("MapKey", "M", null, "Keyboard key that opens and closes the map", false, false, null);
+            keyPref = cat.CreateEntry("MapKey", "N", null, "Keyboard key that opens and closes the map (M is Masterpiece Reborn's minimap key)", false, false, null);
             buttonPref = cat.CreateEntry("MapButton", "Select", null, "Controller button for the map: Select, L3, R3 or None", false, false, null);
             hideUiPref = cat.CreateEntry("MapButtonHidesUi", false, null, "Let Select also do Masterpiece Reborn's Hide/Show UI (off: Select only opens the map)", false, false, null);
             flyPref = cat.CreateEntry("FlyAway", true, null, "Camera flies up into the map and back down", false, false, null);
@@ -67,6 +67,17 @@ namespace DualScreenBridge
                 // 0.8.0 shipped 0.7 s, which 0.8.6 missed.
                 if (Mathf.Approximately(secondsPref.Value, 0.7f) || Mathf.Approximately(secondsPref.Value, 0.8f)) secondsPref.Value = 1.1f;
                 feel.Value = 2;
+                MelonPreferences.Save();
+            }
+            if (feel.Value < 3)
+            {
+                // 0.10.12: M is Masterpiece Reborn's own minimap key, so the map key moves to N (free in MR and in our other mods).
+                if (string.Equals((keyPref.Value ?? "").Trim(), "M", StringComparison.OrdinalIgnoreCase))
+                {
+                    keyPref.Value = "N";
+                    MelonLogger.Msg("map key: moved from M (Masterpiece Reborn's minimap key) to N");
+                }
+                feel.Value = 3;
                 MelonPreferences.Save();
             }
             savePicsPref = cat.CreateEntry("SaveMapPictures", false, null, "Keep each place's painted map on disk (about 1-2 MB per place, up to a few hundred MB for the whole game) so the fly-away is ready from the first press, even after a restart. Off by default", false, false, null);

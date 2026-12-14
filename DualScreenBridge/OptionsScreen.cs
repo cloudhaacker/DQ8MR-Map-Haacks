@@ -42,7 +42,7 @@ namespace DualScreenBridge
         private static readonly string[] Hints =
         {
             "The camera flies up into the map and back down. Off: the map simply opens.",
-            "The controller button that opens and closes the map (the M key always works).",
+            "The controller button that opens and closes the map (the N key on the keyboard always works).",
             "On: Select also does Masterpiece Reborn's Hide/Show UI. Off: Select only opens the map.",
             "How long the camera takes to fly up to the map, and back down to the hero.",
             "How long the map takes to pull back to its normal view, and to close in again.",
