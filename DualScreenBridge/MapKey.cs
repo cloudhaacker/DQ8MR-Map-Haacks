@@ -51,7 +51,7 @@ namespace DualScreenBridge
             settlePref = cat.CreateEntry("MapSettleSeconds", 0.7f, null, "Only without Masterpiece Reborn's full-width map: how long the game's map gets to appear before the crossfade", false, false, null);
             zoomSecondsPref = cat.CreateEntry("MapZoomSeconds", 0.8f, null, "How long the map takes to pull back from the camera's view to its normal view (and to close in again when closing)", false, false, null);
             tintPref = cat.CreateEntry("MapTint", 0.3f, null, "How strongly the view takes on the map's parchment colour as the camera rises (0 = off, 1 = solid)", false, false, null);
-            caveFogPref = cat.CreateEntry("CaveFog", 1f, null, "In caves, how strongly the view fades into the map's paper colour as the camera rises (0 = off)", false, false, null);
+            caveFogPref = cat.CreateEntry("CaveFog", 1f, null, "In caves, how far the view fades into the map's paper colour as the camera rises (1 = about two thirds; 0 = only MapTint)", false, false, null);
             zoomInPref = cat.CreateEntry("TownZoomIn", 1.8f, null, "In towns and dungeons, how much closer than its normal view the map starts before it pulls back", false, false, null);
             // Settings still at an older release's default move to the current one (a changed value is the player's and stays).
             var feel = cat.CreateEntry("SettingsVersion", 0, null, "Used by Map Haacks to update untouched settings to new defaults; leave as is", true, false, null);
@@ -539,12 +539,21 @@ namespace DualScreenBridge
             skies.Clear();
             foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
             {
+                if (r is ParticleSystemRenderer) continue;
                 Material m = r.sharedMaterial;
-                string sh = m != null && m.shader != null ? m.shader.name : "";
+                string sh = (m != null && m.shader != null ? m.shader.name : "").ToLowerInvariant();
                 string n = r.name.ToLowerInvariant();
-                if (sh.StartsWith("Map/Sky") || sh.ToLowerInvariant().Contains("skydome") || n.Contains("sky")) skies.Add(r);
+                string parent = r.transform.parent != null ? r.transform.parent.name.ToLowerInvariant() : "";
+                if (sh.Contains("sky") || sh.Contains("cloud") || n.Contains("sky") || n.Contains("cloud") || n.Contains("farthest")
+                    || parent.Contains("sky") || n.StartsWith("back")) skies.Add(r);
             }
-            if (skies.Count > 0) MelonLogger.Msg("map key: " + skies.Count + " sky pieces (left out once the horizon is out of view)");
+            var names = new System.Text.StringBuilder();
+            for (int i = 0; i < skies.Count && i < 8; i++)
+            {
+                Material m = skies[i].sharedMaterial;
+                names.Append(i > 0 ? ", " : "").Append(skies[i].name).Append(" (").Append(m != null && m.shader != null ? m.shader.name : "-").Append(")");
+            }
+            MelonLogger.Msg("map key: " + skies.Count + " sky pieces left out while the painted map is down" + (skies.Count > 0 ? ": " + names : ""));
         }
 
         private static bool HorizonOutOfView()
@@ -560,11 +569,11 @@ namespace DualScreenBridge
         private static void RenderOurs(bool ground)
         {
             skiesOff.Clear();
-            if (ground && skies.Count > 0 && HorizonOutOfView())
+            if (ground && skies.Count > 0)
                 foreach (Renderer r in skies) if (r != null && r.enabled) { r.enabled = false; skiesOff.Add(r); }
             // Caves: a parchment fog thickening as the camera rises, so the dark walls and the black below melt into the map's
             // colour before it fades in (the painted ground under it takes no fog and stays sharp). CaveFog 0 turns it off.
-            bool fog = geo != null && geo.Kind == "dungeon" && caveFogPref != null && caveFogPref.Value > 0f;
+            bool fog = false;
             bool oFog = RenderSettings.fog; Color oCol = RenderSettings.fogColor; FogMode oMode = RenderSettings.fogMode;
             float oStart = RenderSettings.fogStartDistance, oEnd = RenderSettings.fogEndDistance;
             if (fog)
@@ -761,7 +770,10 @@ namespace DualScreenBridge
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), flyRt, ScaleMode.StretchToFill, false);
             // A parchment veil that grows as the camera rises, so the 3D view moves toward the map's colours before the map
             // fades in (MapTint 0 turns it off).
-            float veil = Mathf.Clamp01(tintPref != null ? tintPref.Value : 0f) * TintProgress();
+            float strength = Mathf.Clamp01(tintPref != null ? tintPref.Value : 0f);
+            // Caves: the dark walls do not take the map's colours by themselves, so the veil goes much further there.
+            if (geo != null && geo.Kind == "dungeon" && caveFogPref != null) strength = Mathf.Max(strength, 0.65f * Mathf.Clamp01(caveFogPref.Value));
+            float veil = strength * TintProgress();
             if (veil > 0f)
             {
                 GUI.color = new Color(Parchment.r, Parchment.g, Parchment.b, Mathf.Clamp01(alpha) * veil);
