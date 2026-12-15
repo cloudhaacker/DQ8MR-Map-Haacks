@@ -1165,6 +1165,10 @@ namespace DualScreenBridge
         // 0.11.3: the town picture taken when leaving the town map is kept for the way back, so the town fades in while the
         // World view zooms in (John: fade and zoom together, both ways).
         private static bool townSnapValid, swFadeIn;
+        // 0.11.4: the World view darkens to black as it zooms in to the town (the town map sits on black), and comes up from
+        // black as it zooms out, so the black beside the town map never pops to World map or back in one frame.
+        private static float swDark;
+        private static Texture2D blackTex;
         private static float townSnapZ;                  // the World zoom at which the town picture is shown 1:1
         private static Vector2 townSnapAnchor;
 
@@ -1318,8 +1322,9 @@ namespace DualScreenBridge
             swK = Mathf.Min(1f, swK + dt / Mathf.Max(0.05f, swTime));
             swEff = Mathf.Exp(Mathf.Lerp(Mathf.Log(swFrom), Mathf.Log(swTo), Ease(swK)));
             DriveAt(mr, true, Mathf.Min(MrMaxZoom, swEff), Vector2.Lerp(swVpFrom, swVpTo, Ease(swK)));
-            if (swToWorld) snapAlpha = 1f - Ease(swK / 0.85f);
-            else if (swFadeIn) snapAlpha = Ease((swK - 0.1f) / 0.9f);
+            if (swToWorld) { snapAlpha = 1f - Ease(swK / 0.85f); swDark = 1f - Ease(swK / 0.45f); }
+            else if (swFadeIn) { snapAlpha = Ease((swK - 0.1f) / 0.9f); swDark = Ease((swK - 0.55f) / 0.45f); }
+            else swDark = 0f;
             if (swK < 1f) return;
             switching = false;
             if (swToWorld) { snapOn = false; DriveAt(mr, true, swTo, swVpTo); return; }
@@ -1414,6 +1419,11 @@ namespace DualScreenBridge
         internal static bool townIconsChecked;
         private static bool townIconsDetailed;
 
+        private static object Safe(object o, string getter)
+        {
+            try { return GameApi.Invoke(o, null, getter); } catch (Exception) { return "?"; }
+        }
+
         // Once per game session: every NGUI widget under map/icon with what decides whether it is drawn (0.11.3 diagnosis of
         // the missing church/inn/shop icons: their objects are on and on MR's layer, yet not seen).
         private static void TownIconDetails(object mr, Transform icons)
@@ -1427,12 +1437,12 @@ namespace DualScreenBridge
                 if (lines++ >= 45) break;
                 Behaviour b = c as Behaviour;
                 Vector3 vp = cam != null ? cam.WorldToViewportPoint(c.transform.position) : Vector3.zero;
-                object panel = GameApi.Invoke(c, null, "get_panel");
-                MelonLogger.Msg(string.Format("map key:   icon widget {0} sprite '{1}' {2}{3} depth {4} alpha {5} final {6} visible {7} local {8} scale {9} on screen {10:0.00},{11:0.00} panel {12} (depth {13})",
+                object panel = Safe(c, "get_panel");
+                MelonLogger.Msg(string.Format("map key:   icon widget {0} sprite '{1}' {2}{3} depth {4} alpha {5} color {6} visible {7} local {8} scale {9} on screen {10:0.00},{11:0.00} panel {12} (depth {13})",
                     c.name, GameApi.GetField(c, null, "mSpriteName"), c.gameObject.activeInHierarchy ? "on" : "OFF", b != null && b.enabled ? "" : " (widget disabled)",
-                    GameApi.Invoke(c, null, "get_depth"), GameApi.Invoke(c, null, "get_alpha"), GameApi.Invoke(c, null, "get_finalAlpha"), GameApi.Invoke(c, null, "get_isVisible"),
+                    Safe(c, "get_depth"), Safe(c, "get_alpha"), Safe(c, "get_color"), Safe(c, "get_isVisible"),
                     c.transform.localPosition, c.transform.lossyScale, vp.x, vp.y,
-                    panel is Component ? ((Component)panel).name : "none", panel != null ? GameApi.Invoke(panel, null, "get_depth") : null));
+                    panel is Component ? ((Component)panel).name : "none", panel != null ? Safe(panel, "get_depth") : null));
             }
         }
         private static void TownIcons(object mr)
@@ -1472,7 +1482,8 @@ namespace DualScreenBridge
             if (Event.current.type != EventType.Repaint) return;
             bool magnify = switching && swEff > MrMaxZoom;
             bool snap = snapOn && snapTex != null && snapAlpha > 0f;
-            if (!magnify && !snap) return;
+            bool dark = switching && swDark > 0.001f;
+            if (!magnify && !snap && !dark) return;
             object mr; bool world;
             if (!MrMap.Ready(out mr, out world)) return;
             Vector2 p = ArrowViewport(mr, world);
@@ -1486,6 +1497,12 @@ namespace DualScreenBridge
                 float m = swEff / MrMaxZoom;
                 GUI.color = Color.white;
                 if (pic != null) GUI.DrawTexture(new Rect(ax - ax * m, ay - ay * m, W * m, picH * m), pic, ScaleMode.StretchToFill, false);
+            }
+            if (dark && world)
+            {
+                if (blackTex == null) { blackTex = new Texture2D(1, 1); blackTex.SetPixel(0, 0, Color.black); blackTex.Apply(); }
+                GUI.color = new Color(1f, 1f, 1f, Mathf.Clamp01(swDark));
+                GUI.DrawTexture(new Rect(0f, 0f, W, picH), blackTex, ScaleMode.StretchToFill, true);
             }
             if (snap)
             {
