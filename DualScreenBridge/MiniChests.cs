@@ -23,8 +23,7 @@ namespace DualScreenBridge
         private const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
         private static FieldInfo markersF, unopenedF, openedF, mrMapNoF, mrOwnerF;
         private static MethodInfo mrModeM;
-        private static int nudgeMap = int.MinValue, nudges, nudgeLogs, seenMap = int.MinValue;
-        private static float nextNudge;
+        private static int nudgeLogs, sizeLogMap = int.MinValue;
         private static Type texType, widgetType;
         private static bool missing;
         private static float nextTick;
@@ -134,15 +133,21 @@ namespace DualScreenBridge
 
             Behaviour sb = sprite as Behaviour;
             if (sb != null && sb.enabled) { sb.enabled = false; hidden.Add(sb); }
-            if (logs < 10 && lastDressed <= 0) { logs++; MelonLogger.Msg(string.Format("minimap chests: MR's marker {0:0.#}x{1:0.#} (depth {2}, shader {3}, under {4}); our chest drawn {5:0.#}x{5:0.#}", w0, h0, depth, mat != null && mat.shader != null ? mat.shader.name : "?", sprite.name, side)); }
+            if (sizeLogMap != GameApi.MapNo() && logs < 10) { logs++; sizeLogMap = GameApi.MapNo(); MelonLogger.Msg(string.Format("minimap chests: MR's marker {0:0.#}x{1:0.#} (depth {2}, shader {3}, under {4}); our chest drawn {5:0.#}x{5:0.#}", w0, h0, depth, mat != null && mat.shader != null ? mat.shader.name : "?", sprite.name, side)); }
             return true;
         }
 
-        // 0.12.2: MR builds its marker list once per place, the moment the minimap first moves there. Arriving in a cave, that is
-        // before the game has loaded the place's chests, so MR's list stays empty (no chests on the minimap) until something
-        // makes MR build again (opening a chest did). When our own list (MapChests, rebuilt every 3 s) has chests here and MR's
-        // has fewer, we make MR build again by forgetting the map it built for (TreasureMarkers._mapNo); its next Move rebuilds.
-        // A few tries per place, 1.5 s apart, so a place where the two lists simply differ is not rebuilt forever.
+        // 0.12.3: MR builds its marker list once per place, the moment its minimap first moves there, and works out each
+        // dungeon chest's floor at that moment. Arriving in a cave that is before the game has the place's chests and floors
+        // ready: 0.12.2's log shows MR with its 5 cave markers but our own list (the same data, read later) still empty, and
+        // none of MR's markers showed until a battle or an opened chest made MR build again. So once our own list for this
+        // place is ready (MapChests rebuilds it every 3 s), we make MR build again by forgetting the map it built for
+        // (TreasureMarkers._mapNo; its next Move rebuilds), and once more 1.5 s later in case the floors came in late. Again
+        // whenever our count for the place changes.
+        private static int nudgedMap = int.MinValue, nudgedCount = -1, followUps, diagMap = int.MinValue;
+        private static float followAt, diagAt;
+        private static FieldInfo floorF, dngTexF;
+
         private static void Nudge(IList markers)
         {
             if (mrMapNoF == null || mrOwnerF == null || mrModeM == null) return;
@@ -150,15 +155,62 @@ namespace DualScreenBridge
             int mapNo = GameApi.MapNo();
             if (Convert.ToInt32(mrMapNoF.GetValue(null)) != mapNo) return;   // MR has not built for this place yet
             int ours = MapChests.OurCount(mapNo), theirs = markers != null ? markers.Count : 0;
-            if (mapNo != seenMap && ours >= 0) { seenMap = mapNo; MelonLogger.Msg("minimap chests: map " + mapNo + ": Masterpiece Reborn's minimap has " + theirs + " chest marker(s), our list " + ours); }
-            if (mapNo != nudgeMap) { nudgeMap = mapNo; nudges = 0; }
-            if (ours <= 0 || theirs >= ours || nudges >= 4) return;
             float now = Time.unscaledTime;
-            if (now < nextNudge) return;
-            nextNudge = now + 1.5f;
-            nudges++;
+            if (mapNo != diagMap) { diagMap = mapNo; diagAt = now + 3f; }
+            if (ours > 0 && (mapNo != nudgedMap || ours != nudgedCount))
+            {
+                nudgedMap = mapNo; nudgedCount = ours; followUps = 1; followAt = now + 1.5f;
+                Rebuild(mapNo, "our list has " + ours + ", Masterpiece Reborn's " + theirs);
+                diagAt = now + 3f;
+            }
+            else if (followUps > 0 && now >= followAt && mapNo == nudgedMap)
+            {
+                followUps--;
+                Rebuild(mapNo, "second build, in case the floors came in late");
+            }
+            else if (diagAt > 0f && now >= diagAt && mapNo == diagMap)
+            {
+                diagAt = 0f;
+                Diagnose(markers, mapNo);
+            }
+        }
+
+        private static void Rebuild(int mapNo, string why)
+        {
             mrMapNoF.SetValue(null, -999);
-            if (nudgeLogs < 12) { nudgeLogs++; MelonLogger.Msg("minimap chests: map " + mapNo + ": Masterpiece Reborn's minimap has " + theirs + " chest marker(s) but there are " + ours + "; asking it to build them again (try " + nudges + ")"); }
+            if (nudgeLogs < 20) { nudgeLogs++; MelonLogger.Msg("minimap chests: map " + mapNo + ": asking Masterpiece Reborn's minimap to build its chest markers again (" + why + ")"); }
+        }
+
+        // One line per place, 3 s after the last build: how many of MR's markers are showing, and the floor names it compares.
+        private static void Diagnose(IList markers, int mapNo)
+        {
+            if (nudgeLogs >= 40 || markers == null) return;
+            nudgeLogs++;
+            try
+            {
+                if (floorF == null)
+                {
+                    Type marker = GameApi.Find("DQ8MR.Mods.Toolkit.TreasureMarkers+Marker");
+                    Type tm = GameApi.Find("DQ8MR.Mods.Toolkit.TreasureMarkers");
+                    floorF = marker != null ? marker.GetField("Floor", All) : null;
+                    dngTexF = tm != null ? tm.GetField("DngTexName", All) : null;
+                }
+                int shown = 0;
+                var floors = new List<string>();
+                foreach (object m in markers)
+                {
+                    if (m == null) continue;
+                    GameObject u = unopenedF.GetValue(m) as GameObject, o = openedF.GetValue(m) as GameObject;
+                    if ((u != null && u.activeSelf) || (o != null && o.activeSelf)) shown++;
+                    string f = floorF != null ? floorF.GetValue(m) as string : null;
+                    if (f != null && !floors.Contains(f)) floors.Add(f);
+                }
+                FieldInfo dng = dngTexF != null ? dngTexF.GetValue(null) as FieldInfo : null;
+                object owner = mrOwnerF.GetValue(null);
+                string now = dng != null && owner != null ? dng.GetValue(owner) as string : null;
+                MelonLogger.Msg("minimap chests: map " + mapNo + ": " + shown + " of " + markers.Count + " Masterpiece Reborn markers showing; minimap floor " + (now ?? "-") + ", marker floors " + (floors.Count > 0 ? string.Join(", ", floors.ToArray()) : "-"));
+            }
+            catch (Exception e) { MelonLogger.Msg("minimap chests: check failed: " + (e.InnerException ?? e).Message); }
         }
 
         private static Transform FindOurs(Transform root)
