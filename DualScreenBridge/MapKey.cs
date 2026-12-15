@@ -307,7 +307,7 @@ namespace DualScreenBridge
 
         private static void Begin()
         {
-            townIconsChecked = false; lastTownVp = new Vector2(0.5f, 0.5f);
+            townIconsChecked = false; lastTownVp = new Vector2(0.5f, 0.5f); townSnapValid = false; swFadeIn = false;
             openStamp = Time.unscaledTime;
             haveLastMeet = false;
             geo = null;
@@ -1162,6 +1162,11 @@ namespace DualScreenBridge
         // 0.11.2: where the arrow sits on screen moves smoothly from the old view's spot to the new view's, so the town picture
         // no longer jumps sideways at the switch (MR centres a zoomed-out town on the artwork, the World view on the arrow).
         private static Vector2 swVpFrom = new Vector2(0.5f, 0.5f), swVpTo = new Vector2(0.5f, 0.5f), lastTownVp = new Vector2(0.5f, 0.5f);
+        // 0.11.3: the town picture taken when leaving the town map is kept for the way back, so the town fades in while the
+        // World view zooms in (John: fade and zoom together, both ways).
+        private static bool townSnapValid, swFadeIn;
+        private static float townSnapZ;                  // the World zoom at which the town picture is shown 1:1
+        private static Vector2 townSnapAnchor;
 
         // Drives MR's view to a zoom with the arrow at the given viewport spot (MR still keeps the view on the picture).
         private static void DriveAt(object mr, bool world, float zoom, Vector2 vp)
@@ -1251,6 +1256,7 @@ namespace DualScreenBridge
                     if (!SnapTown(mr)) return true;
                     snapZ = TownWorldScale() * zNow;      // in World zoom terms
                     swFrom = snapZ;
+                    townSnapZ = snapZ; townSnapAnchor = snapAnchor; townSnapValid = true;
                     swPendingWorld = true;
                     return true;
                 }
@@ -1294,7 +1300,13 @@ namespace DualScreenBridge
             swTime = SwitchTime(swFrom, swTo) * (closeAfter ? 1.15f : 1.4f);
             swK = 0f; swEff = swFrom;
             swVpFrom = ArrowViewport(mr, true); swVpTo = lastTownVp;
-            snapOn = false; snapFadeStart = -1f;
+            snapOn = false; snapFadeStart = -1f; swFadeIn = false;
+            if (townSnapValid && snapTown != null)
+            {
+                // The town picture from the way out, fading in at the town's size on the World view as it zooms in.
+                snapTex = snapTown; snapBlend = true; snapAnchor = townSnapAnchor; snapZ = townSnapZ;
+                snapOn = true; snapAlpha = 0f; swFadeIn = true;
+            }
             switching = true;
             MelonLogger.Msg(string.Format("map key: {0}: World view zooming {1:0.00} -> {2:0.0} over {3:0.00} s, then the town map", closeAfter ? "closing from the World view" : "back to the town map", swFrom, swTo, swTime));
         }
@@ -1306,19 +1318,24 @@ namespace DualScreenBridge
             swK = Mathf.Min(1f, swK + dt / Mathf.Max(0.05f, swTime));
             swEff = Mathf.Exp(Mathf.Lerp(Mathf.Log(swFrom), Mathf.Log(swTo), Ease(swK)));
             DriveAt(mr, true, Mathf.Min(MrMaxZoom, swEff), Vector2.Lerp(swVpFrom, swVpTo, Ease(swK)));
-            if (swToWorld) snapAlpha = 1f - Ease(swK / 0.35f);
+            if (swToWorld) snapAlpha = 1f - Ease(swK / 0.85f);
+            else if (swFadeIn) snapAlpha = Ease((swK - 0.1f) / 0.9f);
             if (swK < 1f) return;
             switching = false;
             if (swToWorld) { snapOn = false; DriveAt(mr, true, swTo, swVpTo); return; }
-            // Zoomed in to the town's size: the World picture (at MR's zoom, enlarged as drawn) over the town map, dissolving.
+            // Zoomed in to the town's size. With the town picture already faded in on top, MR switches to the town map under it
+            // and the picture hands over (same size and spot, short fade). Without one, the World picture dissolves instead.
             float shot = Mathf.Min(MrMaxZoom, swEff);
-            bool snapped = SnapWorld(mr);
+            bool fadedIn = swFadeIn;
+            swFadeIn = false;
+            bool snapped = fadedIn || SnapWorld(mr);
             switchOwn = true;
             try { MrMap.SelectView(mr, false); } finally { switchOwn = false; }
             object mr2; bool w2;
             if (!MrMap.Ready(out mr2, out w2) || w2) { snapOn = false; return; }
             MrMap.Drive(mr2, MrMap.DefaultZoom(false), MarkerXY(mr2, false));
-            if (snapped) { snapZ = shot / TownWorldScale(); snapOn = true; snapAlpha = 1f; snapFadeStart = Time.unscaledTime; }
+            if (fadedIn) { snapZ = townSnapZ / TownWorldScale(); snapOn = true; snapAlpha = 1f; snapFadeStart = Time.unscaledTime; }
+            else if (snapped) { snapZ = shot / TownWorldScale(); snapOn = true; snapAlpha = 1f; snapFadeStart = Time.unscaledTime; }
             if (swCloseAfter) { swCloseAfter = false; nextGatherPace = 0.8f; BeginClose(); }
         }
 
@@ -1395,6 +1412,29 @@ namespace DualScreenBridge
         private static string townIconsLog;
         private static int townIconsLogs;
         internal static bool townIconsChecked;
+        private static bool townIconsDetailed;
+
+        // Once per game session: every NGUI widget under map/icon with what decides whether it is drawn (0.11.3 diagnosis of
+        // the missing church/inn/shop icons: their objects are on and on MR's layer, yet not seen).
+        private static void TownIconDetails(object mr, Transform icons)
+        {
+            Type widget = GameApi.Find("UIWidget");
+            Camera cam = MrMap.Cam(mr);
+            if (widget == null) return;
+            int lines = 0;
+            foreach (Component c in icons.GetComponentsInChildren(widget, true))
+            {
+                if (lines++ >= 45) break;
+                Behaviour b = c as Behaviour;
+                Vector3 vp = cam != null ? cam.WorldToViewportPoint(c.transform.position) : Vector3.zero;
+                object panel = GameApi.Invoke(c, null, "get_panel");
+                MelonLogger.Msg(string.Format("map key:   icon widget {0} sprite '{1}' {2}{3} depth {4} alpha {5} final {6} visible {7} local {8} scale {9} on screen {10:0.00},{11:0.00} panel {12} (depth {13})",
+                    c.name, GameApi.GetField(c, null, "mSpriteName"), c.gameObject.activeInHierarchy ? "on" : "OFF", b != null && b.enabled ? "" : " (widget disabled)",
+                    GameApi.Invoke(c, null, "get_depth"), GameApi.Invoke(c, null, "get_alpha"), GameApi.Invoke(c, null, "get_finalAlpha"), GameApi.Invoke(c, null, "get_isVisible"),
+                    c.transform.localPosition, c.transform.lossyScale, vp.x, vp.y,
+                    panel is Component ? ((Component)panel).name : "none", panel != null ? GameApi.Invoke(panel, null, "get_depth") : null));
+            }
+        }
         private static void TownIcons(object mr)
         {
             float now = Time.unscaledTime;
@@ -1420,6 +1460,7 @@ namespace DualScreenBridge
                     n, inactive, moved, layer, marks, names);
                 if ((!townIconsChecked || moved > 0) && line != townIconsLog && townIconsLogs < 8) { townIconsLogs++; townIconsLog = line; MelonLogger.Msg(line); }
                 townIconsChecked = true;
+                if (!townIconsDetailed) { townIconsDetailed = true; TownIconDetails(mr, icons); }
             }
             catch (Exception e) { if (townIconsLogs < 8) { townIconsLogs++; MelonLogger.Msg("map key: town icon check failed: " + (e.InnerException ?? e).Message); } }
         }
