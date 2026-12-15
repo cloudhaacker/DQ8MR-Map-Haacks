@@ -36,6 +36,9 @@ namespace DualScreenBridge
         private static int logs;
         private static string lastLog;
         private static Texture2D closedTex, openTex;
+        // The chest pictures, for the minimap too (MiniChests); null until drawn.
+        internal static Texture ClosedPicture { get { return closedTex; } }
+        internal static Texture OpenPicture { get { return openTex; } }
         private static volatile byte[][] rgba;
         private static int drawing;
 

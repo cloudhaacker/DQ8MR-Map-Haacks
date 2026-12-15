@@ -83,6 +83,8 @@ namespace DualScreenBridge
             savePicsPref = cat.CreateEntry("SaveMapPictures", false, null, "Keep each place's painted map on disk (about 1-2 MB per place, up to a few hundred MB for the whole game) so the fly-away is ready from the first press, even after a restart. Off by default", false, false, null);
             viewZoomPref = cat.CreateEntry("ViewSwitchZoom", 1f, null, "1: switching between the town/dungeon map and the World view (A), and closing from the World view, zooms between them; 0: plain switch", false, false, null);
             townWorldPref = cat.CreateEntry("TownWorldScale", 48f, null, "How many times the World view's normal zoom a town's spot needs to look as big as the town map (48 fits Farebury)", false, false, null);
+            miniChestStylePref = cat.CreateEntry("MinimapChestStyle", 1, null, "Chests on Masterpiece Reborn's minimap: 1 Map Haacks chest pictures, 0 the game's own markers (whether chests show at all is Masterpiece Reborn's minimap chest option)", false, false, null);
+            miniChestSizePref = cat.CreateEntry("MinimapChestSize", 1.6f, null, "Size of our chest pictures on the minimap, in times Masterpiece Reborn's marker", false, false, null);
             chestsPref = cat.CreateEntry("MapChests", 2, null, "Chests on the full-width map: 0 off, 1 unopened only, 2 all (opened ones grey). Separate from Masterpiece Reborn's minimap chests", false, false, null);
             clearSavedPref = cat.CreateEntry("ClearSavedMaps", false, null, "Set to true to delete everything the fly-away saved (pictures and remembered views) at the next start; it turns itself back off", false, false, null);
             if (clearSavedPref.Value) { PlaceMemory.ClearSaved(); clearSavedPref.Value = false; MelonPreferences.Save(); }
@@ -135,6 +137,7 @@ namespace DualScreenBridge
         {
             Pad.Update();
             MapChests.Tick();
+            MiniChests.Tick();
             float dt = Time.unscaledDeltaTime, fly = Mathf.Max(0.1f, secondsPref.Value);
             float now = Time.unscaledTime;
             switch (state)
@@ -1100,7 +1103,8 @@ namespace DualScreenBridge
         private static readonly Color Parchment = new Color(0.85f, 0.74f, 0.52f, 1f);
         internal static MelonPreferences_Entry<float> tintPref, caveFogPref, viewZoomPref, townWorldPref;
         internal static MelonPreferences_Entry<bool> savePicsPref, clearSavedPref;
-        internal static MelonPreferences_Entry<int> chestsPref;
+        internal static MelonPreferences_Entry<int> chestsPref, miniChestStylePref;
+        internal static MelonPreferences_Entry<float> miniChestSizePref;
 
         private static float TintProgress()
         {
