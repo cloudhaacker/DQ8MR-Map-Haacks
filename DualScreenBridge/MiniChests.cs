@@ -19,7 +19,6 @@ namespace DualScreenBridge
 {
     internal static class MiniChests
     {
-        private const string ChildName = "MapHaacksChest";
         private const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
         private static FieldInfo markersF, unopenedF, openedF, mrMapNoF, mrOwnerF;
         private static MethodInfo mrModeM;
@@ -53,6 +52,19 @@ namespace DualScreenBridge
             return true;
         }
 
+        // 0.12.4: how the pictures are drawn. 0.12.1-0.12.3 hung an NGUI UITexture under each of MR's markers; in 0.12.3's
+        // video those stayed put on the minimap while the map scrolled (NGUI 2.x evidently did not redraw our added widget
+        // when MR moved its marker). Now nothing is added to MR's minimap: MR's own sprite is switched off as before, and our
+        // overlay (the same OnGUI layer that draws the full map's chests) draws the chest picture at wherever MR's marker
+        // is this frame, read from the marker's transform through the camera that draws the minimap, clipped to that
+        // camera's part of the screen (and to the minimap panel's clip area when it has one).
+        private struct Pic { public Transform At; public GameObject Marker; public float Side; public Texture Tex; }
+        private static readonly List<Pic> pics = new List<Pic>();
+        private static Camera cam;
+        private static int camLayer = -1, camLogs;
+        private static Component panel;
+        private static bool camBad;
+
         // From MapKey's Update, every frame; does its work 4 times a second.
         public static void Tick()
         {
@@ -64,19 +76,27 @@ namespace DualScreenBridge
                 if (!Load()) return;
                 IList markers = markersF.GetValue(null) as IList;
                 Nudge(markers);
-                if (!On()) { Undress(markers); return; }
+                if (!On()) { Undress(); return; }
                 Texture closed = MapChests.ClosedPicture, open = MapChests.OpenPicture;
                 if (closed == null || open == null || markers == null) return;
-                int dressed = 0, total = 0;
+                var list = new List<Pic>();
                 foreach (object m in markers)
                 {
                     if (m == null) continue;
-                    total++;
-                    if (Dress(unopenedF.GetValue(m) as GameObject, closed)) dressed++;
-                    if (Dress(openedF.GetValue(m) as GameObject, open)) dressed++;
+                    Add(list, unopenedF.GetValue(m) as GameObject, closed);
+                    Add(list, openedF.GetValue(m) as GameObject, open);
                 }
-                if (dressed > 0 && logs < 10) { logs++; MelonLogger.Msg("minimap chests: " + dressed + " marker pictures put on " + total + " of Masterpiece Reborn's chest markers"); }
-                lastDressed = dressed;
+                if (camBad) { Undress(); return; }
+                // Only now that we know we can draw them: MR's own sprites off.
+                foreach (Pic p in list)
+                {
+                    Behaviour sb = p.At.GetComponent(widgetType) as Behaviour;
+                    if (sb != null && sb.enabled) { sb.enabled = false; hidden.Add(sb); }
+                }
+                pics.Clear();
+                pics.AddRange(list);
+                if (list.Count > 0 && lastDressed != list.Count && logs < 10) { logs++; MelonLogger.Msg("minimap chests: drawing our chest on " + list.Count + " of Masterpiece Reborn's chest markers (map " + GameApi.MapNo() + ")"); }
+                lastDressed = list.Count;
             }
             catch (Exception e)
             {
@@ -85,56 +105,83 @@ namespace DualScreenBridge
             }
         }
 
-        // Adds our picture to one of MR's markers (once), sized from MR's own sprite. True when a picture was added now.
-        private static bool Dress(GameObject go, Texture picture)
+        private static void Add(List<Pic> list, GameObject go, Texture picture)
         {
-            if (go == null) return false;
-            Transform t = FindOurs(go.transform);
-            if (t != null)
-            {
-                // Already dressed; MR may have switched its sprite back on (it does not today, but cheap to keep right).
-                foreach (Component w in go.GetComponentsInChildren(widgetType, true))
-                {
-                    if (w.transform == t || w.transform.IsChildOf(t)) continue;   // our own picture
-                    Behaviour b = w as Behaviour;
-                    if (b != null && b.enabled) { b.enabled = false; hidden.Add(b); }
-                }
-                return false;
-            }
+            if (go == null) return;
             Component sprite = go.GetComponent(widgetType);
             if (sprite == null) sprite = go.GetComponentInChildren(widgetType, true);
-            if (sprite == null)
-            {
-                if (logs < 10) { logs++; MelonLogger.Msg("minimap chests: marker " + go.name + " has no NGUI widget; left as it is"); }
-                return false;
-            }
-            // This game's NGUI (2.x) sizes a widget by its transform's scale (the scale is the size in pixels), not width/height.
-            // Our picture is a child of MR's sprite, so a child scale of 1 is the sprite's own size; it is made square on the
-            // sprite's longer side, times MinimapChestSize.
+            if (sprite == null) return;
             Vector3 ss = sprite.transform.localScale;
             float w0 = Mathf.Abs(ss.x), h0 = Mathf.Abs(ss.y);
-            if (w0 < 0.001f || h0 < 0.001f) return false;
-            float side = Mathf.Max(w0, h0) * Size();
-            int depth = Convert.ToInt32(GameApi.Invoke(sprite, null, "get_depth"));
+            if (w0 < 0.001f || h0 < 0.001f) return;
+            if (cam == null || camLayer != go.layer) FindCamera(go);
+            list.Add(new Pic { At = sprite.transform, Marker = go, Side = Mathf.Max(w0, h0) * Size(), Tex = picture });
+        }
 
-            var child = new GameObject(ChildName);
-            child.layer = go.layer;
-            child.transform.SetParent(sprite.transform, false);
-            child.transform.localPosition = new Vector3(0f, 0f, -0.01f);
-            child.transform.localRotation = Quaternion.identity;
-            child.transform.localScale = new Vector3(side / w0, side / h0, 1f);
-            Component tex = child.AddComponent(texType);
-            // The sprite's own shader (the game's NGUI shader for this panel), so the picture draws like the icon it replaces.
-            Material mat = null;
-            try { mat = GameApi.Invoke(sprite, null, "get_material") as Material; } catch (Exception) { }
-            if (mat != null && mat.shader != null) GameApi.Invoke(tex, null, "set_shader", mat.shader);
-            GameApi.Invoke(tex, null, "set_mainTexture", picture);
-            GameApi.Invoke(tex, null, "set_depth", depth + 1);
+        // The camera that draws the minimap's layer (the one named like the minimap if several do), and the panel's clip.
+        private static void FindCamera(GameObject go)
+        {
+            camLayer = go.layer;
+            cam = null;
+            foreach (Camera c in Camera.allCameras)
+            {
+                if ((c.cullingMask & (1 << go.layer)) == 0) continue;
+                // A camera that draws straight to the screen beats one that draws into a picture; then one named like the minimap.
+                int score = (c.targetTexture == null ? 2 : 0) + (c.name.ToLowerInvariant().Contains("mini") ? 1 : 0);
+                int best = cam == null ? -1 : (cam.targetTexture == null ? 2 : 0) + (cam.name.ToLowerInvariant().Contains("mini") ? 1 : 0);
+                if (score > best) cam = c;
+            }
+            panel = null;
+            Type panelType = GameApi.Find("UIPanel");
+            if (panelType != null)
+                for (Transform t = go.transform; t != null && panel == null; t = t.parent)
+                {
+                    Component p = t.GetComponent(panelType);
+                    if (p != null && Convert.ToInt32(GameApi.Invoke(p, null, "get_clipping")) != 0) panel = p;
+                }
+            camBad = cam == null || cam.targetTexture != null;
+            if (camLogs < 6)
+            {
+                camLogs++;
+                MelonLogger.Msg("minimap chests: minimap camera " + (cam != null ? cam.name + " rect " + cam.pixelRect + (cam.targetTexture != null ? " into a picture (" + cam.targetTexture.name + ")" : " on screen") : "not found")
+                    + "; clip panel " + (panel != null ? panel.name : "none") + (camBad ? "; can't draw over it, Masterpiece Reborn's own markers stay" : ""));
+            }
+        }
 
-            Behaviour sb = sprite as Behaviour;
-            if (sb != null && sb.enabled) { sb.enabled = false; hidden.Add(sb); }
-            if (sizeLogMap != GameApi.MapNo() && logs < 10) { logs++; sizeLogMap = GameApi.MapNo(); MelonLogger.Msg(string.Format("minimap chests: MR's marker {0:0.#}x{1:0.#} (depth {2}, shader {3}, under {4}); our chest drawn {5:0.#}x{5:0.#}", w0, h0, depth, mat != null && mat.shader != null ? mat.shader.name : "?", sprite.name, side)); }
-            return true;
+        // From our overlay's OnGUI.
+        public static void Draw()
+        {
+            if (pics.Count == 0 || cam == null || camBad || !cam.enabled || !cam.gameObject.activeInHierarchy) return;
+            if (Event.current.type != EventType.Repaint) return;
+            if (!On()) return;
+            Rect clip = cam.pixelRect;
+            if (panel != null)
+            {
+                try
+                {
+                    Vector4 cr = (Vector4)GameApi.Invoke(panel, null, "get_clipRange");
+                    Transform pt = panel.transform;
+                    Vector3 a = cam.WorldToScreenPoint(pt.TransformPoint(new Vector3(cr.x - cr.z * 0.5f, cr.y - cr.w * 0.5f, 0f)));
+                    Vector3 b = cam.WorldToScreenPoint(pt.TransformPoint(new Vector3(cr.x + cr.z * 0.5f, cr.y + cr.w * 0.5f, 0f)));
+                    Rect pr = Rect.MinMaxRect(Mathf.Min(a.x, b.x), Mathf.Min(a.y, b.y), Mathf.Max(a.x, b.x), Mathf.Max(a.y, b.y));
+                    if (cr.z > 1f && cr.w > 1f) clip = Rect.MinMaxRect(Mathf.Max(clip.xMin, pr.xMin), Mathf.Max(clip.yMin, pr.yMin), Mathf.Min(clip.xMax, pr.xMax), Mathf.Min(clip.yMax, pr.yMax));
+                }
+                catch (Exception) { }
+            }
+            if (clip.width <= 0f || clip.height <= 0f) return;
+            // Screen y goes up, GUI y goes down.
+            GUI.BeginGroup(new Rect(clip.xMin, Screen.height - clip.yMax, clip.width, clip.height));
+            foreach (Pic p in pics)
+            {
+                if (p.At == null || p.Marker == null || !p.Marker.activeInHierarchy) continue;
+                Vector3 c = cam.WorldToScreenPoint(p.At.position);
+                Transform parent = p.At.parent != null ? p.At.parent : p.At;
+                Vector3 e = cam.WorldToScreenPoint(p.At.position + parent.TransformVector(new Vector3(p.Side, 0f, 0f)));
+                float px = Mathf.Abs(e.x - c.x);
+                if (px < 1f) continue;
+                GUI.DrawTexture(new Rect(c.x - px * 0.5f - clip.xMin, (Screen.height - c.y) - px * 0.5f - (Screen.height - clip.yMax), px, px), p.Tex, ScaleMode.ScaleToFit, true);
+            }
+            GUI.EndGroup();
         }
 
         // 0.12.3: MR builds its marker list once per place, the moment its minimap first moves there, and works out each
@@ -213,29 +260,14 @@ namespace DualScreenBridge
             catch (Exception e) { MelonLogger.Msg("minimap chests: check failed: " + (e.InnerException ?? e).Message); }
         }
 
-        private static Transform FindOurs(Transform root)
+        // Game markers chosen (or we can't draw over the minimap): our pictures off, MR's sprites back on.
+        private static void Undress()
         {
-            foreach (Transform c in root.GetComponentsInChildren<Transform>(true)) if (c.name == ChildName) return c;
-            return null;
-        }
-
-        // Game markers chosen: our pictures off, MR's sprites back on.
-        private static void Undress(IList markers)
-        {
-            if (markers != null)
-                foreach (object m in markers)
-                {
-                    if (m == null) continue;
-                    foreach (FieldInfo f in new[] { unopenedF, openedF })
-                    {
-                        GameObject go = f.GetValue(m) as GameObject;
-                        Transform t = go != null ? FindOurs(go.transform) : null;
-                        if (t != null) UnityEngine.Object.Destroy(t.gameObject);
-                    }
-                }
+            pics.Clear();
             foreach (Behaviour b in hidden) if (b != null) b.enabled = true;
             if (hidden.Count > 0 && logs < 10) { logs++; MelonLogger.Msg("minimap chests: back to Masterpiece Reborn's own markers"); }
             hidden.Clear();
+            lastDressed = -1;
         }
     }
 }

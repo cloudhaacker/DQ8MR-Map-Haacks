@@ -1132,6 +1132,7 @@ namespace DualScreenBridge
         public static void DrawOverlay()
         {
             GUI.depth = -2000;
+            try { MiniChests.Draw(); } catch (Exception) { }
             try { MapChests.Draw(); } catch (Exception) { }
             try { DrawSnapshot(); } catch (Exception) { }
             if (flyRt == null || flyGo == null || alpha <= 0f || Event.current.type != EventType.Repaint) return;
