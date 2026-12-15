@@ -39,6 +39,8 @@ namespace DualScreenBridge
         // The chest pictures, for the minimap too (MiniChests); null until drawn.
         internal static Texture ClosedPicture { get { return closedTex; } }
         internal static Texture OpenPicture { get { return openTex; } }
+        // How many chests our own list holds for this map (-1 when the list is for another place or not built yet).
+        internal static int OurCount(int mapNo) { return oursKey != null && oursKey.StartsWith(mapNo + "/") ? builtCount : -1; }
         private static volatile byte[][] rgba;
         private static int drawing;
 
