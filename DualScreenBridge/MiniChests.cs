@@ -105,29 +105,32 @@ namespace DualScreenBridge
                 if (logs < 10) { logs++; MelonLogger.Msg("minimap chests: marker " + go.name + " has no NGUI widget; left as it is"); }
                 return false;
             }
-            int w0 = Convert.ToInt32(GameApi.Invoke(sprite, null, "get_width"));
-            int h0 = Convert.ToInt32(GameApi.Invoke(sprite, null, "get_height"));
+            // This game's NGUI (2.x) sizes a widget by its transform's scale (the scale is the size in pixels), not width/height.
+            // Our picture is a child of MR's sprite, so a child scale of 1 is the sprite's own size; it is made square on the
+            // sprite's longer side, times MinimapChestSize.
+            Vector3 ss = sprite.transform.localScale;
+            float w0 = Mathf.Abs(ss.x), h0 = Mathf.Abs(ss.y);
+            if (w0 < 0.001f || h0 < 0.001f) return false;
+            float side = Mathf.Max(w0, h0) * Size();
             int depth = Convert.ToInt32(GameApi.Invoke(sprite, null, "get_depth"));
-            int size = Mathf.Max(4, Mathf.RoundToInt(Mathf.Max(w0, h0) * Size()));
 
             var child = new GameObject(ChildName);
             child.layer = go.layer;
             child.transform.SetParent(sprite.transform, false);
-            child.transform.localPosition = Vector3.zero;
+            child.transform.localPosition = new Vector3(0f, 0f, -0.01f);
             child.transform.localRotation = Quaternion.identity;
-            child.transform.localScale = Vector3.one;
+            child.transform.localScale = new Vector3(side / w0, side / h0, 1f);
             Component tex = child.AddComponent(texType);
             // The sprite's own shader (the game's NGUI shader for this panel), so the picture draws like the icon it replaces.
-            Material mat = GameApi.Invoke(sprite, null, "get_material") as Material;
+            Material mat = null;
+            try { mat = GameApi.Invoke(sprite, null, "get_material") as Material; } catch (Exception) { }
             if (mat != null && mat.shader != null) GameApi.Invoke(tex, null, "set_shader", mat.shader);
             GameApi.Invoke(tex, null, "set_mainTexture", picture);
-            GameApi.Invoke(tex, null, "set_width", size);
-            GameApi.Invoke(tex, null, "set_height", size);
             GameApi.Invoke(tex, null, "set_depth", depth + 1);
 
             Behaviour sb = sprite as Behaviour;
             if (sb != null && sb.enabled) { sb.enabled = false; hidden.Add(sb); }
-            if (logs < 10 && lastDressed <= 0) { logs++; MelonLogger.Msg(string.Format("minimap chests: MR's marker {0}x{1} (depth {2}, shader {3}); our chest drawn {4}x{4}", w0, h0, depth, mat != null && mat.shader != null ? mat.shader.name : "?", size)); }
+            if (logs < 10 && lastDressed <= 0) { logs++; MelonLogger.Msg(string.Format("minimap chests: MR's marker {0:0.#}x{1:0.#} (depth {2}, shader {3}, under {4}); our chest drawn {5:0.#}x{5:0.#}", w0, h0, depth, mat != null && mat.shader != null ? mat.shader.name : "?", sprite.name, side)); }
             return true;
         }
 
