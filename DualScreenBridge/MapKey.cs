@@ -1202,10 +1202,38 @@ namespace DualScreenBridge
         }
 
         // The town picture as it is now, its black margins (outside the artwork) see-through.
+        // 0.11.5: the town picture holds the whole artwork (John: the shrinking town map was cut at the screen's edges, since at
+        // zoom 1 the parchment is larger than the screen). If it does not fit, MR's town view is zoomed out to fit and rendered
+        // once for the picture, then put back, all within this frame. snapTownZoom is the zoom the picture was taken at.
+        private static float snapTownZoom = 1f;
         private static bool SnapTown(object mr)
         {
             RenderTexture rt = MrMap.Picture(mr) as RenderTexture;
             if (rt == null) return false;
+            lastTownVp = ArrowViewport(mr, false);
+            Camera cam = MrMap.Cam(mr);
+            float z0 = MrMap.Zoom(mr);
+            Vector2 c0 = MrMap.Center(mr);
+            snapTownZoom = z0;
+            bool refit = false;
+            try
+            {
+                Bounds b = MrMap.ArtBounds(mr);
+                if (cam != null && cam.orthographic && b.size.x > 0.01f && b.size.y > 0.01f)
+                {
+                    float h0 = cam.orthographicSize;
+                    float fit = z0 * Mathf.Min(h0 / (b.size.y * 0.5f), h0 * cam.aspect / (b.size.x * 0.5f));
+                    if (fit < z0 * 0.999f)
+                    {
+                        snapTownZoom = Mathf.Max(0.5f, fit * 0.98f);
+                        MrMap.Drive(mr, snapTownZoom, new Vector2(b.center.x, b.center.y));
+                        snapTownZoom = MrMap.Zoom(mr);
+                        cam.Render();
+                        refit = true;
+                    }
+                }
+            }
+            catch (Exception e) { MelonLogger.Msg("map key: whole-town picture failed, using the screen's: " + (e.InnerException ?? e).Message); }
             if (snapTown == null || snapTown.width != rt.width || snapTown.height != rt.height)
             {
                 if (snapTown != null) UnityEngine.Object.Destroy(snapTown);
@@ -1221,7 +1249,7 @@ namespace DualScreenBridge
             snapTown.Apply(false, false);
             snapTex = snapTown; snapBlend = true;
             snapAnchor = ArrowViewport(mr, false);
-            lastTownVp = snapAnchor;
+            if (refit) { MrMap.Drive(mr, z0, c0); cam.Render(); }
             return true;
         }
 
@@ -1258,8 +1286,8 @@ namespace DualScreenBridge
                 {
                     // town -> World: let MR switch; the town picture goes on top.
                     if (!SnapTown(mr)) return true;
-                    snapZ = TownWorldScale() * zNow;      // in World zoom terms
-                    swFrom = snapZ;
+                    snapZ = TownWorldScale() * snapTownZoom;  // in World zoom terms
+                    swFrom = TownWorldScale() * zNow;
                     townSnapZ = snapZ; townSnapAnchor = snapAnchor; townSnapValid = true;
                     swPendingWorld = true;
                     return true;
@@ -1286,7 +1314,7 @@ namespace DualScreenBridge
                 swTo = MrMap.Zoom(mr);                     // the player's World zoom
                 swTime = SwitchTime(swFrom, swTo);
                 swK = 0f; swEff = swFrom;
-                swVpFrom = snapAnchor; swVpTo = new Vector2(0.5f, 0.5f);
+                swVpFrom = lastTownVp; swVpTo = new Vector2(0.5f, 0.5f);
                 DriveAt(mr, true, Mathf.Min(MrMaxZoom, swEff), swVpFrom);
                 snapOn = true; snapAlpha = 1f; snapFadeStart = -1f;
                 switching = true;
@@ -1406,13 +1434,41 @@ namespace DualScreenBridge
             object mr; bool world;
             if (!MrMap.Ready(out mr, out world)) return;
             if (world) RevealPlaces(mr, false);
-            else if (geo != null && geo.Kind == "town") TownIcons(mr);
+            else if (geo != null && geo.Kind == "town") { ShowTownIcons(mr); TownIcons(mr); }
         }
 
         // 0.11.2: John: the town map shows no church/inn/shop icons. The game adds them under T&D_Map(Clone)/map/icon
         // (GUIMapTownAndDungeon.SetTownIconPos, from guidmap's town marks), the same parent as the arrow, which MR draws (its
         // _townIcons). Not known yet why they do not show: this lists what is there once per opening and moves anything not on
         // MR's drawing layer onto it (NGUI only copies the parent's layer when a child is added).
+        // 0.11.5: the game's copies of the town's place icons (inn(Clone), church(Clone), ... under map/icon, already placed)
+        // sit at alpha 0 in MR's map: the game's own fade-in never runs there (log 0.11.4). They are set to full alpha here,
+        // a few times a second while a town map is shown. MR's Icons button (R1) still hides the whole icon layer.
+        private static float townIconsFixAt;
+        private static int townIconsShown;
+        private static void ShowTownIcons(object mr)
+        {
+            float now = Time.unscaledTime;
+            if (now < townIconsFixAt) return;
+            townIconsFixAt = now + 0.1f;
+            try
+            {
+                Transform icons = MrMap.Field(mr, "_townIcons") as Transform;
+                Type widget = GameApi.Find("UIWidget");
+                if (icons == null || widget == null) return;
+                int n = 0;
+                foreach (Component c in icons.GetComponentsInChildren(widget, false))
+                {
+                    if (!c.name.EndsWith("(Clone)")) continue;
+                    if (!HeadlessMap.IsPlaceSprite(GameApi.GetField(c, null, "mSpriteName") as string)) continue;
+                    object a = GameApi.Invoke(c, null, "get_alpha");
+                    if (a is float && (float)a < 0.99f) { GameApi.Invoke(c, null, "set_alpha", 1f); n++; }
+                }
+                if (n > 0 && townIconsShown < 4) { townIconsShown++; MelonLogger.Msg("map key: town icons: showed " + n + " place icons the game left invisible"); }
+            }
+            catch (Exception e) { townIconsFixAt = now + 30f; MelonLogger.Msg("map key: town icon show failed: " + (e.InnerException ?? e).Message); }
+        }
+
         private static float townIconsAt;
         private static string townIconsLog;
         private static int townIconsLogs;
