@@ -145,6 +145,7 @@ namespace DualScreenBridge
             Pad.Update();
             MapChests.Tick();
             MiniChests.Tick();
+            GateLog.Tick();
             float dt = Time.unscaledDeltaTime, fly = Mathf.Max(0.1f, secondsPref.Value);
             float now = Time.unscaledTime;
             switch (state)

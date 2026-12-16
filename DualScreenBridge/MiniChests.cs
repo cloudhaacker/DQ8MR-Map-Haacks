@@ -64,6 +64,7 @@ namespace DualScreenBridge
         private static int camLayer = -1, camLogs;
         private static Component panel;
         private static bool camBad;
+        private static int lastBadLayer = -999;
 
         // From MapKey's Update, every frame; does its work 4 times a second.
         public static void Tick()
@@ -141,9 +142,10 @@ namespace DualScreenBridge
                     if (p != null && Convert.ToInt32(GameApi.Invoke(p, null, "get_clipping")) != 0) panel = p;
                 }
             camBad = cam == null || cam.targetTexture != null;
-            if (camLogs < 6)
+            if (camLogs < 6 && (!camBad || camLayer != lastBadLayer))
             {
                 camLogs++;
+                if (camBad) lastBadLayer = camLayer;
                 MelonLogger.Msg("minimap chests: minimap camera " + (cam != null ? cam.name + " rect " + cam.pixelRect + (cam.targetTexture != null ? " into a picture (" + cam.targetTexture.name + ")" : " on screen") : "not found")
                     + "; clip panel " + (panel != null ? panel.name : "none") + (camBad ? "; can't draw over it, Masterpiece Reborn's own markers stay" : ""));
             }
