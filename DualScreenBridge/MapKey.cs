@@ -21,6 +21,7 @@ namespace DualScreenBridge
         private enum State { Idle, Rising, Meeting, Blending, FadingIn, Open, Gathering, FadingOut, Falling }
         private static State state = State.Idle;
         internal static bool IsRising { get { return state == State.Rising; } }
+        internal static bool Busy { get { return state != State.Idle; } }
         private static float t, k, alpha, stamp, openDeadline, savedTimeScale = 1f, heroH = 2.3f, mainNear = 0.3f, mainFar = 1000f;
         private static GameObject flyGo;
         private static Camera flyCam;

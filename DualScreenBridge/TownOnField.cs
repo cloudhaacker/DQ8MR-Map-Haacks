@@ -9,7 +9,8 @@
 // - Field map: with the hero on the field and the map open, each town we have both a photo and a placement for is drawn on
 //   the map at its place (GL quad, so the field map's uneven x/y scale is followed exactly), then MR's hero arrow is drawn
 //   again on top where it would be covered.
-// - Tuning (keyboard, map open on the field): Ctrl+I/J/K/L move the nearest town 1 m (Shift 10 m) up/left/down/right on
+// - 0.13.1: also a flat sheet on the town's place in the 3D field, shown only during a fly-up or MapCamera's F5 fly test.
+// - Tuning (keyboard, during a fly-up / F5 fly test or with the map open on the field), Ctrl+PageUp/PageDown raise/lower: Ctrl+I/J/K/L move the nearest town 1 m (Shift 10 m) up/left/down/right on
 //   the map, Ctrl+U/O turn it 0.5 degrees (Shift 5), Ctrl+- / Ctrl+= shrink/grow 1% (Shift 5%), Ctrl+0 puts the built-in
 //   values back. Every change is logged and saved to townplace.txt.
 using System;
@@ -26,13 +27,13 @@ namespace DualScreenBridge
 {
     internal static class TownOnField
     {
-        private struct Place { public float S, R, Tx, Tz; }
+        private struct Place { public float S, R, Tx, Tz, Ty; }
         private sealed class Pic { public Texture2D Tex; public float MinX, MinZ, MaxX, MaxZ; }
 
         private static readonly Dictionary<int, Place> builtIn = new Dictionary<int, Place>
         {
             // Farebury (map 1): from the south and second gates in John's 0.12.6 log, 2026-12-15.
-            { 1, new Place { S = 1.2065f, R = 37.27f, Tx = -1598.11f, Tz = -1301.46f } },
+            { 1, new Place { S = 1.2065f, R = 37.27f, Tx = -1598.11f, Tz = -1301.46f, Ty = 30.3f } },
         };
         private static Dictionary<int, Place> places;
         private static readonly Dictionary<int, Pic> pics = new Dictionary<int, Pic>();
@@ -62,7 +63,8 @@ namespace DualScreenBridge
                         places[int.Parse(p[0], CultureInfo.InvariantCulture)] = new Place
                         {
                             S = float.Parse(p[1], CultureInfo.InvariantCulture), R = float.Parse(p[2], CultureInfo.InvariantCulture),
-                            Tx = float.Parse(p[3], CultureInfo.InvariantCulture), Tz = float.Parse(p[4], CultureInfo.InvariantCulture)
+                            Tx = float.Parse(p[3], CultureInfo.InvariantCulture), Tz = float.Parse(p[4], CultureInfo.InvariantCulture),
+                            Ty = p.Length > 5 ? float.Parse(p[5], CultureInfo.InvariantCulture) : 30.3f
                         };
                     }
             }
@@ -75,9 +77,9 @@ namespace DualScreenBridge
             try
             {
                 Directory.CreateDirectory(Dir());
-                var lines = new List<string> { "# map scale turn(degrees) x z  -- where each town sits on the field (Map Haacks)" };
+                var lines = new List<string> { "# map scale turn(degrees) x z height  -- where each town sits on the field (Map Haacks)" };
                 foreach (var kv in Places())
-                    lines.Add(string.Format(CultureInfo.InvariantCulture, "{0} {1:0.0000} {2:0.00} {3:0.00} {4:0.00}", kv.Key, kv.Value.S, kv.Value.R, kv.Value.Tx, kv.Value.Tz));
+                    lines.Add(string.Format(CultureInfo.InvariantCulture, "{0} {1:0.0000} {2:0.00} {3:0.00} {4:0.00} {5:0.00}", kv.Key, kv.Value.S, kv.Value.R, kv.Value.Tx, kv.Value.Tz, kv.Value.Ty));
                 File.WriteAllLines(Path.Combine(Dir(), "townplace.txt"), lines.ToArray());
             }
             catch (Exception e) { Log("saving townplace.txt: " + e.Message); }
@@ -96,6 +98,7 @@ namespace DualScreenBridge
             try
             {
                 Keys();
+                Sheets();
                 if (!MapKey.IsRising) return;
                 int map = GameApi.MapNo();
                 if (map <= 0 || map == MapGeo.FieldMap || tried.Contains(map)) return;
@@ -446,9 +449,12 @@ namespace DualScreenBridge
             if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus)) ds = big ? 0.95f : 0.99f;
             if (Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus)) ds = big ? 1.05f : 1.01f;
             if (Input.GetKeyDown(KeyCode.Alpha0)) reset = true;
-            if (dx == 0f && dz == 0f && dr == 0f && ds == 1f && !reset) return;
-            if (shown.Count == 0) { Log("tuning keys: no town on the field map to move"); return; }
-            int map = shown[0].Map;
+            float dy = 0f;
+            if (Input.GetKeyDown(KeyCode.PageUp)) dy = big ? 5f : 0.5f;
+            if (Input.GetKeyDown(KeyCode.PageDown)) dy = big ? -5f : -0.5f;
+            if (dx == 0f && dz == 0f && dr == 0f && ds == 1f && dy == 0f && !reset) return;
+            int map = sheetMap != int.MinValue ? sheetMap : (shown.Count > 0 ? shown[0].Map : int.MinValue);
+            if (map == int.MinValue) { Log("tuning keys: no town showing to move (use them during a fly-up or MapCamera's F5 fly test on the field)"); return; }
             Place p = Places()[map];
             if (reset) { if (builtIn.ContainsKey(map)) p = builtIn[map]; }
             else
@@ -459,11 +465,103 @@ namespace DualScreenBridge
                 Vector2 before = ToField(p, cx, cz);
                 p.R += dr; p.S *= ds;
                 Vector2 after = ToField(p, cx, cz);
-                p.Tx += before.x - after.x + dx; p.Tz += before.y - after.y + dz;
+                p.Tx += before.x - after.x + dx; p.Tz += before.y - after.y + dz; p.Ty += dy;
             }
             Places()[map] = p;
             SavePlaces();
-            Log(string.Format(CultureInfo.InvariantCulture, "town {0} on the field: scale {1:0.0000}, turn {2:0.00}, at {3:0.00},{4:0.00}{5}", map, p.S, p.R, p.Tx, p.Tz, reset ? " (built-in values)" : ""));
+            DropSheet(map);
+            Log(string.Format(CultureInfo.InvariantCulture, "town {0} on the field: scale {1:0.0000}, turn {2:0.00}, at {3:0.00},{4:0.00}, height {5:0.00}{6}", map, p.S, p.R, p.Tx, p.Tz, p.Ty, reset ? " (built-in values)" : ""));
+        }
+
+        // ---------- the town as a sheet in the 3D field (fly-up and MapCamera's F5 fly test) ----------
+        // A flat picture on the town's place on the field, drawn after the scene and over it (the field has no town there),
+        // only while a fly-up is running, so it is never seen while walking about.
+        private static readonly Dictionary<int, GameObject> sheets = new Dictionary<int, GameObject>();
+        private static Material sheetMat;
+        private static int sheetMap = int.MinValue;
+        private static float nextSheetCheck;
+        private static bool flyTestOn;
+
+        private static void Sheets()
+        {
+            float now = Time.unscaledTime;
+            if (now >= nextSheetCheck)
+            {
+                nextSheetCheck = now + 0.25f;
+                flyTestOn = false;
+                foreach (Camera c in Camera.allCameras) if (c != null && c.name == "MapCameraFlyTest") { flyTestOn = true; break; }
+            }
+            bool want = GameApi.MapNo() == MapGeo.FieldMap && (MapKey.Busy || flyTestOn);
+            sheetMap = int.MinValue;
+            foreach (var kv in Places())
+            {
+                GameObject go;
+                sheets.TryGetValue(kv.Key, out go);
+                if (!want)
+                {
+                    if (go != null && go.activeSelf) go.SetActive(false);
+                    continue;
+                }
+                if (go == null)
+                {
+                    Pic pic = Load(kv.Key);
+                    if (pic == null || pic.Tex == null) continue;
+                    go = MakeSheet(kv.Key, kv.Value, pic);
+                    if (go == null) continue;
+                    sheets[kv.Key] = go;
+                }
+                if (!go.activeSelf) go.SetActive(true);
+                sheetMap = kv.Key;
+            }
+        }
+
+        private static GameObject MakeSheet(int map, Place p, Pic pic)
+        {
+            if (sheetMat == null)
+            {
+                Shader sh = Shader.Find("UI/Default");
+                bool ui = sh != null;
+                if (sh == null) sh = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Transparent");
+                if (sh == null) { Log("no shader for the town sheet"); return null; }
+                sheetMat = new Material(sh) { hideFlags = HideFlags.HideAndDontSave };
+                // Over the field whatever its height (UI/Default takes its depth test from this property).
+                if (ui) sheetMat.SetInt("unity_GUIZTestMode", (int)UnityEngine.Rendering.CompareFunction.Always);
+                sheetMat.renderQueue = 3000;
+                Log("town sheet drawn with " + sh.name + (ui ? " (always on top)" : " (depth-tested, lifted 1 m)"));
+            }
+            Material m = new Material(sheetMat) { mainTexture = pic.Tex, hideFlags = HideFlags.HideAndDontSave };
+            float y = p.Ty + (sheetMat.shader.name == "UI/Default" ? 0.2f : 1f);
+            float[] xs = { pic.MinX, pic.MaxX, pic.MaxX, pic.MinX }, zs = { pic.MinZ, pic.MinZ, pic.MaxZ, pic.MaxZ };
+            var verts = new Vector3[4];
+            for (int i = 0; i < 4; i++) { Vector2 f = ToField(p, xs[i], zs[i]); verts[i] = new Vector3(f.x, y, f.y); }
+            var mesh = new Mesh();
+            mesh.vertices = verts;
+            mesh.uv = new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, 1), new Vector2(0, 1) };
+            mesh.colors = new[] { Color.white, Color.white, Color.white, Color.white };
+            mesh.triangles = new[] { 0, 2, 1, 0, 3, 2, 0, 1, 2, 0, 2, 3 };   // both sides
+            mesh.RecalculateBounds();
+            var go = new GameObject("MapHaacksTownSheet" + map);
+            UnityEngine.Object.DontDestroyOnLoad(go);
+            go.layer = 0;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var r = go.AddComponent<MeshRenderer>();
+            r.sharedMaterial = m;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            Log(string.Format(CultureInfo.InvariantCulture, "town {0}: sheet laid on the field at {1:0.0},{2:0.0} (height {3:0.0})", map, (verts[0].x + verts[2].x) * 0.5f, (verts[0].z + verts[2].z) * 0.5f, y));
+            return go;
+        }
+
+        private static void DropSheet(int map)
+        {
+            GameObject go;
+            if (!sheets.TryGetValue(map, out go) || go == null) return;
+            MeshFilter mf = go.GetComponent<MeshFilter>();
+            if (mf != null) UnityEngine.Object.Destroy(mf.sharedMesh);
+            MeshRenderer r = go.GetComponent<MeshRenderer>();
+            if (r != null) UnityEngine.Object.Destroy(r.sharedMaterial);
+            UnityEngine.Object.Destroy(go);
+            sheets.Remove(map);
         }
 
         private static void Log(string s) { if (logs < 80) { logs++; MelonLogger.Msg("town on field: " + s); } }
