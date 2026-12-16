@@ -10,7 +10,7 @@
 //   the map at its place (GL quad, so the field map's uneven x/y scale is followed exactly), then MR's hero arrow is drawn
 //   again on top where it would be covered.
 // - 0.13.1: also a flat sheet on the town's place in the 3D field, shown only during a fly-up or MapCamera's F5 fly test.
-// - Tuning (keyboard, during a fly-up / F5 fly test or with the map open on the field), Ctrl+PageUp/PageDown raise/lower: Ctrl+I/J/K/L move the nearest town 1 m (Shift 10 m) up/left/down/right on
+// - Tuning (keyboard, during a fly-up / F5 fly test or with the map open on the field), Ctrl+R/F (or PageUp/PageDown) raise/lower: Ctrl+I/J/K/L move the nearest town 1 m (Shift 10 m) up/left/down/right on
 //   the map, Ctrl+U/O turn it 0.5 degrees (Shift 5), Ctrl+- / Ctrl+= shrink/grow 1% (Shift 5%), Ctrl+0 puts the built-in
 //   values back. Every change is logged and saved to townplace.txt.
 using System;
@@ -32,8 +32,8 @@ namespace DualScreenBridge
 
         private static readonly Dictionary<int, Place> builtIn = new Dictionary<int, Place>
         {
-            // Farebury (map 1): from the south and second gates in John's 0.12.6 log, 2026-12-15.
-            { 1, new Place { S = 1.2065f, R = 37.27f, Tx = -1598.11f, Tz = -1301.46f, Ty = 30.3f } },
+            // Farebury (map 1): first from the two gates in the 0.12.6 log, then lined up by eye.
+            { 1, new Place { S = 1.1943f, R = 37.27f, Tx = -1594.14f, Tz = -1308.62f, Ty = 30.3f } },   // John's by-eye fit in the F5 fly test, 2026-12-15
         };
         private static Dictionary<int, Place> places;
         private static readonly Dictionary<int, Pic> pics = new Dictionary<int, Pic>();
@@ -125,11 +125,16 @@ namespace DualScreenBridge
             return Camera.main;
         }
 
+        // 0.13.2: also our own painted ground and table (laid by the fly-away just before the photo, so they ended up in it),
+        // fire, smoke, light rings, glare and the blob shadows under people.
+        private static readonly string[] skipShaders = { "Map/Sky", "Custom/FireShader", "Custom/LightRingShader", "Kemuri", "Glare", "Common_shadow", "Unlit/", "Sprites/", "UI/" };
         private static bool IsSky(Renderer r)
         {
+            if (r.name.StartsWith("MapHaacks") || (r.transform.root != null && r.transform.root.name.StartsWith("MapHaacks"))) return true;
             Material m = r.sharedMaterial;
             string s = m != null && m.shader != null ? m.shader.name : "";
-            return s.StartsWith("Map/Sky") || r.name.IndexOf("sky", StringComparison.OrdinalIgnoreCase) >= 0 || r.name.IndexOf("fog", StringComparison.OrdinalIgnoreCase) >= 0;
+            foreach (string k in skipShaders) if (s.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            return r.name.IndexOf("sky", StringComparison.OrdinalIgnoreCase) >= 0 || r.name.IndexOf("fog", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         private static readonly Color Key = new Color(1f, 0f, 1f, 1f);
@@ -155,6 +160,21 @@ namespace DualScreenBridge
                 if (!any) { b = rb; any = true; } else b.Encapsulate(rb);
             }
             if (!any) { Log("town " + map + ": nothing to photograph"); return; }
+            try
+            {
+                var big = new List<Renderer>();
+                foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
+                    if (r != null && r.enabled && r.gameObject.activeInHierarchy && (mask & (1 << r.gameObject.layer)) != 0 && !off.Contains(r)) big.Add(r);
+                big.Sort((x, y) => (y.bounds.size.x * y.bounds.size.z).CompareTo(x.bounds.size.x * x.bounds.size.z));
+                for (int i = 0; i < big.Count && i < 25; i++)
+                {
+                    Renderer r = big[i]; Bounds rb = r.bounds;
+                    Material m = r.sharedMaterial;
+                    Log(string.Format(CultureInfo.InvariantCulture, "  in the photo: {0} (parent {1}, shader {2}) {3:0}x{4:0} m at {5:0},{6:0}, height {7:0.0}..{8:0.0}",
+                        r.name, r.transform.parent != null ? r.transform.parent.name : "-", m != null && m.shader != null ? m.shader.name : "-", rb.size.x, rb.size.z, rb.center.x, rb.center.z, rb.min.y, rb.max.y));
+                }
+            }
+            catch (Exception) { }
             float pad = 4f;
             float minX = b.min.x - pad, maxX = b.max.x + pad, minZ = b.min.z - pad, maxZ = b.max.z + pad;
             float w = maxX - minX, d = maxZ - minZ;
@@ -245,7 +265,7 @@ namespace DualScreenBridge
         }
 
         // ---------- disk: a small header + gzip of the raw RGBA rows, written on a background thread ----------
-        private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".raw.gz"); }
+        private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".v2.raw.gz"); }
 
         private static void Save(int map, Pic pic, Color32[] px, int w, int h)
         {
@@ -450,8 +470,8 @@ namespace DualScreenBridge
             if (Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus)) ds = big ? 1.05f : 1.01f;
             if (Input.GetKeyDown(KeyCode.Alpha0)) reset = true;
             float dy = 0f;
-            if (Input.GetKeyDown(KeyCode.PageUp)) dy = big ? 5f : 0.5f;
-            if (Input.GetKeyDown(KeyCode.PageDown)) dy = big ? -5f : -0.5f;
+            if (Input.GetKeyDown(KeyCode.R) || Input.GetKeyDown(KeyCode.PageUp)) dy = big ? 5f : 0.5f;
+            if (Input.GetKeyDown(KeyCode.F) || Input.GetKeyDown(KeyCode.PageDown)) dy = big ? -5f : -0.5f;
             if (dx == 0f && dz == 0f && dr == 0f && ds == 1f && dy == 0f && !reset) return;
             int map = sheetMap != int.MinValue ? sheetMap : (shown.Count > 0 ? shown[0].Map : int.MinValue);
             if (map == int.MinValue) { Log("tuning keys: no town showing to move (use them during a fly-up or MapCamera's F5 fly test on the field)"); return; }

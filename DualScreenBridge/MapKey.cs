@@ -1209,6 +1209,23 @@ namespace DualScreenBridge
             return Mathf.Max(0.1f, zoomSecondsPref.Value) * Mathf.Clamp(0.6f + 0.45f * ratio, 0.6f, 2.4f);
         }
 
+        // 0.13.2 (John's video): the World view has one star for the town, so the town map is matched to it by the artwork's
+        // centre, not by where the hero stands in town (that put the town map too far up and left of where it belongs).
+        private static Vector2 ArtCentreViewport(object mr)
+        {
+            Camera cam = MrMap.Cam(mr);
+            Transform mark = MrMap.Cursor(mr, false);
+            if (cam == null) return new Vector2(0.5f, 0.5f);
+            try
+            {
+                Bounds b = MrMap.ArtBounds(mr);
+                if (b.size.x < 0.01f || b.size.y < 0.01f) return ArrowViewport(mr, false);
+                Vector3 p = cam.WorldToViewportPoint(new Vector3(b.center.x, b.center.y, mark != null ? mark.position.z : b.center.z));
+                return new Vector2(p.x, p.y);
+            }
+            catch (Exception) { return ArrowViewport(mr, false); }
+        }
+
         private static Vector2 ArrowViewport(object mr, bool world)
         {
             Camera cam = MrMap.Cam(mr);
@@ -1227,7 +1244,7 @@ namespace DualScreenBridge
         {
             RenderTexture rt = MrMap.Picture(mr) as RenderTexture;
             if (rt == null) return false;
-            lastTownVp = ArrowViewport(mr, false);
+            lastTownVp = ArtCentreViewport(mr);
             Camera cam = MrMap.Cam(mr);
             float z0 = MrMap.Zoom(mr);
             Vector2 c0 = MrMap.Center(mr);
@@ -1265,7 +1282,7 @@ namespace DualScreenBridge
             snapTown.SetPixels32(px);
             snapTown.Apply(false, false);
             snapTex = snapTown; snapBlend = true;
-            snapAnchor = ArrowViewport(mr, false);
+            snapAnchor = ArtCentreViewport(mr);
             if (refit) { MrMap.Drive(mr, z0, c0); cam.Render(); }
             return true;
         }
