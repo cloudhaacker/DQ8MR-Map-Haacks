@@ -274,6 +274,7 @@ namespace DualScreenBridge
             var pieces = new List<Bounds>();
             foreach (Renderer r in inc) if (r != null && IsStructure(r, area0)) pieces.Add(r.bounds);
             int structCells = BuildOutline(pic, sp, pw, ph, w, d, pieces);
+            WallProbe(map, pic, h);
             int cut = 0;
             for (int j = 0; j < ph; j++)
             {
@@ -296,7 +297,6 @@ namespace DualScreenBridge
             pic.Tex = tex;
             Log(string.Format(CultureInfo.InvariantCulture, "town {0}: outline of the walled town from {1} structure cells (0.5 m), inside {2} hull corners; {3} pieces outside the walls left out (bridges, torches...); {4:0}% of the photo outside it made see-through", map, structCells, hull.Length, pic.Dropped, 100f * cut / px.Length));
             SaveDebug(map, tex, pic);
-            WallProbe(map, pic, h);
             pics[map] = pic;
             Log(string.Format(CultureInfo.InvariantCulture, "town {0}: photographed from above, {1}x{2} px, x {3:0.0}..{4:0.0}, z {5:0.0}..{6:0.0}, {7} renderers left out, {8:0}% background, {9} ms",
                 map, pw, ph, minX, maxX, minZ, maxZ, wasOn.Count, 100f * keyed / px.Length, watch.ElapsedMilliseconds));
@@ -531,7 +531,7 @@ namespace DualScreenBridge
             return any;
         }
 
-        private struct EvBox { public string Name, Info; public Vector3 Pos, Size; public float RotY; }
+        private struct EvBox { public string Name, Info; public Vector3 Pos, Size; public float RotY; public bool Door, Exit; }
 
         private static List<EvBox> EventPoints(Bounds area)
         {
@@ -555,10 +555,10 @@ namespace DualScreenBridge
                                 try { up = Conversion.DQ8ToUnityPos(p); Vector3 u2 = Conversion.DQ8ToUnityPos(p + sc); us = new Vector3(Mathf.Abs(u2.x - up.x), Mathf.Abs(u2.y - up.y), Mathf.Abs(u2.z - up.z)); conv = true; } catch { }
                             }
                             if (!area.Contains(new Vector3(up.x, area.center.y, up.z))) continue;
-                            string ev = "";
+                            string ev = ""; bool door = false, exit = false;
                             if ((FP_TYPE)t == FP_TYPE.EVENT)
-                                try { CFuncEventData e = fp.event_data; if (e != null) ev = string.Format(" event {0} no {1} p {2},{3},{4} mark {5} str '{6}' func '{7}'", e.type, e.no, e.param1, e.param2, e.param3, e.draw_mark, e.str, e.funceventstr); } catch { }
-                            list.Add(new EvBox { Name = fp.name, Pos = up, Size = us, RotY = r.y,
+                                try { CFuncEventData e = fp.event_data; if (e != null && (e.type & EventTypeFlag.EV_FADE_OUT) != 0 && !string.IsNullOrEmpty(e.str)) { if (System.Text.RegularExpressions.Regex.IsMatch(e.str, @"^[a-z]+\d+i\d+$")) door = true; else exit = true; } if (e != null) ev = string.Format(" event {0} no {1} p {2},{3},{4} mark {5} str '{6}' func '{7}'", e.type, e.no, e.param1, e.param2, e.param3, e.draw_mark, e.str, e.funceventstr); } catch { }
+                            list.Add(new EvBox { Name = fp.name, Pos = up, Size = us, RotY = r.y, Door = door, Exit = exit,
                                 Info = string.Format("{0} [{1}] in {2}{3} on {4} raw pos {5:0.0},{6:0.0},{7:0.0} scale {8:0.00},{9:0.00},{10:0.00} rot {11:0.0}{12}",
                                     fp.name, (FP_TYPE)t, where, conv ? " (converted)" : "", fp.on_flg, p.x, p.y, p.z, sc.x, sc.y, sc.z, r.y, ev) });
                         }
@@ -622,18 +622,32 @@ namespace DualScreenBridge
                         var o = new Vector3(pic.MinX + (i + 0.5f) * cell, top, pic.MinZ + (j + 0.5f) * cell);
                         if (FirstHit(o, Vector3.down, 200f, out hit)) { floor[j * gw + i] = hit.point.y; has[j * gw + i] = true; }
                     }
-                int hi = Mathf.Clamp(Mathf.FloorToInt((hero.x - pic.MinX) / cell), 0, gw - 1), hj = Mathf.Clamp(Mathf.FloorToInt((hero.z - pic.MinZ) / cell), 0, gh - 1);
+                var area = new Bounds(new Vector3(pic.MinX + gw * cell / 2f, hero.y, pic.MinZ + gh * cell / 2f), new Vector3(gw * cell, 400f, gh * cell));
+                List<EvBox> evs;
+                try { evs = EventPoints(area); } catch (Exception e) { evs = new List<EvBox>(); Log("event points: " + (e.InnerException ?? e).Message); }
+                // 0.13.9: the walk starts from the hero and from every door and gate exit, so all of the town gets walked.
+                var seedPts = new List<Vector3> { hero };
+                foreach (EvBox e in evs) if (e.Door || e.Exit) seedPts.Add(e.Pos);
                 var reach = new bool[N];
                 var wall = new bool[N];
                 var q = new Queue<int>();
-                int start = hj * gw + hi;
-                if (!has[start])
+                int start = -1, seeds = 0;
+                foreach (Vector3 sp in seedPts)
                 {
-                    float bd = float.MaxValue;
-                    for (int n = 0; n < N; n++) if (has[n]) { float dx = n % gw - hi, dy = n / gw - hj, dd = dx * dx + dy * dy; if (dd < bd) { bd = dd; start = n; } }
+                    int si = Mathf.Clamp(Mathf.FloorToInt((sp.x - pic.MinX) / cell), 0, gw - 1), sj = Mathf.Clamp(Mathf.FloorToInt((sp.z - pic.MinZ) / cell), 0, gh - 1);
+                    int best = -1; float bd = float.MaxValue;
+                    for (int j = Mathf.Max(0, sj - 8); j <= Mathf.Min(gh - 1, sj + 8); j++)
+                        for (int i = Mathf.Max(0, si - 8); i <= Mathf.Min(gw - 1, si + 8); i++)
+                        {
+                            int n = j * gw + i; if (!has[n]) continue;
+                            float dd = (i - si) * (i - si) + (j - sj) * (j - sj); if (dd < bd) { bd = dd; best = n; }
+                        }
+                    if (best < 0 || reach[best]) continue;
+                    if (start < 0) start = best;
+                    reach[best] = true; q.Enqueue(best); seeds++;
                 }
-                int reached = 0, rays = 0;
-                if (has[start]) { reach[start] = true; q.Enqueue(start); reached++; }
+                if (start < 0) start = 0;
+                int reached = seeds, rays = 0;
                 int[] di = { 1, -1, 0, 0 }, dj = { 0, 0, 1, -1 };
                 while (q.Count > 0)
                 {
@@ -652,7 +666,6 @@ namespace DualScreenBridge
                     }
                 }
                 var byLayer = new Dictionary<int, int>();
-                var area = new Bounds(new Vector3(pic.MinX + gw * cell / 2f, hero.y, pic.MinZ + gh * cell / 2f), new Vector3(gw * cell, 400f, gh * cell));
                 foreach (Collider c in UnityEngine.Object.FindObjectsOfType<Collider>())
                 {
                     if (c == null || !c.enabled || !c.bounds.Intersects(area)) continue;
@@ -662,10 +675,11 @@ namespace DualScreenBridge
                 foreach (var kv in byLayer) sb.Append(" layer ").Append(kv.Key).Append(" x").Append(kv.Value);
                 var ab = new System.Text.StringBuilder();
                 foreach (var kv in attrSeen) ab.Append(" [").Append(kv.Key).Append("] x").Append(kv.Value);
-                List<EvBox> evs;
-                try { evs = EventPoints(area); } catch (Exception e) { evs = new List<EvBox>(); Log("event points: " + (e.InnerException ?? e).Message); }
-                MelonLoader.MelonLogger.Msg(string.Format("town on field: town {0} wall probe: {1} of {2} squares have floor, hero can reach {3} ({4:0}% of the photo), {5} wall rays, {6} camera-only hits skipped, {7} ms; colliders{8}; triangle kinds (mask/atari/pass){9}; {10} event points",
-                    map, Count(has), N, reached, 100f * reached / N, rays, camOnlySkipped, sw.ElapsedMilliseconds, sb, ab, evs.Count));
+                for (int n = 0; n < N; n++) if (reach[n]) wall[n] = false;   // reached from another side: not a wall stop
+                var oldG = (byte[])pic.G.Clone();
+                bool[] fin = WallOutline(pic, wall, evs);
+                MelonLoader.MelonLogger.Msg(string.Format("town on field: town {0} wall probe: {1} of {2} squares have floor, walkable from the hero and {11} doors/gates: {3} ({4:0}% of the photo), {5} wall rays, {6} camera-only hits skipped, {7} ms; colliders{8}; triangle kinds (mask/atari/pass){9}; {10} event points",
+                    map, Count(has), N, reached, 100f * reached / N, rays, camOnlySkipped, sw.ElapsedMilliseconds, sb, ab, evs.Count, seeds - 1));
                 int shown = 0;
                 foreach (EvBox e in evs) { if (shown++ >= 60) break; MelonLoader.MelonLogger.Msg("town on field:   point " + e.Info); }
                 // Picture: black no floor, dark grey floor the hero can't reach, white reachable, red where a wall stopped the
@@ -677,7 +691,7 @@ namespace DualScreenBridge
                     for (int i = 1; i < gw - 1; i++)
                     {
                         int n = j * gw + i;
-                        if (pic.G[n] > 127 && (pic.G[n - 1] <= 127 || pic.G[n + 1] <= 127 || pic.G[n - gw] <= 127 || pic.G[n + gw] <= 127)) px[n] = new Color32(255, 210, 0, 255);
+                        if (oldG[n] > 127 && (oldG[n - 1] <= 127 || oldG[n + 1] <= 127 || oldG[n - gw] <= 127 || oldG[n + gw] <= 127)) px[n] = new Color32(255, 210, 0, 255);
                     }
                 var blue = new Color32(40, 110, 255, 255);
                 foreach (EvBox e in evs)
@@ -693,6 +707,13 @@ namespace DualScreenBridge
                             if (edge) px[j * gw + i] = blue;
                         }
                 }
+                if (fin != null)
+                    for (int j = 1; j < gh - 1; j++)
+                        for (int i = 1; i < gw - 1; i++)
+                        {
+                            int n = j * gw + i;
+                            if (fin[n] && (!fin[n - 1] || !fin[n + 1] || !fin[n - gw] || !fin[n + gw])) px[n] = new Color32(0, 255, 90, 255);
+                        }
                 px[start] = new Color32(0, 200, 0, 255);
                 var t = new Texture2D(gw, gh, TextureFormat.RGBA32, false);
                 t.SetPixels32(px); t.Apply();
@@ -702,6 +723,80 @@ namespace DualScreenBridge
                 UnityEngine.Object.Destroy(t);
             }
             catch (Exception e) { Log("wall probe: " + (e.InnerException ?? e).Message); }
+        }
+
+        // 0.13.9, John's rule: the photo outline (BuildOutline) is the edge, except where a wall the walk ran into lies past it;
+        // there the wall is the edge (whatever the yellow edge and those walls fence in counts as town). Then the town is cut
+        // 1 m past each gate exit (event points that leave for another map, not doors into buildings), which drops the
+        // bridges. Replaces pic.G (2 m soft edge); returns the new inside, or null if it looked wrong and the old edge stays.
+        private static bool[] WallOutline(Pic pic, bool[] wall, List<EvBox> evs)
+        {
+            int gw = pic.GW, gh = pic.GH, N = gw * gh; float cell = pic.Cell;
+            var Y = new bool[N]; int yIn = 0; double cx = 0, cy = 0;
+            for (int n = 0; n < N; n++) if (pic.G[n] > 127) { Y[n] = true; yIn++; cx += n % gw; cy += n / gw; }
+            if (yIn < 100) return null;
+            cx /= yIn; cy /= yIn;
+            // fence: the yellow inside plus the walls, their gaps bridged (1.5 m)
+            float[] dw = Dist(wall, gw, gh);
+            var fence = new bool[N];
+            for (int n = 0; n < N; n++) fence[n] = Y[n] || dw[n] <= 1.5f / cell;
+            var outside = new bool[N];
+            var q = new Queue<int>();
+            Action<int> Seed = n0 => { if (!outside[n0] && !fence[n0]) { outside[n0] = true; q.Enqueue(n0); } };
+            for (int i = 0; i < gw; i++) { Seed(i); Seed((gh - 1) * gw + i); }
+            for (int j = 0; j < gh; j++) { Seed(j * gw); Seed(j * gw + gw - 1); }
+            while (q.Count > 0)
+            {
+                int n = q.Dequeue(), x = n % gw, y = n / gw;
+                if (x > 0) Seed(n - 1); if (x < gw - 1) Seed(n + 1); if (y > 0) Seed(n - gw); if (y < gh - 1) Seed(n + gw);
+            }
+            var U = new bool[N];
+            for (int n = 0; n < N; n++) U[n] = Y[n] || !outside[n] || wall[n];
+            // close small gaps (1 m)
+            float[] d1 = Dist(U, gw, gh);
+            var dil = new bool[N]; for (int n = 0; n < N; n++) dil[n] = d1[n] <= 1f / cell;
+            float[] d2 = Dist(Not(dil), gw, gh);
+            for (int n = 0; n < N; n++) U[n] = d2[n] > 1f / cell;
+            // gate cuts
+            int exits = 0;
+            foreach (EvBox e in evs)
+            {
+                if (!e.Exit) continue;
+                float gx = (e.Pos.x - pic.MinX) / cell - 0.5f, gy = (e.Pos.z - pic.MinZ) / cell - 0.5f;
+                float dx = gx - (float)cx, dy = gy - (float)cy, L = Mathf.Sqrt(dx * dx + dy * dy);
+                if (L < 1f) continue;
+                dx /= L; dy /= L; exits++;
+                for (int j = 0; j < gh; j++)
+                    for (int i = 0; i < gw; i++)
+                    {
+                        float off = (i - gx) * dx + (j - gy) * dy, side = Mathf.Abs(-(i - gx) * dy + (j - gy) * dx);
+                        if (off > 1f / cell && side < 20f / cell) U[j * gw + i] = false;
+                    }
+            }
+            // keep the part joined to the middle of the town
+            int c0 = Mathf.Clamp((int)cy, 0, gh - 1) * gw + Mathf.Clamp((int)cx, 0, gw - 1);
+            if (!U[c0]) { float bd = float.MaxValue; for (int n = 0; n < N; n++) if (U[n]) { float ddx = n % gw - (float)cx, ddy = n / gw - (float)cy, dd = ddx * ddx + ddy * ddy; if (dd < bd) { bd = dd; c0 = n; } } }
+            var fin = new bool[N];
+            if (U[c0]) { fin[c0] = true; q.Enqueue(c0); }
+            while (q.Count > 0)
+            {
+                int n = q.Dequeue(), x = n % gw, y = n / gw;
+                if (x > 0 && U[n - 1] && !fin[n - 1]) { fin[n - 1] = true; q.Enqueue(n - 1); }
+                if (x < gw - 1 && U[n + 1] && !fin[n + 1]) { fin[n + 1] = true; q.Enqueue(n + 1); }
+                if (y > 0 && U[n - gw] && !fin[n - gw]) { fin[n - gw] = true; q.Enqueue(n - gw); }
+                if (y < gh - 1 && U[n + gw] && !fin[n + gw]) { fin[n + gw] = true; q.Enqueue(n + gw); }
+            }
+            int fIn = Count(fin), added = 0, removed = 0;
+            for (int n = 0; n < N; n++) { if (fin[n] && !Y[n]) added++; if (!fin[n] && Y[n]) removed++; }
+            if (fIn < yIn / 2 || fIn > yIn * 2)
+            {
+                MelonLoader.MelonLogger.Msg(string.Format("town on field: wall outline looked wrong ({0} squares against {1}); keeping the photo outline", fIn, yIn));
+                return null;
+            }
+            float[] edge = Dist(Not(fin), gw, gh);
+            for (int n = 0; n < N; n++) pic.G[n] = (byte)(255f * Mathf.Clamp01(edge[n] / (2f / cell)));
+            MelonLoader.MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "town on field: wall outline: {0} gate exit(s) cut 1 m out; {1:0} m2 added where walls lie past the photo outline, {2:0} m2 removed (bridges)", exits, added * cell * cell, removed * cell * cell));
+            return fin;
         }
 
         private static int Count(bool[] a) { int c = 0; foreach (bool b in a) if (b) c++; return c; }
@@ -777,7 +872,7 @@ namespace DualScreenBridge
         }
 
         // ---------- disk: a small header + gzip of the raw RGBA rows, written on a background thread ----------
-        private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".v8.raw.gz"); }
+        private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".v9.raw.gz"); }
 
         private static void Save(int map, Pic pic, Color32[] px, int w, int h)
         {
