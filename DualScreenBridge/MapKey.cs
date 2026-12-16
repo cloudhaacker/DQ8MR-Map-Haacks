@@ -22,6 +22,7 @@ namespace DualScreenBridge
         private static State state = State.Idle;
         internal static bool IsRising { get { return state == State.Rising; } }
         internal static bool Busy { get { return state != State.Idle; } }
+        internal static Camera FlyCamera { get { return flyCam != null && flyGo != null && flyGo.activeInHierarchy ? flyCam : null; } }
         private static float t, k, alpha, stamp, openDeadline, savedTimeScale = 1f, heroH = 2.3f, mainNear = 0.3f, mainFar = 1000f;
         private static GameObject flyGo;
         private static Camera flyCam;

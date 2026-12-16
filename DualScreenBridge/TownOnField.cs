@@ -29,7 +29,19 @@ namespace DualScreenBridge
     internal static class TownOnField
     {
         private struct Place { public float S, R, Tx, Tz, Ty; }
-        private sealed class Pic { public Texture2D Tex; public float MinX, MinZ, MaxX, MaxZ; public Vector2[] Hull = new Vector2[0]; }
+        private sealed class Pic
+        {
+            public Texture2D Tex; public float MinX, MinZ, MaxX, MaxZ; public Vector2[] Hull = new Vector2[0];
+            // 0.13.4: the town's outline as a grid (alpha 0-255, cell metres, from MinX/MinZ).
+            public byte[] G; public int GW, GH; public float Cell = 0.5f;
+            public float A(float x, float z)
+            {
+                if (G == null) return 1f;
+                int i = Mathf.FloorToInt((x - MinX) / Cell), j = Mathf.FloorToInt((z - MinZ) / Cell);
+                if (i < 0 || j < 0 || i >= GW || j >= GH) return 0f;
+                return G[j * GW + i] / 255f;
+            }
+        }
 
         private static readonly Dictionary<int, Place> builtIn = new Dictionary<int, Place>
         {
@@ -100,6 +112,7 @@ namespace DualScreenBridge
             {
                 Keys();
                 Sheets();
+                TownOutside();
                 if (!MapKey.IsRising) return;
                 int map = GameApi.MapNo();
                 if (map <= 0 || map == MapGeo.FieldMap || tried.Contains(map)) return;
@@ -208,6 +221,7 @@ namespace DualScreenBridge
             rt.antiAliasing = 4;
             RenderTexture prev = RenderTexture.active;
             Texture2D tex = new Texture2D(pw, ph, TextureFormat.RGBA32, false);
+            Texture2D shape = new Texture2D(pw, ph, TextureFormat.RGBA32, false);
             var watch = System.Diagnostics.Stopwatch.StartNew();
             try
             {
@@ -219,6 +233,17 @@ namespace DualScreenBridge
                 cam.Render();
                 RenderTexture.active = rt;
                 tex.ReadPixels(new Rect(0, 0, pw, ph), 0, 0);
+                // 0.13.4: a second photo of the structures only (no ground, flat sheets or trees), for the town's outline.
+                var structOff = new List<Renderer>();
+                float allArea = Mathf.Max(1f, b.size.x * b.size.z);
+                foreach (Renderer r in inc) if (r.enabled && !IsStructure(r, allArea)) { r.enabled = false; structOff.Add(r); }
+                try
+                {
+                    cam.Render();
+                    RenderTexture.active = rt;
+                    shape.ReadPixels(new Rect(0, 0, pw, ph), 0, 0);
+                }
+                finally { foreach (Renderer r in structOff) if (r != null) r.enabled = true; }
             }
             finally
             {
@@ -242,14 +267,32 @@ namespace DualScreenBridge
                 if (bg) { px[i] = new Color32(0, 0, 0, 0); keyed++; } else px[i].a = 255;
             }
             Vector2[] hull = TownHull(inc, b);
-            int cut = MaskToHull(px, pw, ph, minX, minZ, w, d, hull);
+            var pic = new Pic { MinX = minX, MinZ = minZ, MaxX = maxX, MaxZ = maxZ, Hull = hull };
+            Color32[] sp = shape.GetPixels32();
+            UnityEngine.Object.Destroy(shape);
+            int structCells = BuildOutline(pic, sp, pw, ph, w, d);
+            int cut = 0;
+            for (int j = 0; j < ph; j++)
+            {
+                float z = minZ + (j + 0.5f) / ph * d;
+                for (int i = 0; i < pw; i++)
+                {
+                    int n = j * pw + i;
+                    if (px[n].a == 0) continue;
+                    float k = pic.A(minX + (i + 0.5f) / pw * w, z);
+                    if (k >= 1f) continue;
+                    px[n].a = (byte)(px[n].a * k);
+                    cut++;
+                }
+            }
             Soften(px, pw, ph);
             tex.SetPixels32(px);
             tex.Apply(false, false);
             tex.wrapMode = TextureWrapMode.Clamp;
             tex.filterMode = FilterMode.Bilinear;
-            var pic = new Pic { Tex = tex, MinX = minX, MinZ = minZ, MaxX = maxX, MaxZ = maxZ, Hull = hull };
-            Log(string.Format(CultureInfo.InvariantCulture, "town {0}: outline of the walled town from {1} corners, {2:0}% of the photo outside it made see-through", map, hull.Length, 100f * cut / px.Length));
+            pic.Tex = tex;
+            Log(string.Format(CultureInfo.InvariantCulture, "town {0}: outline of the walled town from {1} structure cells (0.5 m), inside {2} hull corners; {3:0}% of the photo outside it made see-through", map, structCells, hull.Length, 100f * cut / px.Length));
+            SaveDebug(map, tex, pic);
             pics[map] = pic;
             Log(string.Format(CultureInfo.InvariantCulture, "town {0}: photographed from above, {1}x{2} px, x {3:0.0}..{4:0.0}, z {5:0.0}..{6:0.0}, {7} renderers left out, {8:0}% background, {9} ms",
                 map, pw, ph, minX, maxX, minZ, maxZ, wasOn.Count, 100f * keyed / px.Length, watch.ElapsedMilliseconds));
@@ -294,6 +337,136 @@ namespace DualScreenBridge
             Vector2 c0 = Vector2.zero; foreach (Vector2 q in h) c0 += q; c0 /= h.Count;
             for (int i = 0; i < h.Count; i++) h[i] += (h[i] - c0).normalized * 2f;
             return h.ToArray();
+        }
+
+        private static bool IsStructure(Renderer r, float allArea)
+        {
+            Bounds rb = r.bounds;
+            float area = rb.size.x * rb.size.z;
+            Material m = r.sharedMaterial;
+            string sh = m != null && m.shader != null ? m.shader.name : "";
+            if (area > allArea * 0.3f) return false;                   // the ground
+            if (rb.size.y < 0.6f && area > 150f) return false;         // flat ground / water sheets
+            if (sh.IndexOf("Tree", StringComparison.OrdinalIgnoreCase) >= 0 || r.name.StartsWith("tree", StringComparison.OrdinalIgnoreCase)) return false;
+            return true;
+        }
+
+        // Structures photo -> 0.5 m grid -> gaps closed (10 m) -> enclosed spaces (plazas) filled -> 1 m wider ->
+        // kept inside the convex hull -> 2 m soft edge. Returns how many cells the structures covered.
+        private static int BuildOutline(Pic pic, Color32[] sp, int pw, int ph, float w, float d)
+        {
+            float cell = pic.Cell;
+            int gw = Mathf.Max(1, Mathf.CeilToInt(w / cell)), gh = Mathf.Max(1, Mathf.CeilToInt(d / cell));
+            var occ = new bool[gw * gh];
+            int count = 0;
+            for (int j = 0; j < ph; j++)
+                for (int i = 0; i < pw; i++)
+                {
+                    Color32 c = sp[j * pw + i];
+                    if (c.r > 200 && c.g < 60 && c.b > 200) continue;
+                    int gi = Mathf.Min(gw - 1, i * gw / pw), gj = Mathf.Min(gh - 1, j * gh / ph);
+                    if (!occ[gj * gw + gi]) { occ[gj * gw + gi] = true; count++; }
+                }
+            pic.GW = gw; pic.GH = gh; pic.G = new byte[gw * gh];
+            if (count < 50)
+            {
+                // Nothing to go by: the convex hull alone.
+                for (int j = 0; j < gh; j++) for (int i = 0; i < gw; i++)
+                    pic.G[j * gw + i] = (byte)(255f * Mathf.Clamp01((Inside(pic.Hull, new Vector2(pic.MinX + (i + 0.5f) * cell, pic.MinZ + (j + 0.5f) * cell)) + 3f) / 3f));
+                return count;
+            }
+            float R = 10f / cell;
+            float[] dist = Dist(occ, gw, gh);
+            var dil = new bool[occ.Length];
+            for (int n = 0; n < occ.Length; n++) dil[n] = dist[n] <= R;
+            // Fill: whatever the outside can't reach is inside.
+            var reach = new bool[occ.Length];
+            var q = new Queue<int>();
+            Action<int, int> Seed = (x0, y0) =>
+            {
+                int n0 = y0 * gw + x0;
+                if (reach[n0] || dil[n0]) return;
+                reach[n0] = true; q.Enqueue(n0);
+            };
+            for (int i = 0; i < gw; i++) { Seed(i, 0); Seed(i, gh - 1); }
+            for (int j = 0; j < gh; j++) { Seed(0, j); Seed(gw - 1, j); }
+            while (q.Count > 0)
+            {
+                int n = q.Dequeue(), x = n % gw, y = n / gw;
+                if (x > 0) Seed(x - 1, y); if (x < gw - 1) Seed(x + 1, y); if (y > 0) Seed(x, y - 1); if (y < gh - 1) Seed(x, y + 1);
+            }
+            var outside = new bool[occ.Length];
+            for (int n = 0; n < occ.Length; n++) outside[n] = reach[n];
+            float[] toOut = Dist(outside, gw, gh);
+            var closed = new bool[occ.Length];
+            for (int n = 0; n < occ.Length; n++) closed[n] = toOut[n] > R - 2f / cell;   // closing, then 1 m wider
+            var notClosed = new bool[occ.Length];
+            for (int n = 0; n < occ.Length; n++) notClosed[n] = !closed[n];
+            float[] edge = Dist(notClosed, gw, gh);
+            for (int j = 0; j < gh; j++)
+                for (int i = 0; i < gw; i++)
+                {
+                    int n = j * gw + i;
+                    float a = Mathf.Clamp01(edge[n] / (2f / cell));
+                    if (pic.Hull.Length >= 3) a *= Mathf.Clamp01((Inside(pic.Hull, new Vector2(pic.MinX + (i + 0.5f) * cell, pic.MinZ + (j + 0.5f) * cell)) + 2f) / 2f);
+                    pic.G[n] = (byte)(a * 255f);
+                }
+            return count;
+        }
+
+        // Chamfer distance (in cells) to the nearest true cell.
+        private static float[] Dist(bool[] on, int w, int h)
+        {
+            var d = new float[w * h];
+            for (int n = 0; n < d.Length; n++) d[n] = on[n] ? 0f : 1e9f;
+            const float D = 1.4142f;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int n = y * w + x; float v = d[n];
+                    if (v == 0f) continue;
+                    if (x > 0) v = Mathf.Min(v, d[n - 1] + 1f);
+                    if (y > 0)
+                    {
+                        v = Mathf.Min(v, d[n - w] + 1f);
+                        if (x > 0) v = Mathf.Min(v, d[n - w - 1] + D);
+                        if (x < w - 1) v = Mathf.Min(v, d[n - w + 1] + D);
+                    }
+                    d[n] = v;
+                }
+            for (int y = h - 1; y >= 0; y--)
+                for (int x = w - 1; x >= 0; x--)
+                {
+                    int n = y * w + x; float v = d[n];
+                    if (v == 0f) continue;
+                    if (x < w - 1) v = Mathf.Min(v, d[n + 1] + 1f);
+                    if (y < h - 1)
+                    {
+                        v = Mathf.Min(v, d[n + w] + 1f);
+                        if (x < w - 1) v = Mathf.Min(v, d[n + w + 1] + D);
+                        if (x > 0) v = Mathf.Min(v, d[n + w - 1] + D);
+                    }
+                    d[n] = v;
+                }
+            return d;
+        }
+
+        // For John: the photo and its outline as PNGs next to the saved picture.
+        private static void SaveDebug(int map, Texture2D tex, Pic pic)
+        {
+            try
+            {
+                string dir = Path.Combine(Dir(), "towns");
+                Directory.CreateDirectory(dir);
+                File.WriteAllBytes(Path.Combine(dir, "town" + map + "-photo.png"), tex.EncodeToPNG());
+                var o = new Texture2D(pic.GW, pic.GH, TextureFormat.RGBA32, false);
+                var c = new Color32[pic.GW * pic.GH];
+                for (int n = 0; n < c.Length; n++) { byte v = pic.G[n]; c[n] = new Color32(v, v, v, 255); }
+                o.SetPixels32(c); o.Apply();
+                File.WriteAllBytes(Path.Combine(dir, "town" + map + "-outline.png"), o.EncodeToPNG());
+                UnityEngine.Object.Destroy(o);
+            }
+            catch (Exception e) { Log("saving the town photo PNGs: " + e.Message); }
         }
 
         private static float Cross(Vector2 o, Vector2 a, Vector2 b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); }
@@ -350,7 +523,7 @@ namespace DualScreenBridge
         }
 
         // ---------- disk: a small header + gzip of the raw RGBA rows, written on a background thread ----------
-        private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".v3.raw.gz"); }
+        private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".v4.raw.gz"); }
 
         private static void Save(int map, Pic pic, Color32[] px, int w, int h)
         {
@@ -358,7 +531,7 @@ namespace DualScreenBridge
             for (int i = 0; i < px.Length; i++) { raw[i * 4] = px[i].r; raw[i * 4 + 1] = px[i].g; raw[i * 4 + 2] = px[i].b; raw[i * 4 + 3] = px[i].a; }
             string path = PicPath(map);
             float a = pic.MinX, bz = pic.MinZ, c = pic.MaxX, dz = pic.MaxZ;
-            Vector2[] hull = pic.Hull;
+            Vector2[] hull = pic.Hull; byte[] grid = pic.G; int gw = pic.GW, gh = pic.GH;
             new Thread(delegate ()
             {
                 try
@@ -368,8 +541,9 @@ namespace DualScreenBridge
                     using (GZipStream gz = new GZipStream(fs, CompressionMode.Compress))
                     using (BinaryWriter bw = new BinaryWriter(gz))
                     {
-                        bw.Write(0x4D485433); bw.Write(w); bw.Write(h); bw.Write(a); bw.Write(bz); bw.Write(c); bw.Write(dz);
+                        bw.Write(0x4D485434); bw.Write(w); bw.Write(h); bw.Write(a); bw.Write(bz); bw.Write(c); bw.Write(dz);
                         bw.Write(hull.Length); foreach (Vector2 q in hull) { bw.Write(q.x); bw.Write(q.y); }
+                        bw.Write(grid != null ? gw : 0); bw.Write(grid != null ? gh : 0); if (grid != null) bw.Write(grid);
                         bw.Write(raw);
                     }
                 }
@@ -390,12 +564,14 @@ namespace DualScreenBridge
                 using (GZipStream gz = new GZipStream(fs, CompressionMode.Decompress))
                 using (BinaryReader br = new BinaryReader(gz))
                 {
-                    if (br.ReadInt32() != 0x4D485433) return null;
+                    if (br.ReadInt32() != 0x4D485434) return null;
                     int w = br.ReadInt32(), h = br.ReadInt32();
                     p = new Pic { MinX = br.ReadSingle(), MinZ = br.ReadSingle(), MaxX = br.ReadSingle(), MaxZ = br.ReadSingle() };
                     int hn = br.ReadInt32();
                     p.Hull = new Vector2[Mathf.Clamp(hn, 0, 4096)];
                     for (int i = 0; i < p.Hull.Length; i++) p.Hull[i] = new Vector2(br.ReadSingle(), br.ReadSingle());
+                    int ggw = br.ReadInt32(), ggh = br.ReadInt32();
+                    if (ggw > 0 && ggh > 0) { p.GW = ggw; p.GH = ggh; p.G = br.ReadBytes(ggw * ggh); if (p.G.Length != ggw * ggh) p.G = null; }
                     byte[] raw = br.ReadBytes(w * h * 4);
                     if (raw.Length != w * h * 4) return null;
                     p.Tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
@@ -580,7 +756,7 @@ namespace DualScreenBridge
             Places()[map] = p;
             SavePlaces();
             DropSheet(map);
-            Log(string.Format(CultureInfo.InvariantCulture, "town {0} on the field: scale {1:0.0000}, turn {2:0.00}, at {3:0.00},{4:0.00}, height {5:0.00}{6}", map, p.S, p.R, p.Tx, p.Tz, p.Ty, reset ? " (built-in values)" : ""));
+            MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "town on field: town {0} on the field: scale {1:0.0000}, turn {2:0.00}, at {3:0.00},{4:0.00}, height {5:0.00}{6}", map, p.S, p.R, p.Tx, p.Tz, p.Ty, reset ? " (built-in values)" : ""));
         }
 
         // ---------- the town as a sheet in the 3D field (fly-up and MapCamera's F5 fly test) ----------
@@ -595,7 +771,7 @@ namespace DualScreenBridge
         private static void Sheets()
         {
             float now = Time.unscaledTime;
-            if (now >= nextSheetCheck || (flyCam == null && GameApi.MapNo() == MapGeo.FieldMap && MapKey.Busy))
+            if (now >= nextSheetCheck)
             {
                 nextSheetCheck = now + 0.25f;
                 flyTestOn = false;
@@ -631,9 +807,9 @@ namespace DualScreenBridge
                 sheetMap = kv.Key;
                 // 0.13.3: fades in as the camera climbs from 25 m to 80 m above the town (and out on the way down); once it is
                 // mostly in, the field's own model of the town is switched off so only the photo shows.
-                Camera seen = flyCam != null ? flyCam : Camera.main;
-                float up = seen != null ? seen.transform.position.y - kv.Value.Ty : 0f;
-                if (flyCam == null && MapKey.Busy && !MapKey.IsRising) up = 1000f;   // the map is up: the flight camera is off
+                // 0.13.4: our own flight camera renders by hand, so it isn't in Camera.allCameras; read it from MapKey.
+                Camera seen = flyTestOn ? flyCam : (MapKey.FlyCamera != null ? MapKey.FlyCamera : flyCam);
+                float up = seen != null ? seen.transform.position.y - kv.Value.Ty : 1000f;
                 float a = Mathf.Clamp01((up - 25f) / 55f);
                 a = a * a * (3f - 2f * a);
                 MeshRenderer mr = go.GetComponent<MeshRenderer>();
@@ -674,9 +850,9 @@ namespace DualScreenBridge
                 if (r.name.StartsWith("MapHaacks") || (r.transform.root != null && r.transform.root.name.StartsWith("MapHaacks"))) continue;
                 Bounds rb = r.bounds;
                 if (rb.size.x > 250f || rb.size.z > 250f) continue;
-                // Wholly inside the outline (10 m slack): the walls, houses and smoke, never a ground tile that only overlaps it.
-                if (Inside(outline, new Vector2(rb.min.x, rb.min.z)) < -10f || Inside(outline, new Vector2(rb.max.x, rb.min.z)) < -10f
-                    || Inside(outline, new Vector2(rb.max.x, rb.max.z)) < -10f || Inside(outline, new Vector2(rb.min.x, rb.max.z)) < -10f) continue;
+                // Wholly inside the town's outline: the walls, houses and smoke, never a ground tile or a bridge outside the walls.
+                if (Inside(outline, new Vector2(rb.center.x, rb.center.z)) < -10f) continue;
+                if (!InTown(pic, p, rb.min.x, rb.min.z) || !InTown(pic, p, rb.max.x, rb.min.z) || !InTown(pic, p, rb.max.x, rb.max.z) || !InTown(pic, p, rb.min.x, rb.max.z)) continue;
                 r.enabled = false;
                 list.Add(r);
             }
@@ -684,6 +860,55 @@ namespace DualScreenBridge
             if (fieldLogs < 6) { fieldLogs++; Log("town " + map + ": the field's own town model switched off while the photo shows (" + list.Count + " pieces)"); }
         }
         private static int fieldLogs;
+
+        private static readonly List<Renderer> townOff = new List<Renderer>();
+        private static int townOffMap = int.MinValue, townOffLogs;
+
+        // While the map key's flight runs in a town, the town's own pieces that lie wholly outside its outline (trees, grass
+        // slabs past the walls) are switched off; back on when it ends or the place changes.
+        private static void TownOutside()
+        {
+            int map = GameApi.MapNo();
+            bool want = MapKey.Busy && map > 0 && map != MapGeo.FieldMap;
+            if (!want || map != townOffMap)
+            {
+                foreach (Renderer r in townOff) if (r != null) r.enabled = true;
+                townOff.Clear();
+                townOffMap = int.MinValue;
+                if (!want) return;
+            }
+            if (townOffMap == map) return;
+            Pic pic;
+            if (!pics.TryGetValue(map, out pic) || pic == null) pic = Load(map);
+            if (pic == null || pic.G == null) return;
+            townOffMap = map;
+            foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
+            {
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy || r is SkinnedMeshRenderer) continue;
+                if (r.name.StartsWith("MapHaacks") || (r.transform.root != null && r.transform.root.name.StartsWith("MapHaacks"))) continue;
+                Bounds rb = r.bounds;
+                if (rb.size.x > 300f || rb.size.z > 300f) continue;
+                if (pic.A(rb.min.x, rb.min.z) > 0.05f || pic.A(rb.max.x, rb.min.z) > 0.05f || pic.A(rb.max.x, rb.max.z) > 0.05f || pic.A(rb.min.x, rb.max.z) > 0.05f || pic.A(rb.center.x, rb.center.z) > 0.05f) continue;
+                if (Mathf.Abs(rb.center.x - (pic.MinX + pic.MaxX) * 0.5f) > 250f || Mathf.Abs(rb.center.z - (pic.MinZ + pic.MaxZ) * 0.5f) > 250f) continue;
+                r.enabled = false;
+                townOff.Add(r);
+            }
+            if (townOffLogs < 6) { townOffLogs++; Log("town " + map + ": " + townOff.Count + " pieces outside the walls switched off for the flight"); }
+        }
+
+        private static bool InTown(Pic pic, Place p, float fx, float fz)
+        {
+            Vector2 t = FromField(p, fx, fz);
+            if (pic.G == null) return Inside(pic.Hull, t) >= -10f;
+            return pic.A(t.x, t.y) > 0.3f;
+        }
+
+        private static Vector2 FromField(Place p, float fx, float fz)
+        {
+            float r = -p.R * Mathf.Deg2Rad, c = Mathf.Cos(r), s = Mathf.Sin(r);
+            float x = (fx - p.Tx) / p.S, z = (fz - p.Tz) / p.S;
+            return new Vector2(x * c - z * s, x * s + z * c);
+        }
 
         private static GameObject MakeSheet(int map, Place p, Pic pic)
         {
@@ -734,6 +959,6 @@ namespace DualScreenBridge
             sheets.Remove(map);
         }
 
-        private static void Log(string s) { if (logs < 80) { logs++; MelonLogger.Msg("town on field: " + s); } }
+        private static void Log(string s) { if (logs < 150) { logs++; MelonLogger.Msg("town on field: " + s); } }
     }
 }
