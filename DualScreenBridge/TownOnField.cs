@@ -296,6 +296,7 @@ namespace DualScreenBridge
             pic.Tex = tex;
             Log(string.Format(CultureInfo.InvariantCulture, "town {0}: outline of the walled town from {1} structure cells (0.5 m), inside {2} hull corners; {3} pieces outside the walls left out (bridges, torches...); {4:0}% of the photo outside it made see-through", map, structCells, hull.Length, pic.Dropped, 100f * cut / px.Length));
             SaveDebug(map, tex, pic);
+            WallProbe(map, pic, h);
             pics[map] = pic;
             Log(string.Format(CultureInfo.InvariantCulture, "town {0}: photographed from above, {1}x{2} px, x {3:0.0}..{4:0.0}, z {5:0.0}..{6:0.0}, {7} renderers left out, {8:0}% background, {9} ms",
                 map, pw, ph, minX, maxX, minZ, maxZ, wasOn.Count, 100f * keyed / px.Length, watch.ElapsedMilliseconds));
@@ -383,7 +384,7 @@ namespace DualScreenBridge
             // outline's edge: take its cells out and close again; if most of its footprint is then outside, it only stood
             // out there on its own, so it goes. Gatehouses sit in the wall line and stay inside without themselves.
             int dropped = 0;
-            if (pieces != null)
+            if (pieces != null && DropOutside)
             {
                 var edgeDist = Dist(Not(closed), gw, gh);
                 foreach (Bounds rb in pieces)
@@ -415,6 +416,10 @@ namespace DualScreenBridge
                 }
             return count;
         }
+
+        // 0.13.5's dropping of low pieces at the edge also took out big parts of the town (John's test); off until we have
+        // something better to go by (the wall probe below).
+        private const bool DropOutside = false;
 
         private static bool[] Not(bool[] a) { var b = new bool[a.Length]; for (int n = 0; n < a.Length; n++) b[n] = !a[n]; return b; }
 
@@ -497,6 +502,109 @@ namespace DualScreenBridge
         }
 
         // For John: the photo and its outline as PNGs next to the saved picture.
+        // 0.13.6 probe (John's idea): the invisible walls that keep the hero in town. The game's character collision is on
+        // layers 23/24 (move.UnityGetLayerMask(CHARA) = 25165824). Floor heights come from rays down on those layers; then a
+        // fill from the hero's spot steps to the next 0.5 m square unless the floor jumps or a ray sideways at knee height hits
+        // a wall. What the hero can reach is the walled town. Only logged and saved as towns/town<map>-walls.png for now.
+        private static void WallProbe(int map, Pic pic, Vector3 hero)
+        {
+            try
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                const int Mask = 25165824;
+                int gw = pic.GW, gh = pic.GH, N = gw * gh;
+                float cell = pic.Cell, top = hero.y + 80f;
+                var floor = new float[N];
+                var has = new bool[N];
+                RaycastHit hit;
+                for (int j = 0; j < gh; j++)
+                    for (int i = 0; i < gw; i++)
+                    {
+                        var o = new Vector3(pic.MinX + (i + 0.5f) * cell, top, pic.MinZ + (j + 0.5f) * cell);
+                        if (Physics.Raycast(o, Vector3.down, out hit, 200f, Mask, QueryTriggerInteraction.Ignore)) { floor[j * gw + i] = hit.point.y; has[j * gw + i] = true; }
+                    }
+                int hi = Mathf.Clamp(Mathf.FloorToInt((hero.x - pic.MinX) / cell), 0, gw - 1), hj = Mathf.Clamp(Mathf.FloorToInt((hero.z - pic.MinZ) / cell), 0, gh - 1);
+                var reach = new bool[N];
+                var wall = new bool[N];
+                var q = new Queue<int>();
+                int start = hj * gw + hi;
+                if (!has[start])
+                {
+                    // nudge to the nearest square with floor
+                    float bd = float.MaxValue;
+                    for (int n = 0; n < N; n++) if (has[n]) { float dx = n % gw - hi, dy = n / gw - hj, dd = dx * dx + dy * dy; if (dd < bd) { bd = dd; start = n; } }
+                }
+                int reached = 0, rays = 0;
+                if (has[start]) { reach[start] = true; q.Enqueue(start); reached++; }
+                int[] di = { 1, -1, 0, 0 }, dj = { 0, 0, 1, -1 };
+                while (q.Count > 0)
+                {
+                    int n = q.Dequeue(), x = n % gw, y = n / gw;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        int nx = x + di[k], ny = y + dj[k];
+                        if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue;
+                        int m = ny * gw + nx;
+                        if (reach[m] || !has[m]) continue;
+                        if (Mathf.Abs(floor[m] - floor[n]) > 1.2f) continue;
+                        var a = new Vector3(pic.MinX + (x + 0.5f) * cell, Mathf.Max(floor[n], floor[m]) + 0.8f, pic.MinZ + (y + 0.5f) * cell);
+                        rays++;
+                        if (Physics.Raycast(a, new Vector3(di[k], 0f, dj[k]), cell, Mask, QueryTriggerInteraction.Ignore)) { wall[m] = true; continue; }
+                        reach[m] = true; reached++; q.Enqueue(m);
+                    }
+                }
+                // Colliders in the town, by layer, and the triggers (gate exits are likely among them).
+                var byLayer = new Dictionary<int, int>();
+                var trig = new List<Collider>();
+                var area = new Bounds(new Vector3(pic.MinX + gw * cell / 2f, hero.y, pic.MinZ + gh * cell / 2f), new Vector3(gw * cell, 400f, gh * cell));
+                foreach (Collider c in UnityEngine.Object.FindObjectsOfType<Collider>())
+                {
+                    if (c == null || !c.enabled || !c.bounds.Intersects(area)) continue;
+                    int L = c.gameObject.layer; int cnt; byLayer.TryGetValue(L, out cnt); byLayer[L] = cnt + 1;
+                    if (c.isTrigger) trig.Add(c);
+                }
+                var sb = new System.Text.StringBuilder();
+                foreach (var kv in byLayer) sb.Append(" layer ").Append(kv.Key).Append(" x").Append(kv.Value);
+                MelonLoader.MelonLogger.Msg(string.Format("town on field: town {0} wall probe: {1} of {2} squares have floor, hero can reach {3} ({4:0}% of the photo), {5} wall rays, {6} ms; colliders{7}; {8} triggers",
+                    map, Count(has), N, reached, 100f * reached / N, rays, sw.ElapsedMilliseconds, sb, trig.Count));
+                int shown = 0;
+                foreach (Collider c in trig)
+                {
+                    if (shown++ >= 30) break;
+                    Bounds b = c.bounds;
+                    MelonLoader.MelonLogger.Msg(string.Format("town on field:   trigger {0} (parent {1}, layer {2}, {3}) {4:0.0}x{5:0.0} m at {6:0.0},{7:0.0}", c.name, c.transform.parent != null ? c.transform.parent.name : "-", c.gameObject.layer, c.GetType().Name, b.size.x, b.size.z, b.center.x, b.center.z));
+                }
+                // Picture: black no floor, dark grey floor the hero can't reach, white reachable, red where a wall stopped the fill,
+                // blue trigger boxes, the photo's outline as a yellow edge.
+                var px = new Color32[N];
+                for (int n = 0; n < N; n++)
+                    px[n] = reach[n] ? new Color32(235, 235, 235, 255) : wall[n] ? new Color32(220, 40, 40, 255) : has[n] ? new Color32(70, 70, 70, 255) : new Color32(0, 0, 0, 255);
+                foreach (Collider c in trig)
+                {
+                    int i0, j0, i1, j1;
+                    if (!CellRect(pic, c.bounds, out i0, out j0, out i1, out j1)) continue;
+                    for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++) if (i == i0 || i == i1 || j == j0 || j == j1) px[j * gw + i] = new Color32(40, 110, 255, 255);
+                }
+                for (int j = 1; j < gh - 1; j++)
+                    for (int i = 1; i < gw - 1; i++)
+                    {
+                        int n = j * gw + i;
+                        bool inO = pic.G[n] > 127;
+                        if (inO && (pic.G[n - 1] <= 127 || pic.G[n + 1] <= 127 || pic.G[n - gw] <= 127 || pic.G[n + gw] <= 127)) px[n] = new Color32(255, 210, 0, 255);
+                    }
+                px[start] = new Color32(0, 200, 0, 255);
+                var t = new Texture2D(gw, gh, TextureFormat.RGBA32, false);
+                t.SetPixels32(px); t.Apply();
+                string dir = Path.Combine(Dir(), "towns");
+                Directory.CreateDirectory(dir);
+                File.WriteAllBytes(Path.Combine(dir, "town" + map + "-walls.png"), t.EncodeToPNG());
+                UnityEngine.Object.Destroy(t);
+            }
+            catch (Exception e) { Log("wall probe: " + (e.InnerException ?? e).Message); }
+        }
+
+        private static int Count(bool[] a) { int c = 0; foreach (bool b in a) if (b) c++; return c; }
+
         private static void SaveDebug(int map, Texture2D tex, Pic pic)
         {
             try
@@ -568,7 +676,7 @@ namespace DualScreenBridge
         }
 
         // ---------- disk: a small header + gzip of the raw RGBA rows, written on a background thread ----------
-        private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".v5.raw.gz"); }
+        private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".v6.raw.gz"); }
 
         private static void Save(int map, Pic pic, Color32[] px, int w, int h)
         {
