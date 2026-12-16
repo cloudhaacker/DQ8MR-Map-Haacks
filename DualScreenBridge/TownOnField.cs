@@ -569,28 +569,40 @@ namespace DualScreenBridge
             };
             try
             {
-                dqCScene sc = dq_main.ActiveScene;
-                if (sc != null && sc.Map != null)
-                    foreach (CSceneMap sm in sc.Map)
+                // dq_main.ActiveScene, CScene.Map, CSceneMap.Map, CMap.MapPartsList and CList.data are private: reflection.
+                object sc = PrivField(typeof(dq_main), null, "ActiveScene");
+                var maps = PrivField(typeof(CScene), sc, "Map") as Array;
+                if (maps != null)
+                    foreach (object sm in maps)
                     {
-                        if (sm == null || sm.Map == null) continue;
-                        Scan(sm.Map.FuncPointMngr, "map");
-                        if (sm.Map.MapPartsList == null) continue;
-                        foreach (var head in sm.Map.MapPartsList)
+                        var cmap = PrivField(typeof(CSceneMap), sm, "Map") as CMap;
+                        if (cmap == null) continue;
+                        Scan(cmap.FuncPointMngr, "map");
+                        var parts = PrivField(typeof(CMap), cmap, "MapPartsList") as Array;
+                        if (parts == null) continue;
+                        foreach (object head in parts)
                         {
-                            var node = head; int g = 0;
+                            object node = head; int g = 0;
                             var vis = new HashSet<object>();
                             while (node != null && vis.Add(node) && g++ < 5000)
                             {
-                                CMapParts mp = node.data;
+                                var mp = PrivField(node.GetType(), node, "data") as CMapParts;
                                 if (mp != null) Scan(mp.FuncPointMngr, "part");
-                                node = node.GetNext();
+                                var nx = node.GetType().GetMethod("GetNext", BindingFlags.Public | BindingFlags.Instance);
+                                node = nx != null ? nx.Invoke(node, null) : null;
                             }
                         }
                     }
             }
             catch (Exception e) { Log("event points: " + (e.InnerException ?? e).Message); }
             return list;
+        }
+
+        private static object PrivField(Type t, object o, string name)
+        {
+            if (t == null || (o == null && name != "ActiveScene")) return null;
+            FieldInfo f = t.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static);
+            return f != null ? f.GetValue(o) : null;
         }
 
         private static void WallProbe(int map, Pic pic, Vector3 hero)
@@ -650,7 +662,8 @@ namespace DualScreenBridge
                 foreach (var kv in byLayer) sb.Append(" layer ").Append(kv.Key).Append(" x").Append(kv.Value);
                 var ab = new System.Text.StringBuilder();
                 foreach (var kv in attrSeen) ab.Append(" [").Append(kv.Key).Append("] x").Append(kv.Value);
-                List<EvBox> evs = EventPoints(area);
+                List<EvBox> evs;
+                try { evs = EventPoints(area); } catch (Exception e) { evs = new List<EvBox>(); Log("event points: " + (e.InnerException ?? e).Message); }
                 MelonLoader.MelonLogger.Msg(string.Format("town on field: town {0} wall probe: {1} of {2} squares have floor, hero can reach {3} ({4:0}% of the photo), {5} wall rays, {6} camera-only hits skipped, {7} ms; colliders{8}; triangle kinds (mask/atari/pass){9}; {10} event points",
                     map, Count(has), N, reached, 100f * reached / N, rays, camOnlySkipped, sw.ElapsedMilliseconds, sb, ab, evs.Count));
                 int shown = 0;
@@ -764,7 +777,7 @@ namespace DualScreenBridge
         }
 
         // ---------- disk: a small header + gzip of the raw RGBA rows, written on a background thread ----------
-        private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".v7.raw.gz"); }
+        private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".v8.raw.gz"); }
 
         private static void Save(int map, Pic pic, Color32[] px, int w, int h)
         {
