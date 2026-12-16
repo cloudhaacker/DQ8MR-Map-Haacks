@@ -502,16 +502,103 @@ namespace DualScreenBridge
         }
 
         // For John: the photo and its outline as PNGs next to the saved picture.
-        // 0.13.6 probe (John's idea): the invisible walls that keep the hero in town. The game's character collision is on
-        // layers 23/24 (move.UnityGetLayerMask(CHARA) = 25165824). Floor heights come from rays down on those layers; then a
-        // fill from the hero's spot steps to the next 0.5 m square unless the floor jumps or a ray sideways at knee height hits
-        // a wall. What the hero can reach is the walled town. Only logged and saved as towns/town<map>-walls.png for now.
+        // 0.13.6/0.13.7 probe (John's idea): the invisible walls that keep the hero in town. 0.13.6 looked on layers 23/24 and
+        // found only building boxes; the game's own ground check (FieldUtility.GetGroundHeight) uses mask 12582912 = layers
+        // 22/23, and each collider's CollisionAttr says per triangle what it blocks (mask CAMERA = camera only). So: layers
+        // 22-24, camera-only triangles skipped. Floor from rays down, then a fill from the hero's spot that steps 0.5 m unless
+        // the floor jumps or a ray sideways at knee height hits a wall. Event points (the map's function points, where gate
+        // exits should be) are listed and drawn. Saved as towns/town<map>-walls.png; not used for the outline yet.
+        private const int WalkMask = 12582912 | (1 << 24);
+        private static int camOnlySkipped;
+        private static readonly Dictionary<string, int> attrSeen = new Dictionary<string, int>();
+
+        private static bool Walkable(RaycastHit h)
+        {
+            CollisionAttrData d = null;
+            try { var ca = h.collider != null ? h.collider.GetComponent<CollisionAttr>() : null; if (ca != null) d = ca.FindData(h.triangleIndex); } catch { }
+            string key = d == null ? "no attr" : d.mask + "/" + d.atari + "/" + d.pass;
+            int c; attrSeen.TryGetValue(key, out c); attrSeen[key] = c + 1;
+            if (d != null && d.mask == COL_SELECT.CAMERA) { camOnlySkipped++; return false; }
+            return true;
+        }
+
+        private static bool FirstHit(Vector3 o, Vector3 dir, float len, out RaycastHit best)
+        {
+            best = default(RaycastHit);
+            RaycastHit[] hits = Physics.RaycastAll(o, dir, len, WalkMask, QueryTriggerInteraction.Ignore);
+            float bd = float.MaxValue; bool any = false;
+            foreach (RaycastHit h in hits) if (h.distance < bd && Walkable(h)) { bd = h.distance; best = h; any = true; }
+            return any;
+        }
+
+        private struct EvBox { public string Name, Info; public Vector3 Pos, Size; public float RotY; }
+
+        private static List<EvBox> EventPoints(Bounds area)
+        {
+            var list = new List<EvBox>();
+            var seen = new HashSet<object>();
+            Action<CFuncPointMngr, string> Scan = (mngr, where) =>
+            {
+                if (mngr == null || !seen.Add(mngr)) return;
+                for (int t = 1; t < 16; t++)
+                {
+                    try
+                    {
+                        mngr.GetStart((FP_TYPE)t);
+                        CFuncPoint fp; int guard = 0;
+                        while ((fp = mngr.Get()) != null && guard++ < 2000)
+                        {
+                            Vector3 p = fp.GetFuncPos(), sc = fp.GetFuncScale(), r = fp.GetFuncRot();
+                            Vector3 up = p, us = sc; bool conv = false;
+                            if (!area.Contains(new Vector3(p.x, area.center.y, p.z)))
+                            {
+                                try { up = Conversion.DQ8ToUnityPos(p); Vector3 u2 = Conversion.DQ8ToUnityPos(p + sc); us = new Vector3(Mathf.Abs(u2.x - up.x), Mathf.Abs(u2.y - up.y), Mathf.Abs(u2.z - up.z)); conv = true; } catch { }
+                            }
+                            if (!area.Contains(new Vector3(up.x, area.center.y, up.z))) continue;
+                            string ev = "";
+                            if ((FP_TYPE)t == FP_TYPE.EVENT)
+                                try { CFuncEventData e = fp.event_data; if (e != null) ev = string.Format(" event {0} no {1} p {2},{3},{4} mark {5} str '{6}' func '{7}'", e.type, e.no, e.param1, e.param2, e.param3, e.draw_mark, e.str, e.funceventstr); } catch { }
+                            list.Add(new EvBox { Name = fp.name, Pos = up, Size = us, RotY = r.y,
+                                Info = string.Format("{0} [{1}] in {2}{3} on {4} raw pos {5:0.0},{6:0.0},{7:0.0} scale {8:0.00},{9:0.00},{10:0.00} rot {11:0.0}{12}",
+                                    fp.name, (FP_TYPE)t, where, conv ? " (converted)" : "", fp.on_flg, p.x, p.y, p.z, sc.x, sc.y, sc.z, r.y, ev) });
+                        }
+                        mngr.GetEnd();
+                    }
+                    catch { }
+                }
+            };
+            try
+            {
+                dqCScene sc = dq_main.ActiveScene;
+                if (sc != null && sc.Map != null)
+                    foreach (CSceneMap sm in sc.Map)
+                    {
+                        if (sm == null || sm.Map == null) continue;
+                        Scan(sm.Map.FuncPointMngr, "map");
+                        if (sm.Map.MapPartsList == null) continue;
+                        foreach (var head in sm.Map.MapPartsList)
+                        {
+                            var node = head; int g = 0;
+                            var vis = new HashSet<object>();
+                            while (node != null && vis.Add(node) && g++ < 5000)
+                            {
+                                CMapParts mp = node.data;
+                                if (mp != null) Scan(mp.FuncPointMngr, "part");
+                                node = node.GetNext();
+                            }
+                        }
+                    }
+            }
+            catch (Exception e) { Log("event points: " + (e.InnerException ?? e).Message); }
+            return list;
+        }
+
         private static void WallProbe(int map, Pic pic, Vector3 hero)
         {
             try
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                const int Mask = 25165824;
+                camOnlySkipped = 0; attrSeen.Clear();
                 int gw = pic.GW, gh = pic.GH, N = gw * gh;
                 float cell = pic.Cell, top = hero.y + 80f;
                 var floor = new float[N];
@@ -521,7 +608,7 @@ namespace DualScreenBridge
                     for (int i = 0; i < gw; i++)
                     {
                         var o = new Vector3(pic.MinX + (i + 0.5f) * cell, top, pic.MinZ + (j + 0.5f) * cell);
-                        if (Physics.Raycast(o, Vector3.down, out hit, 200f, Mask, QueryTriggerInteraction.Ignore)) { floor[j * gw + i] = hit.point.y; has[j * gw + i] = true; }
+                        if (FirstHit(o, Vector3.down, 200f, out hit)) { floor[j * gw + i] = hit.point.y; has[j * gw + i] = true; }
                     }
                 int hi = Mathf.Clamp(Mathf.FloorToInt((hero.x - pic.MinX) / cell), 0, gw - 1), hj = Mathf.Clamp(Mathf.FloorToInt((hero.z - pic.MinZ) / cell), 0, gh - 1);
                 var reach = new bool[N];
@@ -530,7 +617,6 @@ namespace DualScreenBridge
                 int start = hj * gw + hi;
                 if (!has[start])
                 {
-                    // nudge to the nearest square with floor
                     float bd = float.MaxValue;
                     for (int n = 0; n < N; n++) if (has[n]) { float dx = n % gw - hi, dy = n / gw - hj, dd = dx * dx + dy * dy; if (dd < bd) { bd = dd; start = n; } }
                 }
@@ -546,52 +632,54 @@ namespace DualScreenBridge
                         if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) continue;
                         int m = ny * gw + nx;
                         if (reach[m] || !has[m]) continue;
-                        if (Mathf.Abs(floor[m] - floor[n]) > 1.2f) continue;
-                        var a = new Vector3(pic.MinX + (x + 0.5f) * cell, Mathf.Max(floor[n], floor[m]) + 0.8f, pic.MinZ + (y + 0.5f) * cell);
+                        if (Mathf.Abs(floor[m] - floor[n]) > 0.8f) continue;
+                        var a = new Vector3(pic.MinX + (x + 0.5f) * cell, Mathf.Max(floor[n], floor[m]) + 0.9f, pic.MinZ + (y + 0.5f) * cell);
                         rays++;
-                        if (Physics.Raycast(a, new Vector3(di[k], 0f, dj[k]), cell, Mask, QueryTriggerInteraction.Ignore)) { wall[m] = true; continue; }
+                        if (FirstHit(a, new Vector3(di[k], 0f, dj[k]), cell, out hit)) { wall[m] = true; continue; }
                         reach[m] = true; reached++; q.Enqueue(m);
                     }
                 }
-                // Colliders in the town, by layer, and the triggers (gate exits are likely among them).
                 var byLayer = new Dictionary<int, int>();
-                var trig = new List<Collider>();
                 var area = new Bounds(new Vector3(pic.MinX + gw * cell / 2f, hero.y, pic.MinZ + gh * cell / 2f), new Vector3(gw * cell, 400f, gh * cell));
                 foreach (Collider c in UnityEngine.Object.FindObjectsOfType<Collider>())
                 {
                     if (c == null || !c.enabled || !c.bounds.Intersects(area)) continue;
                     int L = c.gameObject.layer; int cnt; byLayer.TryGetValue(L, out cnt); byLayer[L] = cnt + 1;
-                    if (c.isTrigger) trig.Add(c);
                 }
                 var sb = new System.Text.StringBuilder();
                 foreach (var kv in byLayer) sb.Append(" layer ").Append(kv.Key).Append(" x").Append(kv.Value);
-                MelonLoader.MelonLogger.Msg(string.Format("town on field: town {0} wall probe: {1} of {2} squares have floor, hero can reach {3} ({4:0}% of the photo), {5} wall rays, {6} ms; colliders{7}; {8} triggers",
-                    map, Count(has), N, reached, 100f * reached / N, rays, sw.ElapsedMilliseconds, sb, trig.Count));
+                var ab = new System.Text.StringBuilder();
+                foreach (var kv in attrSeen) ab.Append(" [").Append(kv.Key).Append("] x").Append(kv.Value);
+                List<EvBox> evs = EventPoints(area);
+                MelonLoader.MelonLogger.Msg(string.Format("town on field: town {0} wall probe: {1} of {2} squares have floor, hero can reach {3} ({4:0}% of the photo), {5} wall rays, {6} camera-only hits skipped, {7} ms; colliders{8}; triangle kinds (mask/atari/pass){9}; {10} event points",
+                    map, Count(has), N, reached, 100f * reached / N, rays, camOnlySkipped, sw.ElapsedMilliseconds, sb, ab, evs.Count));
                 int shown = 0;
-                foreach (Collider c in trig)
-                {
-                    if (shown++ >= 30) break;
-                    Bounds b = c.bounds;
-                    MelonLoader.MelonLogger.Msg(string.Format("town on field:   trigger {0} (parent {1}, layer {2}, {3}) {4:0.0}x{5:0.0} m at {6:0.0},{7:0.0}", c.name, c.transform.parent != null ? c.transform.parent.name : "-", c.gameObject.layer, c.GetType().Name, b.size.x, b.size.z, b.center.x, b.center.z));
-                }
-                // Picture: black no floor, dark grey floor the hero can't reach, white reachable, red where a wall stopped the fill,
-                // blue trigger boxes, the photo's outline as a yellow edge.
+                foreach (EvBox e in evs) { if (shown++ >= 60) break; MelonLoader.MelonLogger.Msg("town on field:   point " + e.Info); }
+                // Picture: black no floor, dark grey floor the hero can't reach, white reachable, red where a wall stopped the
+                // fill, blue event points (box when they have a size, cross otherwise), yellow the photo's outline, green start.
                 var px = new Color32[N];
                 for (int n = 0; n < N; n++)
                     px[n] = reach[n] ? new Color32(235, 235, 235, 255) : wall[n] ? new Color32(220, 40, 40, 255) : has[n] ? new Color32(70, 70, 70, 255) : new Color32(0, 0, 0, 255);
-                foreach (Collider c in trig)
-                {
-                    int i0, j0, i1, j1;
-                    if (!CellRect(pic, c.bounds, out i0, out j0, out i1, out j1)) continue;
-                    for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++) if (i == i0 || i == i1 || j == j0 || j == j1) px[j * gw + i] = new Color32(40, 110, 255, 255);
-                }
                 for (int j = 1; j < gh - 1; j++)
                     for (int i = 1; i < gw - 1; i++)
                     {
                         int n = j * gw + i;
-                        bool inO = pic.G[n] > 127;
-                        if (inO && (pic.G[n - 1] <= 127 || pic.G[n + 1] <= 127 || pic.G[n - gw] <= 127 || pic.G[n + gw] <= 127)) px[n] = new Color32(255, 210, 0, 255);
+                        if (pic.G[n] > 127 && (pic.G[n - 1] <= 127 || pic.G[n + 1] <= 127 || pic.G[n - gw] <= 127 || pic.G[n + gw] <= 127)) px[n] = new Color32(255, 210, 0, 255);
                     }
+                var blue = new Color32(40, 110, 255, 255);
+                foreach (EvBox e in evs)
+                {
+                    int ci = Mathf.FloorToInt((e.Pos.x - pic.MinX) / cell), cj = Mathf.FloorToInt((e.Pos.z - pic.MinZ) / cell);
+                    float hx = Mathf.Max(0.6f, e.Size.x / 2f), hz = Mathf.Max(0.6f, e.Size.z / 2f);
+                    int rx = Mathf.Min(60, Mathf.CeilToInt(hx / cell)), rz = Mathf.Min(60, Mathf.CeilToInt(hz / cell));
+                    for (int j = cj - rz; j <= cj + rz; j++)
+                        for (int i = ci - rx; i <= ci + rx; i++)
+                        {
+                            if (i < 0 || j < 0 || i >= gw || j >= gh) continue;
+                            bool edge = i == ci - rx || i == ci + rx || j == cj - rz || j == cj + rz || i == ci || j == cj;
+                            if (edge) px[j * gw + i] = blue;
+                        }
+                }
                 px[start] = new Color32(0, 200, 0, 255);
                 var t = new Texture2D(gw, gh, TextureFormat.RGBA32, false);
                 t.SetPixels32(px); t.Apply();
@@ -676,7 +764,7 @@ namespace DualScreenBridge
         }
 
         // ---------- disk: a small header + gzip of the raw RGBA rows, written on a background thread ----------
-        private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".v6.raw.gz"); }
+        private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".v7.raw.gz"); }
 
         private static void Save(int map, Pic pic, Color32[] px, int w, int h)
         {
