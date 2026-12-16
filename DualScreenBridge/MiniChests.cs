@@ -95,6 +95,7 @@ namespace DualScreenBridge
                 }
                 pics.Clear();
                 pics.AddRange(list);
+                FindArrow();
                 if (list.Count > 0 && lastDressed != list.Count && logs < 10) { logs++; MelonLogger.Msg("minimap chests: drawing our chest on " + list.Count + " of Masterpiece Reborn's chest markers (map " + GameApi.MapNo() + ")"); }
                 lastDressed = list.Count;
             }
@@ -171,6 +172,7 @@ namespace DualScreenBridge
             if (clip.width <= 0f || clip.height <= 0f) return;
             // Screen y goes up, GUI y goes down.
             GUI.BeginGroup(new Rect(clip.xMin, Screen.height - clip.yMax, clip.width, clip.height));
+            drawn.Clear();
             foreach (Pic p in pics)
             {
                 if (p.At == null || p.Marker == null || !p.Marker.activeInHierarchy) continue;
@@ -180,8 +182,109 @@ namespace DualScreenBridge
                 float px = Mathf.Abs(e.x - c.x);
                 if (px < 1f) continue;
                 GUI.DrawTexture(new Rect(c.x - px * 0.5f - clip.xMin, (Screen.height - c.y) - px * 0.5f - (Screen.height - clip.yMax), px, px), p.Tex, ScaleMode.ScaleToFit, true);
+                drawn.Add(new Rect(c.x - px * 0.5f, (Screen.height - c.y) - px * 0.5f, px, px));
             }
             GUI.EndGroup();
+            if (drawn.Count > 0) DrawArrow(clip);
+        }
+
+        // 0.12.5: our chests are drawn in OnGUI, which is always above Masterpiece Reborn's minimap, so a chest next to the
+        // hero covered the hero's arrow (John's screenshots). We can't slip under the arrow, so when one of our chests
+        // overlaps it we draw the arrow (MiniMap.mpCursor, or mpStar indoors) again on top: the same NGUI sprites, read from
+        // their atlas UV rect, transform corners (so the turn follows the hero) and colour.
+        private static readonly List<Rect> drawn = new List<Rect>();
+        private static readonly List<Component> arrow = new List<Component>();
+        private static FieldInfo cursorF, starF, msGoF;
+        private static MethodInfo uvM, matM, pivotM, colorM;
+        private static Type spriteType;
+        private static bool arrowMissing;
+        private static int arrowLogs;
+
+        private static void FindArrow()
+        {
+            arrow.Clear();
+            if (arrowMissing) return;
+            try
+            {
+                if (cursorF == null)
+                {
+                    Type mm = GameApi.Find("MiniMap"), ms = GameApi.Find("MapSprite");
+                    spriteType = GameApi.Find("UISprite");
+                    if (mm != null) { cursorF = mm.GetField("mpCursor", All); starF = mm.GetField("mpStar", All); }
+                    if (ms != null) msGoF = ms.GetField("game_object", All);
+                    if (spriteType != null)
+                    {
+                        uvM = spriteType.GetMethod("get_outerUV", All, null, Type.EmptyTypes, null);
+                        matM = spriteType.GetMethod("get_material", All, null, Type.EmptyTypes, null);
+                        pivotM = spriteType.GetMethod("get_pivotOffset", All, null, Type.EmptyTypes, null);
+                        colorM = spriteType.GetMethod("get_color", All, null, Type.EmptyTypes, null);
+                    }
+                    if (cursorF == null || msGoF == null || uvM == null || matM == null || pivotM == null)
+                    {
+                        arrowMissing = true;
+                        MelonLogger.Msg("minimap chests: can't find the minimap's hero arrow; chests may cover it");
+                        return;
+                    }
+                }
+                object owner = mrOwnerF.GetValue(null);
+                if (owner == null) return;
+                var gos = new List<GameObject>();
+                object cur = cursorF.GetValue(owner);
+                if (cur != null) gos.Add(msGoF.GetValue(cur) as GameObject);
+                if (starF != null) gos.Add(starF.GetValue(owner) as GameObject);
+                foreach (GameObject go in gos)
+                {
+                    if (go == null) continue;
+                    foreach (Component c in go.GetComponentsInChildren(spriteType, true)) arrow.Add(c);
+                }
+                if (arrowLogs < 3 && arrow.Count > 0) { arrowLogs++; MelonLogger.Msg("minimap chests: hero arrow found (" + arrow.Count + " sprite(s)); drawn again over any chest that touches it"); }
+            }
+            catch (Exception e) { arrowMissing = true; MelonLogger.Msg("minimap chests: hero arrow: " + (e.InnerException ?? e).Message); }
+        }
+
+        private static void DrawArrow(Rect clip)
+        {
+            foreach (Component sp in arrow)
+            {
+                try
+                {
+                    if (sp == null || !sp.gameObject.activeInHierarchy || !((Behaviour)sp).enabled) continue;
+                    Material mat = matM.Invoke(sp, null) as Material;
+                    Texture tex = mat != null ? mat.mainTexture : null;
+                    if (tex == null) continue;
+                    Rect uv = (Rect)uvM.Invoke(sp, null);
+                    Vector2 po = (Vector2)pivotM.Invoke(sp, null);
+                    Transform t = sp.transform;
+                    // NGUI 2.x: a widget spans local x po.x..po.x+1, y po.y-1..po.y (localScale is its size).
+                    Vector3 bl = cam.WorldToScreenPoint(t.TransformPoint(new Vector3(po.x, po.y - 1f, 0f)));
+                    Vector3 br = cam.WorldToScreenPoint(t.TransformPoint(new Vector3(po.x + 1f, po.y - 1f, 0f)));
+                    Vector3 tl = cam.WorldToScreenPoint(t.TransformPoint(new Vector3(po.x, po.y, 0f)));
+                    Vector2 g0 = new Vector2(bl.x, Screen.height - bl.y), g1 = new Vector2(br.x, Screen.height - br.y), g3 = new Vector2(tl.x, Screen.height - tl.y);
+                    Vector2 across = g1 - g0, up = g3 - g0;
+                    float w = across.magnitude, h = up.magnitude;
+                    if (w < 1f || h < 1f) continue;
+                    Vector2 centre = (g1 + g3) * 0.5f;
+                    Rect bounds = new Rect(centre.x - (w + h) * 0.5f, centre.y - (w + h) * 0.5f, w + h, w + h);
+                    if (!clip.Overlaps(new Rect(bounds.x, Screen.height - bounds.yMax, bounds.width, bounds.height))) continue;
+                    bool hit = false;
+                    foreach (Rect r in drawn) if (r.Overlaps(bounds)) { hit = true; break; }
+                    if (!hit) continue;
+                    // Mirrored sprite (GUI y points down, so a normal one has a negative cross product here).
+                    if (across.x * up.y - across.y * up.x > 0f) uv = new Rect(uv.xMax, uv.y, -uv.width, uv.height);
+                    float angle = Mathf.Atan2(across.y, across.x) * Mathf.Rad2Deg;
+                    Matrix4x4 keep = GUI.matrix;
+                    Color keepCol = GUI.color;
+                    if (colorM != null) GUI.color = (Color)colorM.Invoke(sp, null);
+                    UnityEngine.GUIUtility.RotateAroundPivot(angle, centre);
+                    GUI.DrawTextureWithTexCoords(new Rect(centre.x - w * 0.5f, centre.y - h * 0.5f, w, h), tex, uv, true);
+                    GUI.matrix = keep;
+                    GUI.color = keepCol;
+                }
+                catch (Exception e)
+                {
+                    if (arrowLogs < 6) { arrowLogs++; MelonLogger.Msg("minimap chests: drawing the hero arrow: " + (e.InnerException ?? e).Message); }
+                }
+            }
         }
 
         // 0.12.3: MR builds its marker list once per place, the moment its minimap first moves there, and works out each

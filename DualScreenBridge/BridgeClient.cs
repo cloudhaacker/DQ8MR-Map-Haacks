@@ -102,12 +102,18 @@ namespace DualScreenBridge
             return false;
         }
 
+        private static string lastFail;
+
         private void Run()
         {
             while (running)
             {
                 try { Session(); }
-                catch (Exception e) { MelonLogger.Msg("bridge not connected: " + e.Message); }
+                catch (Exception e)
+                {
+                    // 0.12.5: once per kind of failure, not every 5 s (Windows players without the Dual Screen app).
+                    if (e.Message != lastFail) { lastFail = e.Message; MelonLogger.Msg("bridge not connected: " + e.Message.Trim() + " (normal without DroidDeck DS; retrying quietly)"); }
+                }
                 connected = false;
                 for (int i = 0; i < 30 && running; i++) Thread.Sleep(100);
             }
@@ -122,7 +128,7 @@ namespace DualScreenBridge
                 tcp.NoDelay = true;
                 NetworkStream stream = tcp.GetStream();
                 readerDone = false;
-                connected = true;
+                connected = true; lastFail = null;
                 MelonLogger.Msg("connected to the bridge");
                 Thread reader = new Thread(delegate () { ReadLoop(stream); });
                 reader.IsBackground = true;
