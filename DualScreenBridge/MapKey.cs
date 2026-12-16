@@ -20,6 +20,7 @@ namespace DualScreenBridge
 
         private enum State { Idle, Rising, Meeting, Blending, FadingIn, Open, Gathering, FadingOut, Falling }
         private static State state = State.Idle;
+        internal static bool IsRising { get { return state == State.Rising; } }
         private static float t, k, alpha, stamp, openDeadline, savedTimeScale = 1f, heroH = 2.3f, mainNear = 0.3f, mainFar = 1000f;
         private static GameObject flyGo;
         private static Camera flyCam;
@@ -146,6 +147,7 @@ namespace DualScreenBridge
             MapChests.Tick();
             MiniChests.Tick();
             GateLog.Tick();
+            TownOnField.Tick();
             float dt = Time.unscaledDeltaTime, fly = Mathf.Max(0.1f, secondsPref.Value);
             float now = Time.unscaledTime;
             switch (state)
@@ -1134,6 +1136,7 @@ namespace DualScreenBridge
         {
             GUI.depth = -2000;
             try { MiniChests.Draw(); } catch (Exception) { }
+            try { TownOnField.Draw(); } catch (Exception) { }
             try { MapChests.Draw(); } catch (Exception) { }
             try { DrawSnapshot(); } catch (Exception) { }
             if (flyRt == null || flyGo == null || alpha <= 0f || Event.current.type != EventType.Repaint) return;

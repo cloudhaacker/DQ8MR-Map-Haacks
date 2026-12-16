@@ -231,6 +231,8 @@ namespace DualScreenBridge
 
         public string PictureKey { get { return World ? FieldCell(HeroMu) : Key; } }
 
+        internal static Vector2 FieldMuOf(Vector3 p) { return FieldMu(p); }
+
         private static Vector2 FieldMu(Vector3 p)
         {
             return new Vector2((p.x + 58000f) / 16000f * 512f, -(p.z + 42000f) / 16000f * 448f);

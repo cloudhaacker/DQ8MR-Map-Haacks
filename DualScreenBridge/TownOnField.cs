@@ -1,0 +1,471 @@
+// Map Haacks 0.13.0: towns shown in place on the field map.
+//
+// On the field the game doesn't load the towns, so the field map only shows the painted map there. Now:
+// - Capture: the first time the map key's fly-away starts in a town (outdoors), we photograph the town straight down
+//   (orthographic, camera up = +Z) at about 10 pixels a metre, with the people, the sky and the fog left out and the empty
+//   background keyed out, and keep it (memory, plus UserData/DualScreenBridge/towns/town<map>.raw.gz in the background).
+// - Placement: where the town sits on the field: field(x,z) = S * Rot(R) * town(x,z) + (Tx, Tz). Measured with 0.12.6's gate
+//   log (Farebury: two gates). Built-in values, overridden by UserData/DualScreenBridge/townplace.txt ("map S R Tx Tz").
+// - Field map: with the hero on the field and the map open, each town we have both a photo and a placement for is drawn on
+//   the map at its place (GL quad, so the field map's uneven x/y scale is followed exactly), then MR's hero arrow is drawn
+//   again on top where it would be covered.
+// - Tuning (keyboard, map open on the field): Ctrl+I/J/K/L move the nearest town 1 m (Shift 10 m) up/left/down/right on
+//   the map, Ctrl+U/O turn it 0.5 degrees (Shift 5), Ctrl+- / Ctrl+= shrink/grow 1% (Shift 5%), Ctrl+0 puts the built-in
+//   values back. Every change is logged and saved to townplace.txt.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Reflection;
+using System.Threading;
+using MelonLoader;
+using UnityEngine;
+
+namespace DualScreenBridge
+{
+    internal static class TownOnField
+    {
+        private struct Place { public float S, R, Tx, Tz; }
+        private sealed class Pic { public Texture2D Tex; public float MinX, MinZ, MaxX, MaxZ; }
+
+        private static readonly Dictionary<int, Place> builtIn = new Dictionary<int, Place>
+        {
+            // Farebury (map 1): from the south and second gates in John's 0.12.6 log, 2026-12-15.
+            { 1, new Place { S = 1.2065f, R = 37.27f, Tx = -1598.11f, Tz = -1301.46f } },
+        };
+        private static Dictionary<int, Place> places;
+        private static readonly Dictionary<int, Pic> pics = new Dictionary<int, Pic>();
+        private static readonly HashSet<int> tried = new HashSet<int>();
+        private static Material mat;
+        private static int logs;
+        private static float nextScan;
+
+        private static string Dir()
+        {
+            return Path.Combine(Path.Combine(Directory.GetParent(Application.dataPath).FullName, "UserData"), "DualScreenBridge");
+        }
+
+        // ---------- placements ----------
+        private static Dictionary<int, Place> Places()
+        {
+            if (places != null) return places;
+            places = new Dictionary<int, Place>(builtIn);
+            try
+            {
+                string f = Path.Combine(Dir(), "townplace.txt");
+                if (File.Exists(f))
+                    foreach (string line in File.ReadAllLines(f))
+                    {
+                        string[] p = line.Trim().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                        if (p.Length < 5 || p[0].StartsWith("#")) continue;
+                        places[int.Parse(p[0], CultureInfo.InvariantCulture)] = new Place
+                        {
+                            S = float.Parse(p[1], CultureInfo.InvariantCulture), R = float.Parse(p[2], CultureInfo.InvariantCulture),
+                            Tx = float.Parse(p[3], CultureInfo.InvariantCulture), Tz = float.Parse(p[4], CultureInfo.InvariantCulture)
+                        };
+                    }
+            }
+            catch (Exception e) { Log("townplace.txt: " + e.Message); }
+            return places;
+        }
+
+        private static void SavePlaces()
+        {
+            try
+            {
+                Directory.CreateDirectory(Dir());
+                var lines = new List<string> { "# map scale turn(degrees) x z  -- where each town sits on the field (Map Haacks)" };
+                foreach (var kv in Places())
+                    lines.Add(string.Format(CultureInfo.InvariantCulture, "{0} {1:0.0000} {2:0.00} {3:0.00} {4:0.00}", kv.Key, kv.Value.S, kv.Value.R, kv.Value.Tx, kv.Value.Tz));
+                File.WriteAllLines(Path.Combine(Dir(), "townplace.txt"), lines.ToArray());
+            }
+            catch (Exception e) { Log("saving townplace.txt: " + e.Message); }
+        }
+
+        private static Vector2 ToField(Place p, float x, float z)
+        {
+            float r = p.R * Mathf.Deg2Rad, c = Mathf.Cos(r), s = Mathf.Sin(r);
+            return new Vector2(p.S * (x * c - z * s) + p.Tx, p.S * (x * s + z * c) + p.Tz);
+        }
+
+        // ---------- capture ----------
+        // From MapKey.Update every frame.
+        public static void Tick()
+        {
+            try
+            {
+                Keys();
+                if (!MapKey.IsRising) return;
+                int map = GameApi.MapNo();
+                if (map <= 0 || map == MapGeo.FieldMap || tried.Contains(map)) return;
+                if (!OutdoorTown()) return;
+                tried.Add(map);
+                if (Load(map) != null) return;   // already photographed on an earlier visit
+                Capture(map);
+            }
+            catch (Exception e) { Log("capture: " + (e.InnerException ?? e).Message); }
+        }
+
+        private static bool OutdoorTown()
+        {
+            Type gm = GameApi.Find("guidmap");
+            if (Convert.ToInt32(GameApi.Invoke(null, gm, "get_GetDQMapMode")) != 2) return false;
+            object info = GameApi.Invoke(null, gm, "get_GetTownMapInfo");
+            return info != null && Convert.ToInt32(GameApi.GetField(info, null, "Interior")) == 0;
+        }
+
+        private static Camera MainCamera()
+        {
+            foreach (Camera c in Resources.FindObjectsOfTypeAll<Camera>())
+                if (c != null && c.name == "a main" && c.gameObject.scene.IsValid()) return c;
+            return Camera.main;
+        }
+
+        private static bool IsSky(Renderer r)
+        {
+            Material m = r.sharedMaterial;
+            string s = m != null && m.shader != null ? m.shader.name : "";
+            return s.StartsWith("Map/Sky") || r.name.IndexOf("sky", StringComparison.OrdinalIgnoreCase) >= 0 || r.name.IndexOf("fog", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static readonly Color Key = new Color(1f, 0f, 1f, 1f);
+
+        private static void Capture(int map)
+        {
+            Camera main = MainCamera();
+            Transform hero = GameApi.HeroTransform();
+            if (main == null || hero == null) { Log("town " + map + ": no camera or hero to photograph from"); return; }
+            int mask = main.cullingMask;
+            Vector3 h = hero.position;
+            // The town's extent: every visible mesh the main camera draws, within 400 m of the hero, not sky-sized.
+            bool any = false;
+            Bounds b = new Bounds(h, Vector3.zero);
+            var off = new List<Renderer>();
+            foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
+            {
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy || (mask & (1 << r.gameObject.layer)) == 0) continue;
+                if (r is SkinnedMeshRenderer || r is ParticleSystemRenderer || IsSky(r)) { off.Add(r); continue; }
+                Bounds rb = r.bounds;
+                if (rb.size.x > 1500f || rb.size.z > 1500f) { off.Add(r); continue; }
+                if (Mathf.Abs(rb.center.x - h.x) > 400f || Mathf.Abs(rb.center.z - h.z) > 400f) continue;
+                if (!any) { b = rb; any = true; } else b.Encapsulate(rb);
+            }
+            if (!any) { Log("town " + map + ": nothing to photograph"); return; }
+            float pad = 4f;
+            float minX = b.min.x - pad, maxX = b.max.x + pad, minZ = b.min.z - pad, maxZ = b.max.z + pad;
+            float w = maxX - minX, d = maxZ - minZ;
+            float ppm = Mathf.Min(10f, 2048f / Mathf.Max(w, d));
+            int pw = Mathf.Clamp(Mathf.CeilToInt(w * ppm), 64, 2048), ph = Mathf.Clamp(Mathf.CeilToInt(d * ppm), 64, 2048);
+
+            GameObject go = new GameObject("MapHaacksTownPhoto");
+            Camera cam = go.AddComponent<Camera>();
+            cam.CopyFrom(main);
+            cam.enabled = false;
+            cam.orthographic = true;
+            cam.orthographicSize = d * 0.5f;
+            cam.aspect = w / d;
+            cam.rect = new Rect(0, 0, 1, 1);
+            cam.layerCullDistances = new float[32];
+            cam.useOcclusionCulling = false;
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = Key;
+            cam.nearClipPlane = 0.5f;
+            cam.farClipPlane = (b.max.y - b.min.y) + 200f;
+            go.transform.position = new Vector3((minX + maxX) * 0.5f, b.max.y + 50f, (minZ + maxZ) * 0.5f);
+            go.transform.rotation = Quaternion.Euler(90f, 0f, 0f);   // straight down; picture up = +Z, right = +X
+
+            bool fog = RenderSettings.fog;
+            float lodBias = QualitySettings.lodBias, shadowDistance = QualitySettings.shadowDistance;
+            var wasOn = new List<Renderer>();
+            RenderTexture rt = new RenderTexture(pw, ph, 24, RenderTextureFormat.ARGB32);
+            rt.antiAliasing = 4;
+            RenderTexture prev = RenderTexture.active;
+            Texture2D tex = new Texture2D(pw, ph, TextureFormat.RGBA32, false);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                foreach (Renderer r in off) if (r.enabled) { r.enabled = false; wasOn.Add(r); }
+                RenderSettings.fog = false;
+                QualitySettings.lodBias = 100f;
+                QualitySettings.shadowDistance = Mathf.Max(shadowDistance, cam.farClipPlane + Mathf.Max(w, d));
+                cam.targetTexture = rt;
+                cam.Render();
+                RenderTexture.active = rt;
+                tex.ReadPixels(new Rect(0, 0, pw, ph), 0, 0);
+            }
+            finally
+            {
+                foreach (Renderer r in wasOn) if (r != null) r.enabled = true;
+                RenderSettings.fog = fog;
+                QualitySettings.lodBias = lodBias;
+                QualitySettings.shadowDistance = shadowDistance;
+                RenderTexture.active = prev;
+                cam.targetTexture = null;
+                UnityEngine.Object.Destroy(go);
+                rt.Release();
+                UnityEngine.Object.Destroy(rt);
+            }
+            // Key out the background; everything else fully opaque, with a 1-pixel soft edge.
+            Color32[] px = tex.GetPixels32();
+            int keyed = 0;
+            for (int i = 0; i < px.Length; i++)
+            {
+                Color32 c = px[i];
+                bool bg = c.r > 200 && c.g < 60 && c.b > 200;
+                if (bg) { px[i] = new Color32(0, 0, 0, 0); keyed++; } else px[i].a = 255;
+            }
+            Soften(px, pw, ph);
+            tex.SetPixels32(px);
+            tex.Apply(false, false);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+            var pic = new Pic { Tex = tex, MinX = minX, MinZ = minZ, MaxX = maxX, MaxZ = maxZ };
+            pics[map] = pic;
+            Log(string.Format(CultureInfo.InvariantCulture, "town {0}: photographed from above, {1}x{2} px, x {3:0.0}..{4:0.0}, z {5:0.0}..{6:0.0}, {7} renderers left out, {8:0}% background, {9} ms",
+                map, pw, ph, minX, maxX, minZ, maxZ, wasOn.Count, 100f * keyed / px.Length, watch.ElapsedMilliseconds));
+            Save(map, pic, px, pw, ph);
+        }
+
+        // Alpha of opaque pixels next to keyed ones halved, so the cut edge isn't jagged.
+        private static void Soften(Color32[] px, int w, int h)
+        {
+            var edge = new List<int>();
+            for (int y = 1; y < h - 1; y++)
+                for (int x = 1; x < w - 1; x++)
+                {
+                    int i = y * w + x;
+                    if (px[i].a == 0) continue;
+                    if (px[i - 1].a == 0 || px[i + 1].a == 0 || px[i - w].a == 0 || px[i + w].a == 0) edge.Add(i);
+                }
+            foreach (int i in edge) px[i].a = 128;
+        }
+
+        // ---------- disk: a small header + gzip of the raw RGBA rows, written on a background thread ----------
+        private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".raw.gz"); }
+
+        private static void Save(int map, Pic pic, Color32[] px, int w, int h)
+        {
+            byte[] raw = new byte[px.Length * 4];
+            for (int i = 0; i < px.Length; i++) { raw[i * 4] = px[i].r; raw[i * 4 + 1] = px[i].g; raw[i * 4 + 2] = px[i].b; raw[i * 4 + 3] = px[i].a; }
+            string path = PicPath(map);
+            float a = pic.MinX, bz = pic.MinZ, c = pic.MaxX, dz = pic.MaxZ;
+            new Thread(delegate ()
+            {
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    using (FileStream fs = File.Create(path))
+                    using (GZipStream gz = new GZipStream(fs, CompressionMode.Compress))
+                    using (BinaryWriter bw = new BinaryWriter(gz))
+                    {
+                        bw.Write(0x4D485431); bw.Write(w); bw.Write(h); bw.Write(a); bw.Write(bz); bw.Write(c); bw.Write(dz);
+                        bw.Write(raw);
+                    }
+                }
+                catch (Exception) { }
+            }) { IsBackground = true }.Start();
+        }
+
+        private static Pic Load(int map)
+        {
+            Pic p;
+            if (pics.TryGetValue(map, out p)) return p;
+            string path = PicPath(map);
+            pics[map] = null;
+            if (!File.Exists(path)) return null;
+            try
+            {
+                using (FileStream fs = File.OpenRead(path))
+                using (GZipStream gz = new GZipStream(fs, CompressionMode.Decompress))
+                using (BinaryReader br = new BinaryReader(gz))
+                {
+                    if (br.ReadInt32() != 0x4D485431) return null;
+                    int w = br.ReadInt32(), h = br.ReadInt32();
+                    p = new Pic { MinX = br.ReadSingle(), MinZ = br.ReadSingle(), MaxX = br.ReadSingle(), MaxZ = br.ReadSingle() };
+                    byte[] raw = br.ReadBytes(w * h * 4);
+                    if (raw.Length != w * h * 4) return null;
+                    p.Tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+                    p.Tex.LoadRawTextureData(raw);
+                    p.Tex.Apply(false, false);
+                    p.Tex.wrapMode = TextureWrapMode.Clamp;
+                    p.Tex.filterMode = FilterMode.Bilinear;
+                }
+                pics[map] = p;
+                Log("town " + map + ": picture from an earlier visit loaded (" + p.Tex.width + "x" + p.Tex.height + ")");
+                return p;
+            }
+            catch (Exception e) { Log("town " + map + ": " + e.Message); return null; }
+        }
+
+        // ---------- drawing on the field map ----------
+        private struct Shown { public int Map; public Vector2[] Q; }
+        private static readonly List<Shown> shown = new List<Shown>();
+
+        public static void Draw()
+        {
+            shown.Clear();
+            if (Event.current.type != EventType.Repaint || !MapKey.ChestsAllowed()) return;
+            if (GameApi.MapNo() != MapGeo.FieldMap) return;
+            object mr; bool world;
+            if (!MrMap.Ready(out mr, out world) || !world) return;
+            Vector3 hero, rot; Vector2 heroMu; bool placeWorld;
+            if (!LivePosProbe.Read(out hero, out rot) || !MapGeo.MuNow(hero, hero, out heroMu, out placeWorld)) return;
+            MapView v; float upm;
+            if (!MrMap.Read(mr, true, heroMu, out v, out upm) || v.HalfW <= 0f || v.HalfH <= 0f) return;
+            float W = Screen.width, H = Screen.height, picH = H * v.G;
+            if (Time.unscaledTime >= nextScan)
+            {
+                nextScan = Time.unscaledTime + 2f;
+                foreach (int m in Places().Keys) Load(m);
+            }
+            if (!Material()) return;
+            Func<Vector2, Vector2> toGui = mu => new Vector2(W * (0.5f + (mu.x - v.C.x) / (2f * v.HalfW)), picH * (0.5f - (mu.y - v.C.y) / (2f * v.HalfH)));
+            GL.PushMatrix();
+            GL.Viewport(new Rect(0f, H - picH, W, picH));
+            GL.LoadPixelMatrix(0f, W, H - picH, H);
+            try
+            {
+                foreach (var kv in Places())
+                {
+                    Pic p;
+                    if (!pics.TryGetValue(kv.Key, out p) || p == null || p.Tex == null) continue;
+                    Vector2[] q = new Vector2[4];
+                    float[] xs = { p.MinX, p.MaxX, p.MaxX, p.MinX }, zs = { p.MinZ, p.MinZ, p.MaxZ, p.MaxZ };
+                    for (int i = 0; i < 4; i++)
+                    {
+                        Vector2 f = ToField(kv.Value, xs[i], zs[i]);
+                        q[i] = toGui(MapGeo.FieldMuOf(new Vector3(f.x, 0f, f.y)));
+                    }
+                    float minx = Mathf.Min(Mathf.Min(q[0].x, q[1].x), Mathf.Min(q[2].x, q[3].x)), maxx = Mathf.Max(Mathf.Max(q[0].x, q[1].x), Mathf.Max(q[2].x, q[3].x));
+                    float miny = Mathf.Min(Mathf.Min(q[0].y, q[1].y), Mathf.Min(q[2].y, q[3].y)), maxy = Mathf.Max(Mathf.Max(q[0].y, q[1].y), Mathf.Max(q[2].y, q[3].y));
+                    if (maxx < 0f || minx > W || maxy < 0f || miny > picH || maxx - minx < 2f) continue;
+                    mat.mainTexture = p.Tex;
+                    mat.SetPass(0);
+                    GL.Begin(GL.QUADS);
+                    GL.Color(Color.white);
+                    float[] us = { 0f, 1f, 1f, 0f }, vs = { 0f, 0f, 1f, 1f };
+                    for (int i = 0; i < 4; i++) { GL.TexCoord2(us[i], vs[i]); GL.Vertex3(q[i].x, H - q[i].y, 0f); }
+                    GL.End();
+                    shown.Add(new Shown { Map = kv.Key, Q = q });
+                }
+            }
+            finally
+            {
+                GL.PopMatrix();
+                GL.Viewport(new Rect(0f, 0f, W, H));
+            }
+            if (shown.Count > 0) DrawHeroArrow(mr, heroMu, v, W, picH);
+        }
+
+        private static bool Material()
+        {
+            if (mat != null) return true;
+            foreach (string n in new[] { "Sprites/Default", "UI/Default", "Unlit/Transparent" })
+            {
+                Shader s = Shader.Find(n);
+                if (s == null) continue;
+                mat = new Material(s) { hideFlags = HideFlags.HideAndDontSave };
+                Log("drawing with shader " + n);
+                return true;
+            }
+            Log("no shader to draw town pictures with");
+            return false;
+        }
+
+        // MR's hero arrow lives in its map picture, under our town; draw its sprites again on top (same sums as the minimap).
+        private static Type spriteType;
+        private static MethodInfo uvM, matM, pivotM, colorM;
+
+        private static void DrawHeroArrow(object mr, Vector2 heroMu, MapView v, float W, float picH)
+        {
+            Transform mark = MrMap.Cursor(mr, true);
+            Transform layer = mark != null ? MrMap.UnitsLayer(mr, true, mark) : null;
+            if (mark == null || layer == null) return;
+            if (spriteType == null)
+            {
+                spriteType = GameApi.Find("UISprite");
+                if (spriteType == null) return;
+                uvM = spriteType.GetMethod("get_outerUV", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
+                matM = spriteType.GetMethod("get_material", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
+                pivotM = spriteType.GetMethod("get_pivotOffset", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
+                colorM = spriteType.GetMethod("get_color", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
+            }
+            if (uvM == null || matM == null || pivotM == null) return;
+            Vector3 fix = mark.position - layer.TransformPoint(new Vector3(heroMu.x, heroMu.y, 0f));
+            Func<Vector3, Vector2> toGui = p =>
+            {
+                Vector3 m = layer.InverseTransformPoint(p - fix);
+                return new Vector2(W * (0.5f + (m.x - v.C.x) / (2f * v.HalfW)), picH * (0.5f - (m.y - v.C.y) / (2f * v.HalfH)));
+            };
+            GUI.BeginGroup(new Rect(0f, 0f, W, picH));
+            foreach (Component sp in mark.GetComponentsInChildren(spriteType, false))
+            {
+                try
+                {
+                    if (!((Behaviour)sp).enabled) continue;
+                    Material m = matM.Invoke(sp, null) as Material;
+                    Texture tex = m != null ? m.mainTexture : null;
+                    if (tex == null) continue;
+                    Rect uv = (Rect)uvM.Invoke(sp, null);
+                    Vector2 po = (Vector2)pivotM.Invoke(sp, null);
+                    Transform t = sp.transform;
+                    Vector2 g0 = toGui(t.TransformPoint(new Vector3(po.x, po.y - 1f, 0f)));
+                    Vector2 g1 = toGui(t.TransformPoint(new Vector3(po.x + 1f, po.y - 1f, 0f)));
+                    Vector2 g3 = toGui(t.TransformPoint(new Vector3(po.x, po.y, 0f)));
+                    Vector2 across = g1 - g0, up = g3 - g0;
+                    float w = across.magnitude, h = up.magnitude;
+                    if (w < 1f || h < 1f) continue;
+                    Vector2 centre = (g1 + g3) * 0.5f;
+                    if (across.x * up.y - across.y * up.x > 0f) uv = new Rect(uv.xMax, uv.y, -uv.width, uv.height);
+                    Matrix4x4 keep = GUI.matrix; Color kc = GUI.color;
+                    if (colorM != null) GUI.color = (Color)colorM.Invoke(sp, null);
+                    UnityEngine.GUIUtility.RotateAroundPivot(Mathf.Atan2(across.y, across.x) * Mathf.Rad2Deg, centre);
+                    GUI.DrawTextureWithTexCoords(new Rect(centre.x - w * 0.5f, centre.y - h * 0.5f, w, h), tex, uv, true);
+                    GUI.matrix = keep; GUI.color = kc;
+                }
+                catch (Exception e) { Log("hero arrow on the field map: " + (e.InnerException ?? e).Message); }
+            }
+            GUI.EndGroup();
+        }
+
+        // ---------- tuning keys ----------
+        private static void Keys()
+        {
+            if (!(Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))) return;
+            bool big = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            float dx = 0f, dz = 0f, dr = 0f, ds = 1f; bool reset = false;
+            float step = big ? 10f : 1f;
+            // Map up is field -Z, map right is field +X.
+            if (Input.GetKeyDown(KeyCode.I)) dz = -step;
+            if (Input.GetKeyDown(KeyCode.K)) dz = step;
+            if (Input.GetKeyDown(KeyCode.J)) dx = -step;
+            if (Input.GetKeyDown(KeyCode.L)) dx = step;
+            if (Input.GetKeyDown(KeyCode.U)) dr = big ? 5f : 0.5f;
+            if (Input.GetKeyDown(KeyCode.O)) dr = big ? -5f : -0.5f;
+            if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus)) ds = big ? 0.95f : 0.99f;
+            if (Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus)) ds = big ? 1.05f : 1.01f;
+            if (Input.GetKeyDown(KeyCode.Alpha0)) reset = true;
+            if (dx == 0f && dz == 0f && dr == 0f && ds == 1f && !reset) return;
+            if (shown.Count == 0) { Log("tuning keys: no town on the field map to move"); return; }
+            int map = shown[0].Map;
+            Place p = Places()[map];
+            if (reset) { if (builtIn.ContainsKey(map)) p = builtIn[map]; }
+            else
+            {
+                // Turn and grow around the town picture's centre so it stays put while you adjust.
+                Pic pic = pics[map];
+                float cx = (pic.MinX + pic.MaxX) * 0.5f, cz = (pic.MinZ + pic.MaxZ) * 0.5f;
+                Vector2 before = ToField(p, cx, cz);
+                p.R += dr; p.S *= ds;
+                Vector2 after = ToField(p, cx, cz);
+                p.Tx += before.x - after.x + dx; p.Tz += before.y - after.y + dz;
+            }
+            Places()[map] = p;
+            SavePlaces();
+            Log(string.Format(CultureInfo.InvariantCulture, "town {0} on the field: scale {1:0.0000}, turn {2:0.00}, at {3:0.00},{4:0.00}{5}", map, p.S, p.R, p.Tx, p.Tz, reset ? " (built-in values)" : ""));
+        }
+
+        private static void Log(string s) { if (logs < 80) { logs++; MelonLogger.Msg("town on field: " + s); } }
+    }
+}
