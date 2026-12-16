@@ -1127,3 +1127,9 @@ John asked to park these and focus on getting a first test release out. Come bac
 - Field: the field's own town pieces are switched off only if all four bounds corners map (FromField) inside the outline (> 0.3), so the field's bridges and river just outside the walls stay.
 - Town flight: while MapKey.Busy in a town, town pieces wholly outside the outline (all corners and centre < 0.05; < 300 m; not skinned, not ours) are switched off (trees and slabs past the walls); back on at Idle / place change. The ground mesh itself straddles the walls and stays (the field-ground-around-the-town idea is the real fix).
 - MapKey.FlyCamera exposes the flight camera; the sheet's height fade uses it (or MapCameraFlyTest). Tuning lines log through their own path; Log cap 150.
+
+## 0.13.5 (2026-12-15)
+- John's 0.13.4 test: the outline works (town1-outline.png hugs the walls, the fade works both ways, field model: 14 pieces hidden). Left: bridges/torches/grass outside the gates (north and south-east) and pink fringes along some edges (the magenta key blended in by 4x MSAA).
+- Outline: after the closing, every structure piece under 4.5 m tall that reaches within 4 m of the outline's edge is tested: its bounds cells taken out, closed again; if < 40% of its footprint is still inside, it's dropped (bridges, torches, posts outside the gates). Buildings/gatehouses (taller) are never dropped. Log adds "N pieces outside the walls left out".
+- Pink: photo renders without MSAA, and IsKey also catches magenta-blended pixels (r,b > 120, |r-b| < 70, g well below both). Picture name v5 (retaken once).
+- Next per John: a few hours of play to reach new towns before the first public test.

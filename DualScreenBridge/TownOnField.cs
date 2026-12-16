@@ -33,7 +33,7 @@ namespace DualScreenBridge
         {
             public Texture2D Tex; public float MinX, MinZ, MaxX, MaxZ; public Vector2[] Hull = new Vector2[0];
             // 0.13.4: the town's outline as a grid (alpha 0-255, cell metres, from MinX/MinZ).
-            public byte[] G; public int GW, GH; public float Cell = 0.5f;
+            public byte[] G; public int GW, GH, Dropped; public float Cell = 0.5f;
             public float A(float x, float z)
             {
                 if (G == null) return 1f;
@@ -218,7 +218,7 @@ namespace DualScreenBridge
             float lodBias = QualitySettings.lodBias, shadowDistance = QualitySettings.shadowDistance;
             var wasOn = new List<Renderer>();
             RenderTexture rt = new RenderTexture(pw, ph, 24, RenderTextureFormat.ARGB32);
-            rt.antiAliasing = 4;
+            rt.antiAliasing = 1;   // 0.13.5: no smoothing, so the background colour can't blend into edges (pink fringes)
             RenderTexture prev = RenderTexture.active;
             Texture2D tex = new Texture2D(pw, ph, TextureFormat.RGBA32, false);
             Texture2D shape = new Texture2D(pw, ph, TextureFormat.RGBA32, false);
@@ -263,14 +263,17 @@ namespace DualScreenBridge
             for (int i = 0; i < px.Length; i++)
             {
                 Color32 c = px[i];
-                bool bg = c.r > 200 && c.g < 60 && c.b > 200;
+                bool bg = IsKey(c);
                 if (bg) { px[i] = new Color32(0, 0, 0, 0); keyed++; } else px[i].a = 255;
             }
             Vector2[] hull = TownHull(inc, b);
             var pic = new Pic { MinX = minX, MinZ = minZ, MaxX = maxX, MaxZ = maxZ, Hull = hull };
             Color32[] sp = shape.GetPixels32();
             UnityEngine.Object.Destroy(shape);
-            int structCells = BuildOutline(pic, sp, pw, ph, w, d);
+            float area0 = Mathf.Max(1f, b.size.x * b.size.z);
+            var pieces = new List<Bounds>();
+            foreach (Renderer r in inc) if (r != null && IsStructure(r, area0)) pieces.Add(r.bounds);
+            int structCells = BuildOutline(pic, sp, pw, ph, w, d, pieces);
             int cut = 0;
             for (int j = 0; j < ph; j++)
             {
@@ -291,7 +294,7 @@ namespace DualScreenBridge
             tex.wrapMode = TextureWrapMode.Clamp;
             tex.filterMode = FilterMode.Bilinear;
             pic.Tex = tex;
-            Log(string.Format(CultureInfo.InvariantCulture, "town {0}: outline of the walled town from {1} structure cells (0.5 m), inside {2} hull corners; {3:0}% of the photo outside it made see-through", map, structCells, hull.Length, 100f * cut / px.Length));
+            Log(string.Format(CultureInfo.InvariantCulture, "town {0}: outline of the walled town from {1} structure cells (0.5 m), inside {2} hull corners; {3} pieces outside the walls left out (bridges, torches...); {4:0}% of the photo outside it made see-through", map, structCells, hull.Length, pic.Dropped, 100f * cut / px.Length));
             SaveDebug(map, tex, pic);
             pics[map] = pic;
             Log(string.Format(CultureInfo.InvariantCulture, "town {0}: photographed from above, {1}x{2} px, x {3:0.0}..{4:0.0}, z {5:0.0}..{6:0.0}, {7} renderers left out, {8:0}% background, {9} ms",
@@ -353,7 +356,7 @@ namespace DualScreenBridge
 
         // Structures photo -> 0.5 m grid -> gaps closed (10 m) -> enclosed spaces (plazas) filled -> 1 m wider ->
         // kept inside the convex hull -> 2 m soft edge. Returns how many cells the structures covered.
-        private static int BuildOutline(Pic pic, Color32[] sp, int pw, int ph, float w, float d)
+        private static int BuildOutline(Pic pic, Color32[] sp, int pw, int ph, float w, float d, List<Bounds> pieces)
         {
             float cell = pic.Cell;
             int gw = Mathf.Max(1, Mathf.CeilToInt(w / cell)), gh = Mathf.Max(1, Mathf.CeilToInt(d / cell));
@@ -362,8 +365,7 @@ namespace DualScreenBridge
             for (int j = 0; j < ph; j++)
                 for (int i = 0; i < pw; i++)
                 {
-                    Color32 c = sp[j * pw + i];
-                    if (c.r > 200 && c.g < 60 && c.b > 200) continue;
+                    if (IsKey(sp[j * pw + i])) continue;
                     int gi = Mathf.Min(gw - 1, i * gw / pw), gj = Mathf.Min(gh - 1, j * gh / ph);
                     if (!occ[gj * gw + gi]) { occ[gj * gw + gi] = true; count++; }
                 }
@@ -376,10 +378,59 @@ namespace DualScreenBridge
                 return count;
             }
             float R = 10f / cell;
+            bool[] closed = Closed(occ, gw, gh, R);
+            // 0.13.5: pieces sticking out past the walls (bridges, torches, posts outside the gates). For each piece reaching the
+            // outline's edge: take its cells out and close again; if most of its footprint is then outside, it only stood
+            // out there on its own, so it goes. Gatehouses sit in the wall line and stay inside without themselves.
+            int dropped = 0;
+            if (pieces != null)
+            {
+                var edgeDist = Dist(Not(closed), gw, gh);
+                foreach (Bounds rb in pieces)
+                {
+                    if (rb.size.y > 4.5f) continue;   // only low pieces (bridges, torches, posts); buildings and gatehouses stay
+                    int i0, j0, i1, j1;
+                    if (!CellRect(pic, rb, out i0, out j0, out i1, out j1)) continue;
+                    bool atEdge = false;
+                    for (int j = j0; j <= j1 && !atEdge; j++) for (int i = i0; i <= i1; i++) if (edgeDist[j * gw + i] <= 4f / cell) { atEdge = true; break; }
+                    if (!atEdge) continue;
+                    var without = (bool[])occ.Clone();
+                    for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++) without[j * gw + i] = false;
+                    bool[] c2 = Closed(without, gw, gh, R);
+                    int inside = 0, all = 0;
+                    for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++) { all++; if (c2[j * gw + i]) inside++; }
+                    if (all > 0 && inside < all * 0.4f) { occ = without; dropped++; }
+                }
+                if (dropped > 0) closed = Closed(occ, gw, gh, R);
+            }
+            pic.Dropped = dropped;
+            float[] edge = Dist(Not(closed), gw, gh);
+            for (int j = 0; j < gh; j++)
+                for (int i = 0; i < gw; i++)
+                {
+                    int n = j * gw + i;
+                    float a = Mathf.Clamp01(edge[n] / (2f / cell));
+                    if (pic.Hull.Length >= 3) a *= Mathf.Clamp01((Inside(pic.Hull, new Vector2(pic.MinX + (i + 0.5f) * cell, pic.MinZ + (j + 0.5f) * cell)) + 2f) / 2f);
+                    pic.G[n] = (byte)(a * 255f);
+                }
+            return count;
+        }
+
+        private static bool[] Not(bool[] a) { var b = new bool[a.Length]; for (int n = 0; n < a.Length; n++) b[n] = !a[n]; return b; }
+
+        private static bool CellRect(Pic pic, Bounds rb, out int i0, out int j0, out int i1, out int j1)
+        {
+            i0 = Mathf.Max(0, Mathf.FloorToInt((rb.min.x - pic.MinX) / pic.Cell)); j0 = Mathf.Max(0, Mathf.FloorToInt((rb.min.z - pic.MinZ) / pic.Cell));
+            i1 = Mathf.Min(pic.GW - 1, Mathf.FloorToInt((rb.max.x - pic.MinX) / pic.Cell)); j1 = Mathf.Min(pic.GH - 1, Mathf.FloorToInt((rb.max.z - pic.MinZ) / pic.Cell));
+            return i1 >= i0 && j1 >= j0;
+        }
+
+        // Closing with radius R (cells) plus the spaces it encloses, then 2 m wider.
+        private static bool[] Closed(bool[] occ, int gw, int gh, float R)
+        {
             float[] dist = Dist(occ, gw, gh);
             var dil = new bool[occ.Length];
             for (int n = 0; n < occ.Length; n++) dil[n] = dist[n] <= R;
-            // Fill: whatever the outside can't reach is inside.
             var reach = new bool[occ.Length];
             var q = new Queue<int>();
             Action<int, int> Seed = (x0, y0) =>
@@ -395,23 +446,17 @@ namespace DualScreenBridge
                 int n = q.Dequeue(), x = n % gw, y = n / gw;
                 if (x > 0) Seed(x - 1, y); if (x < gw - 1) Seed(x + 1, y); if (y > 0) Seed(x, y - 1); if (y < gh - 1) Seed(x, y + 1);
             }
-            var outside = new bool[occ.Length];
-            for (int n = 0; n < occ.Length; n++) outside[n] = reach[n];
-            float[] toOut = Dist(outside, gw, gh);
+            float[] toOut = Dist(reach, gw, gh);
             var closed = new bool[occ.Length];
-            for (int n = 0; n < occ.Length; n++) closed[n] = toOut[n] > R - 2f / cell;   // closing, then 1 m wider
-            var notClosed = new bool[occ.Length];
-            for (int n = 0; n < occ.Length; n++) notClosed[n] = !closed[n];
-            float[] edge = Dist(notClosed, gw, gh);
-            for (int j = 0; j < gh; j++)
-                for (int i = 0; i < gw; i++)
-                {
-                    int n = j * gw + i;
-                    float a = Mathf.Clamp01(edge[n] / (2f / cell));
-                    if (pic.Hull.Length >= 3) a *= Mathf.Clamp01((Inside(pic.Hull, new Vector2(pic.MinX + (i + 0.5f) * cell, pic.MinZ + (j + 0.5f) * cell)) + 2f) / 2f);
-                    pic.G[n] = (byte)(a * 255f);
-                }
-            return count;
+            for (int n = 0; n < occ.Length; n++) closed[n] = toOut[n] > R - 2f / 0.5f;
+            return closed;
+        }
+
+        // The background colour, also where the edge smoothing blended it into an edge (pink/purple fringes).
+        private static bool IsKey(Color32 c)
+        {
+            if (c.r > 200 && c.g < 60 && c.b > 200) return true;
+            return c.r > 120 && c.b > 120 && c.g < 110 && Mathf.Abs(c.r - c.b) < 70 && c.g < Mathf.Min(c.r, c.b) - 50;
         }
 
         // Chamfer distance (in cells) to the nearest true cell.
@@ -523,7 +568,7 @@ namespace DualScreenBridge
         }
 
         // ---------- disk: a small header + gzip of the raw RGBA rows, written on a background thread ----------
-        private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".v4.raw.gz"); }
+        private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".v5.raw.gz"); }
 
         private static void Save(int map, Pic pic, Color32[] px, int w, int h)
         {
