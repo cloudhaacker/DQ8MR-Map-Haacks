@@ -786,6 +786,19 @@ namespace DualScreenBridge
                 if (y > 0 && U[n - gw] && !fin[n - gw]) { fin[n - gw] = true; q.Enqueue(n - gw); }
                 if (y < gh - 1 && U[n + gw] && !fin[n + gw]) { fin[n + gw] = true; q.Enqueue(n + gw); }
             }
+            // 0.13.10: fill enclosed holes. The outside fill can slip through a small gap in the walls into a pocket that the
+            // gap closing then seals off (John's test: a C-shaped hole by the north-east stairs).
+            var outer = new bool[N];
+            Action<int> Out = n0 => { if (!outer[n0] && !fin[n0]) { outer[n0] = true; q.Enqueue(n0); } };
+            for (int i = 0; i < gw; i++) { Out(i); Out((gh - 1) * gw + i); }
+            for (int j = 0; j < gh; j++) { Out(j * gw); Out(j * gw + gw - 1); }
+            while (q.Count > 0)
+            {
+                int n = q.Dequeue(), x = n % gw, y = n / gw;
+                if (x > 0) Out(n - 1); if (x < gw - 1) Out(n + 1); if (y > 0) Out(n - gw); if (y < gh - 1) Out(n + gw);
+            }
+            int holes = 0;
+            for (int n = 0; n < N; n++) if (!fin[n] && !outer[n]) { fin[n] = true; holes++; }
             int fIn = Count(fin), added = 0, removed = 0;
             for (int n = 0; n < N; n++) { if (fin[n] && !Y[n]) added++; if (!fin[n] && Y[n]) removed++; }
             if (fIn < yIn / 2 || fIn > yIn * 2)
@@ -795,7 +808,7 @@ namespace DualScreenBridge
             }
             float[] edge = Dist(Not(fin), gw, gh);
             for (int n = 0; n < N; n++) pic.G[n] = (byte)(255f * Mathf.Clamp01(edge[n] / (2f / cell)));
-            MelonLoader.MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "town on field: wall outline: {0} gate exit(s) cut 1 m out; {1:0} m2 added where walls lie past the photo outline, {2:0} m2 removed (bridges)", exits, added * cell * cell, removed * cell * cell));
+            MelonLoader.MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "town on field: wall outline: {0} gate exit(s) cut 1 m out; {1:0} m2 added where walls lie past the photo outline, {2:0} m2 removed (bridges), {3:0} m2 of enclosed holes filled", exits, added * cell * cell, removed * cell * cell, holes * cell * cell));
             return fin;
         }
 
@@ -872,7 +885,7 @@ namespace DualScreenBridge
         }
 
         // ---------- disk: a small header + gzip of the raw RGBA rows, written on a background thread ----------
-        private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".v9.raw.gz"); }
+        private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".v10.raw.gz"); }
 
         private static void Save(int map, Pic pic, Color32[] px, int w, int h)
         {
