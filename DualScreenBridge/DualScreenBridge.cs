@@ -5,7 +5,7 @@ using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "Map Haacks", "0.13.10", "cloudhaacker (ideas, design, testing) and Claude (code)")]
+[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "Map Haacks", "0.14.0", "cloudhaacker (ideas, design, testing) and Claude (code)")]
 
 namespace DualScreenBridge
 {
@@ -58,7 +58,7 @@ namespace DualScreenBridge
             GameObject host = new GameObject("DualScreenBridge");
             UnityEngine.Object.DontDestroyOnLoad(host);
             host.AddComponent<BridgePump>();
-            StallProbe.Log = delegate (string line) { MelonLogger.Msg(line); };
+            StallProbe.Log = delegate (string line) { if (MapKey.Debug) MelonLogger.Msg(line); };
             StallProbe.Start();
             FrameTrace.Start();
             MiniMapHider.Start();
@@ -436,7 +436,7 @@ namespace DualScreenBridge
                     StallProbe.Enabled = true;
                 }
             }
-            if (playerSeen && frame > 0.75f && hitchesLogged < 60)
+            if (playerSeen && frame > 0.75f && hitchesLogged < 60 && MapKey.Debug)
             {
                 hitchesLogged++;
                 MelonLogger.Msg(string.Format("frame hitch: {0:0.0}s, the mod used {1:0}ms of it; copy {2}; battle {3}; player free {4}; {5}",

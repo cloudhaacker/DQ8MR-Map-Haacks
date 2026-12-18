@@ -1161,3 +1161,12 @@ John asked to park these and focus on getting a first test release out. Come bac
 - John: Farebury town edge "good enough" — bridges gone, stairs/alley/walls in, 239 m2 hole filled. Small leftover: a bit of wall around the upper fountain plaza (the walk still doesn't reach the upper plaza; possibly the 0.8 m step limit on stairs). Parked.
 - Waterfall Cave fly-up still fine in the same session.
 - Next: John plays to new towns (sends logs, gates.txt, and F5-tuned townplace.txt per town). Claude: release-cleanup build (see list in chat 2026-12-17): diagnostics off by default, debug PNGs/point lists behind a debug option, town photo only where a placement exists, placement keys only with MapCamera present, options rows, README/release notes with the credit line, install notes, delete old town*.vN.raw.gz files, Thor check.
+
+## 0.14.0 (2026-12-17): release cleanup
+- New prefs: TownPhotos (default on) and DebugLog (default off), both on the options page (13 rows; panel now PanelY 43, PanelH 634).
+- DebugLog gates: trace lines (FrameTrace), frame hitch + stall probe lines, sky/water/cave census, town icon lists, GateLog entirely (log + gates.txt), town "in the photo" list, wall probe summary/points/walls.png, SaveDebug PNGs (town<map>-photo/-outline.png). Kept always: startup system line, chest lines, "wall outline:" line, options lines.
+- TownPhotos off: TownOnField.Tick/Draw do nothing; PhotosOff() hides sheets, shows the field's town model again, re-enables pieces switched off for the town flight.
+- Placement keys (Ctrl+I/J/K/L etc.) only when an assembly named MapCamera is loaded (MapKey.DevTools).
+- CleanOld(): on the first town photo load, deletes towns/town*.raw.gz not ending in the current version suffix (.v10.raw.gz).
+- README rewritten for players (credit line, needs, install, options, bug reports); RELEASE_NOTES.md added.
+- Still to do before release: Thor check; John's playthrough to new towns (each needs a placement: F5 + Ctrl keys with DebugLog on, send log + gates.txt + townplace.txt).

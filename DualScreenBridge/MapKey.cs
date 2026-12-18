@@ -15,7 +15,24 @@ namespace DualScreenBridge
     internal static class MapKey
     {
         internal static MelonPreferences_Entry<string> keyPref, buttonPref;
-        internal static MelonPreferences_Entry<bool> flyPref, hideUiPref;
+        internal static MelonPreferences_Entry<bool> flyPref, hideUiPref, townPhotosPref, debugPref;
+        // 0.14.0: diagnostics only with DebugLog on; town photos switchable; the placement keys only with MapCamera (our dev tool).
+        internal static bool Debug { get { return debugPref != null && debugPref.Value; } }
+        internal static bool TownPhotos { get { return townPhotosPref == null || townPhotosPref.Value; } }
+        private static int devTools = -1;
+        internal static bool DevTools
+        {
+            get
+            {
+                if (devTools < 0)
+                {
+                    devTools = 0;
+                    foreach (System.Reflection.Assembly a in System.AppDomain.CurrentDomain.GetAssemblies())
+                        if (a.GetName().Name == "MapCamera") { devTools = 1; break; }
+                }
+                return devTools == 1;
+            }
+        }
         internal static MelonPreferences_Entry<float> secondsPref, heightPref;
 
         private enum State { Idle, Rising, Meeting, Blending, FadingIn, Open, Gathering, FadingOut, Falling }
@@ -95,6 +112,8 @@ namespace DualScreenBridge
                 feel.Value = 4;
                 MelonPreferences.Save();
             }
+            townPhotosPref = cat.CreateEntry("TownPhotos", true, null, "Each town's photo shown in place on the field during the fly-up (towns that have a placement), and what lies outside the walls left out of the town fly-up", false, false, null);
+            debugPref = cat.CreateEntry("DebugLog", false, null, "Extra lines in the MelonLoader log and test files (town outline pictures, gates.txt), for bug reports and for lining up new towns", false, false, null);
             chestsPref = cat.CreateEntry("MapChests", 2, null, "Chests on the full-width map: 0 off, 1 unopened only, 2 all (opened ones grey). Separate from Masterpiece Reborn's minimap chests", false, false, null);
             clearSavedPref = cat.CreateEntry("ClearSavedMaps", false, null, "Set to true to delete everything the fly-away saved (pictures and remembered views) at the next start; it turns itself back off", false, false, null);
             if (clearSavedPref.Value) { PlaceMemory.ClearSaved(); clearSavedPref.Value = false; MelonPreferences.Save(); }
@@ -728,7 +747,7 @@ namespace DualScreenBridge
                 Material m = skies[i].sharedMaterial;
                 names.Append(i > 0 ? ", " : "").Append(skies[i].name).Append(" (").Append(m != null && m.shader != null ? m.shader.name : "-").Append(")");
             }
-            MelonLogger.Msg("map key: " + skies.Count + " sky pieces left out while the painted map is down" + (skies.Count > 0 ? ": " + names : ""));
+            if (Debug) MelonLogger.Msg("map key: " + skies.Count + " sky pieces left out while the painted map is down" + (skies.Count > 0 ? ": " + names : ""));
         }
 
         // Caves (0.10.1): the game's map shows only the floors you can walk on, so waterfalls, pools and their spray make
@@ -811,8 +830,8 @@ namespace DualScreenBridge
             var hb = new System.Text.StringBuilder();
             int k = 0;
             foreach (var kv in hidden) { if (k++ >= 16) { hb.Append(", ..."); break; } hb.Append(k > 1 ? ", " : "").Append(kv.Key).Append(kv.Value > 1 ? " x" + kv.Value : ""); }
-            MelonLogger.Msg("map key: water left out once the flight is under way: " + whole + " whole pieces, " + swapped + " pieces with water parts" + (hidden.Count > 0 ? ": " + hb : ""));
-            if (censused.Add(geo.Key)) Census(found);
+            if (Debug) MelonLogger.Msg("map key: water left out once the flight is under way: " + whole + " whole pieces, " + swapped + " pieces with water parts" + (hidden.Count > 0 ? ": " + hb : ""));
+            if (Debug && censused.Add(geo.Key)) Census(found);
             // 0.10.5: what sits far below every walkway (channel beds and the lower walls the water ran between) is cut away
             // by an invisible floor a little below the lowest thing that stands on a walkway: torches, chests, monsters' shadows.
             float low = geo.Hero.y;
@@ -1499,7 +1518,7 @@ namespace DualScreenBridge
                     object a = GameApi.Invoke(c, null, "get_alpha");
                     if (a is float && (float)a < 0.99f) { GameApi.Invoke(c, null, "set_alpha", 1f); n++; }
                 }
-                if (n > 0 && townIconsShown < 4) { townIconsShown++; MelonLogger.Msg("map key: town icons: showed " + n + " place icons the game left invisible"); }
+                if (n > 0 && townIconsShown < 4 && Debug) { townIconsShown++; MelonLogger.Msg("map key: town icons: showed " + n + " place icons the game left invisible"); }
             }
             catch (Exception e) { townIconsFixAt = now + 30f; MelonLogger.Msg("map key: town icon show failed: " + (e.InnerException ?? e).Message); }
         }
@@ -1529,7 +1548,7 @@ namespace DualScreenBridge
                 Behaviour b = c as Behaviour;
                 Vector3 vp = cam != null ? cam.WorldToViewportPoint(c.transform.position) : Vector3.zero;
                 object panel = Safe(c, "get_panel");
-                MelonLogger.Msg(string.Format("map key:   icon widget {0} sprite '{1}' {2}{3} depth {4} alpha {5} color {6} visible {7} local {8} scale {9} on screen {10:0.00},{11:0.00} panel {12} (depth {13})",
+                if (Debug) MelonLogger.Msg(string.Format("map key:   icon widget {0} sprite '{1}' {2}{3} depth {4} alpha {5} color {6} visible {7} local {8} scale {9} on screen {10:0.00},{11:0.00} panel {12} (depth {13})",
                     c.name, GameApi.GetField(c, null, "mSpriteName"), c.gameObject.activeInHierarchy ? "on" : "OFF", b != null && b.enabled ? "" : " (widget disabled)",
                     Safe(c, "get_depth"), Safe(c, "get_alpha"), Safe(c, "get_color"), Safe(c, "get_isVisible"),
                     c.transform.localPosition, c.transform.lossyScale, vp.x, vp.y,
@@ -1559,9 +1578,9 @@ namespace DualScreenBridge
                 object marks = GameApi.Invoke(null, GameApi.Find("guidmap"), "get_GetTownMarkNum");
                 string line = string.Format("map key: town icons: {0} objects under map/icon ({1} not showing, {2} moved to MR's layer {3}), the game lists {4} town marks: {5}",
                     n, inactive, moved, layer, marks, names);
-                if ((!townIconsChecked || moved > 0) && line != townIconsLog && townIconsLogs < 8) { townIconsLogs++; townIconsLog = line; MelonLogger.Msg(line); }
+                if (Debug && (!townIconsChecked || moved > 0) && line != townIconsLog && townIconsLogs < 8) { townIconsLogs++; townIconsLog = line; MelonLogger.Msg(line); }
                 townIconsChecked = true;
-                if (!townIconsDetailed) { townIconsDetailed = true; TownIconDetails(mr, icons); }
+                if (Debug && !townIconsDetailed) { townIconsDetailed = true; TownIconDetails(mr, icons); }
             }
             catch (Exception e) { if (townIconsLogs < 8) { townIconsLogs++; MelonLogger.Msg("map key: town icon check failed: " + (e.InnerException ?? e).Message); } }
         }

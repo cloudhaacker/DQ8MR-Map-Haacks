@@ -18,6 +18,8 @@ namespace DualScreenBridge
     //   Cave fade                Off / Light / Normal (CaveFog)
     //   Chests on map            Off / Unopened / All (MapChests)
     //   Minimap chests           Game markers / Map Haacks (MiniChests: our pictures on MR's minimap chest markers)
+    //   Town photos              On / Off (TownPhotos)
+    //   Debug log                Off / On (DebugLog: extra log lines and test files, for bug reports)
     //   Save painted maps        Off / On; switching on asks first, with the space it may use
     //   Clear saved maps (X MB)  asks first
     //
@@ -25,10 +27,10 @@ namespace DualScreenBridge
     // written to MelonPreferences.cfg straight away and takes effect on the next map press.
     internal class OptionsScreen : DQ8MR.Mods.Toolkit.ISubScreen
     {
-        private const int Rows = 11;
-        private const int ChestRow = 7, MiniChestRow = 8, SaveRow = 9, ClearRow = 10;
+        private const int Rows = 13;
+        private const int ChestRow = 7, MiniChestRow = 8, TownRow = 9, DebugRow = 10, SaveRow = 11, ClearRow = 12;
         private const int PopupClickBase = 100;
-        private const float PanelX = 260f, PanelY = 83f, PanelW = 760f, PanelH = 554f;
+        private const float PanelX = 260f, PanelY = 43f, PanelW = 760f, PanelH = 634f;
         private const float RowX = PanelX + 40f, RowW = 680f, RowH = 36f, RowStep = 40f, RowTop = PanelY + 66f;
         private const float PopW = 520f, PopItemH = 56f, PopItemStep = 64f;
         // What a whole playthrough of saved pictures may come to (about 1-2 MB per place).
@@ -37,7 +39,7 @@ namespace DualScreenBridge
         private static readonly string[] Labels =
         {
             "Fly-away", "Map button", "Select also hides the UI", "Flight speed", "Map zoom speed",
-            "Map colour fade", "Cave fade", "Chests on map", "Minimap chests", "Save painted maps", "Clear saved maps",
+            "Map colour fade", "Cave fade", "Chests on map", "Minimap chests", "Town photos", "Debug log", "Save painted maps", "Clear saved maps",
         };
 
         private static readonly string[] Hints =
@@ -51,6 +53,8 @@ namespace DualScreenBridge
             "In caves, how far the dark areas fade into the map's paper colour as the camera rises.",
             "Chests on the full map: all (opened ones grey), unopened only, or none. Separate from the minimap's chests.",
             "How chests look on the minimap: Map Haacks chest pictures, or the game's own markers. Which chests show is the game's minimap chest option.",
+            "Towns shown as a photo in place on the field during the fly-up (towns Map Haacks has placed), and the town fly-up without what lies outside the walls.",
+            "Extra lines in the MelonLoader log and test pictures in UserData. Only needed for bug reports.",
             "Keep each place's painted map on disk, so the fly-away is smooth from the first press.",
             "Deletes the saved painted maps and remembered views. Each place is learned again.",
         };
@@ -186,6 +190,8 @@ namespace DualScreenBridge
                 case 6: return Named(MapKey.caveFogPref.Value, Caves, CaveNames, "");
                 case ChestRow: return ChestNames[Mathf.Clamp(MapKey.chestsPref.Value, 0, 2)];
                 case MiniChestRow: return MiniChestNames[MapKey.miniChestStylePref.Value != 0 ? 1 : 0];
+                case TownRow: return MapKey.townPhotosPref.Value ? "On" : "Off";
+                case DebugRow: return MapKey.debugPref.Value ? "On" : "Off";
                 case SaveRow: return MapKey.savePicsPref.Value ? "On" : "Off";
                 default: return "";
             }
@@ -210,6 +216,8 @@ namespace DualScreenBridge
                 case 6: MapKey.caveFogPref.Value = Step(MapKey.caveFogPref.Value, Caves, dx); break;
                 case ChestRow: MapKey.chestsPref.Value = (Mathf.Clamp(MapKey.chestsPref.Value, 0, 2) + dx + 3) % 3; break;
                 case MiniChestRow: MapKey.miniChestStylePref.Value = MapKey.miniChestStylePref.Value != 0 ? 0 : 1; break;
+                case TownRow: MapKey.townPhotosPref.Value = !MapKey.townPhotosPref.Value; break;
+                case DebugRow: MapKey.debugPref.Value = !MapKey.debugPref.Value; break;
                 case SaveRow: Press(row); return;
                 default: return;
             }

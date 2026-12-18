@@ -24,6 +24,7 @@ namespace DualScreenBridge
         // From MapKey.Update, every frame; samples 5 times a second.
         public static void Tick()
         {
+            if (!MapKey.Debug) return;   // 0.14.0: a tool for lining up new towns, only with DebugLog on
             float now = Time.unscaledTime;
             if (now < nextSample) return;
             nextSample = now + 0.2f;

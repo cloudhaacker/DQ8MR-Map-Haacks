@@ -178,7 +178,7 @@ namespace DualScreenBridge
                 double quickAverage = frames > 0 ? sumFrame / frames : 0;
                 // Reading /proc and /sys and writing the log cost a visible hitch under Wine, so a healthy window is logged only now and then.
                 bool trouble = quickAverage > 45.0 || maxFrame > 500.0;
-                if (report && frames > 0 && (trouble || time - lastLogged >= 30f))
+                if (report && MapKey.Debug && frames > 0 && (trouble || time - lastLogged >= 30f))
                 {
                     lastLogged = time;
                     double n = frames;

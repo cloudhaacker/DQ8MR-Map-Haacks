@@ -1,0 +1,26 @@
+# Map Haacks release notes
+
+Map Haacks is made by John Haack (cloudhaacker), who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
+
+## 0.14.0: first public test
+
+The first build for testers. Please report what you see (switch on **Debug log** first, see the README).
+
+**What's in it**
+- Fly-away map on Select / N: the camera flies up into the map and back down, on the field, in towns and in dungeons.
+- Town map and World view zoom into each other, centred on the town.
+- Farebury shown as an overhead photo in place on the field during the fly-up, cut along its walls (gates and stairs included, bridges and the countryside around it left out). The photo is taken from your own game the first time you open the map in Farebury.
+- Chests on the full map (all / unopened / off) and chest pictures on Masterpiece Reborn's minimap.
+- Second-screen map for DroidDeck DS and the Windows viewer.
+- Options page: fly-away, map button, speeds, map colour fade, cave fade, chests, minimap chests, **Town photos**, **Debug log**, save/clear painted maps.
+
+**New in this build**
+- The log stays quiet unless **Debug log** is on (it used to write performance traces and long diagnostic lists for every map).
+- **Town photos** can be switched off.
+- Town photos from earlier test builds are deleted automatically; each town is photographed again once.
+- The town-lining-up keys only work with the developer tool installed, so they can't be pressed by accident.
+
+**Known**
+- A short pause (about half a second) the first time you open the map in each town, while it's photographed.
+- Only Farebury has a place on the field so far; other towns show the game's normal field map until they're added.
+- A little of the wall around Farebury's upper fountain plaza is trimmed off the photo.

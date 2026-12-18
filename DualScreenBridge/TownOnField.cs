@@ -110,7 +110,9 @@ namespace DualScreenBridge
         {
             try
             {
-                Keys();
+                if (!MapKey.TownPhotos) { if (!photosOffDone) { photosOffDone = true; PhotosOff(); } return; }
+                photosOffDone = false;
+                if (MapKey.DevTools) Keys();
                 Sheets();
                 TownOutside();
                 if (!MapKey.IsRising) return;
@@ -186,7 +188,7 @@ namespace DualScreenBridge
                 {
                     Renderer r = big[i]; Bounds rb = r.bounds;
                     Material m = r.sharedMaterial;
-                    Log(string.Format(CultureInfo.InvariantCulture, "  in the photo: {0} (parent {1}, shader {2}) {3:0}x{4:0} m at {5:0},{6:0}, height {7:0.0}..{8:0.0}",
+                    if (MapKey.Debug) Log(string.Format(CultureInfo.InvariantCulture, "  in the photo: {0} (parent {1}, shader {2}) {3:0}x{4:0} m at {5:0},{6:0}, height {7:0.0}..{8:0.0}",
                         r.name, r.transform.parent != null ? r.transform.parent.name : "-", m != null && m.shader != null ? m.shader.name : "-", rb.size.x, rb.size.z, rb.center.x, rb.center.z, rb.min.y, rb.max.y));
                 }
             }
@@ -296,7 +298,7 @@ namespace DualScreenBridge
             tex.filterMode = FilterMode.Bilinear;
             pic.Tex = tex;
             Log(string.Format(CultureInfo.InvariantCulture, "town {0}: outline of the walled town from {1} structure cells (0.5 m), inside {2} hull corners; {3} pieces outside the walls left out (bridges, torches...); {4:0}% of the photo outside it made see-through", map, structCells, hull.Length, pic.Dropped, 100f * cut / px.Length));
-            SaveDebug(map, tex, pic);
+            if (MapKey.Debug) SaveDebug(map, tex, pic);
             pics[map] = pic;
             Log(string.Format(CultureInfo.InvariantCulture, "town {0}: photographed from above, {1}x{2} px, x {3:0.0}..{4:0.0}, z {5:0.0}..{6:0.0}, {7} renderers left out, {8:0}% background, {9} ms",
                 map, pw, ph, minX, maxX, minZ, maxZ, wasOn.Count, 100f * keyed / px.Length, watch.ElapsedMilliseconds));
@@ -678,9 +680,10 @@ namespace DualScreenBridge
                 for (int n = 0; n < N; n++) if (reach[n]) wall[n] = false;   // reached from another side: not a wall stop
                 var oldG = (byte[])pic.G.Clone();
                 bool[] fin = WallOutline(pic, wall, evs);
-                MelonLoader.MelonLogger.Msg(string.Format("town on field: town {0} wall probe: {1} of {2} squares have floor, walkable from the hero and {11} doors/gates: {3} ({4:0}% of the photo), {5} wall rays, {6} camera-only hits skipped, {7} ms; colliders{8}; triangle kinds (mask/atari/pass){9}; {10} event points",
+                if (MapKey.Debug) MelonLoader.MelonLogger.Msg(string.Format("town on field: town {0} wall probe: {1} of {2} squares have floor, walkable from the hero and {11} doors/gates: {3} ({4:0}% of the photo), {5} wall rays, {6} camera-only hits skipped, {7} ms; colliders{8}; triangle kinds (mask/atari/pass){9}; {10} event points",
                     map, Count(has), N, reached, 100f * reached / N, rays, camOnlySkipped, sw.ElapsedMilliseconds, sb, ab, evs.Count, seeds - 1));
                 int shown = 0;
+                if (!MapKey.Debug) return;   // the rest is the walls picture for lining up and bug reports
                 foreach (EvBox e in evs) { if (shown++ >= 60) break; MelonLoader.MelonLogger.Msg("town on field:   point " + e.Info); }
                 // Picture: black no floor, dark grey floor the hero can't reach, white reachable, red where a wall stopped the
                 // fill, blue event points (box when they have a size, cross otherwise), yellow the photo's outline, green start.
@@ -885,6 +888,28 @@ namespace DualScreenBridge
         }
 
         // ---------- disk: a small header + gzip of the raw RGBA rows, written on a background thread ----------
+        // 0.14.0: photos from earlier versions (town<map>.v4 .. v9.raw.gz, and the first town<map>.raw.gz) are deleted once.
+        private static bool oldCleaned;
+        private static void CleanOld()
+        {
+            if (oldCleaned) return;
+            oldCleaned = true;
+            try
+            {
+                string dir = Path.Combine(Dir(), "towns");
+                if (!Directory.Exists(dir)) return;
+                string keep = Path.GetFileName(PicPath(0)).Substring("town0".Length);   // ".vNN.raw.gz"
+                int n = 0;
+                foreach (string f in Directory.GetFiles(dir, "town*.raw.gz"))
+                {
+                    if (f.EndsWith(keep, StringComparison.OrdinalIgnoreCase)) continue;
+                    try { File.Delete(f); n++; } catch (Exception) { }
+                }
+                if (n > 0) Log("deleted " + n + " town photo(s) from earlier versions");
+            }
+            catch (Exception) { }
+        }
+
         private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".v10.raw.gz"); }
 
         private static void Save(int map, Pic pic, Color32[] px, int w, int h)
@@ -917,6 +942,7 @@ namespace DualScreenBridge
         {
             Pic p;
             if (pics.TryGetValue(map, out p)) return p;
+            CleanOld();
             string path = PicPath(map);
             pics[map] = null;
             if (!File.Exists(path)) return null;
@@ -956,6 +982,7 @@ namespace DualScreenBridge
         public static void Draw()
         {
             shown.Clear();
+            if (!MapKey.TownPhotos) return;
             if (Event.current.type != EventType.Repaint || !MapKey.ChestsAllowed()) return;
             if (GameApi.MapNo() != MapGeo.FieldMap) return;
             object mr; bool world;
@@ -1228,6 +1255,21 @@ namespace DualScreenBridge
 
         // While the map key's flight runs in a town, the town's own pieces that lie wholly outside its outline (trees, grass
         // slabs past the walls) are switched off; back on when it ends or the place changes.
+        // 0.14.0: TownPhotos switched off: put everything back the way the game had it.
+        private static bool photosOffDone;
+        private static void PhotosOff()
+        {
+            try
+            {
+                foreach (GameObject go in sheets.Values) if (go != null && go.activeSelf) go.SetActive(false);
+                foreach (int m in new List<int>(hiddenField.Keys)) ShowFieldTown(m, true);
+                foreach (Renderer r in townOff) if (r != null) r.enabled = true;
+                townOff.Clear();
+                townOffMap = int.MinValue;
+            }
+            catch (Exception) { }
+        }
+
         private static void TownOutside()
         {
             int map = GameApi.MapNo();
