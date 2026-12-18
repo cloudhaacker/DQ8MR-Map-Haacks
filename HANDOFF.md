@@ -1156,3 +1156,8 @@ John asked to park these and focus on getting a first test release out. Come bac
 
 ## 0.13.10 (2026-12-16)
 - John's 0.13.9 test: "almost perfect" — bridges gone, stairs/alley/walls back, but a C-shaped hole by the north-east stairs. town1-outline.png showed the hole fully enclosed (1339 squares, 335 m2): the outside fill had slipped through a wall gap wider than the 1.5 m bridging, then the 1 m closing sealed the channel. Fix: after the gate cuts and keeping the middle part, every non-town square the border can't reach is filled. Log adds "m2 of enclosed holes filled". Photo file v10.
+
+## 0.13.10 result (2026-12-17)
+- John: Farebury town edge "good enough" — bridges gone, stairs/alley/walls in, 239 m2 hole filled. Small leftover: a bit of wall around the upper fountain plaza (the walk still doesn't reach the upper plaza; possibly the 0.8 m step limit on stairs). Parked.
+- Waterfall Cave fly-up still fine in the same session.
+- Next: John plays to new towns (sends logs, gates.txt, and F5-tuned townplace.txt per town). Claude: release-cleanup build (see list in chat 2026-12-17): diagnostics off by default, debug PNGs/point lists behind a debug option, town photo only where a placement exists, placement keys only with MapCamera present, options rows, README/release notes with the credit line, install notes, delete old town*.vN.raw.gz files, Thor check.
