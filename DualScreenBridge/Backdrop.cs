@@ -145,7 +145,7 @@ namespace DualScreenBridge
             return n > 0 ? sum / n : 0f;
         }
 
-        // Samples for John to send back when the picture looks wrong; they stay on his machine.
+        // Samples for cloudhaacker to send back when the picture looks wrong; they stay on his machine.
         private static void Save(string file, Texture2D tex)
         {
             try

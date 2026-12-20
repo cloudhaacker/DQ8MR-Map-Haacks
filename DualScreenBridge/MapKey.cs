@@ -1200,7 +1200,7 @@ namespace DualScreenBridge
         // no longer jumps sideways at the switch (MR centres a zoomed-out town on the artwork, the World view on the arrow).
         private static Vector2 swVpFrom = new Vector2(0.5f, 0.5f), swVpTo = new Vector2(0.5f, 0.5f), lastTownVp = new Vector2(0.5f, 0.5f);
         // 0.11.3: the town picture taken when leaving the town map is kept for the way back, so the town fades in while the
-        // World view zooms in (John: fade and zoom together, both ways).
+        // World view zooms in (cloudhaacker: fade and zoom together, both ways).
         private static bool townSnapValid, swFadeIn;
         // 0.11.4: the World view darkens to black as it zooms in to the town (the town map sits on black), and comes up from
         // black as it zooms out, so the black beside the town map never pops to World map or back in one frame.
@@ -1229,7 +1229,7 @@ namespace DualScreenBridge
             return Mathf.Max(0.1f, zoomSecondsPref.Value) * Mathf.Clamp(0.6f + 0.45f * ratio, 0.6f, 2.4f);
         }
 
-        // 0.13.2 (John's video): the World view has one star for the town, so the town map is matched to it by the artwork's
+        // 0.13.2 (cloudhaacker's video): the World view has one star for the town, so the town map is matched to it by the artwork's
         // centre, not by where the hero stands in town (that put the town map too far up and left of where it belongs).
         private static Vector2 ArtCentreViewport(object mr)
         {
@@ -1256,7 +1256,7 @@ namespace DualScreenBridge
         }
 
         // The town picture as it is now, its black margins (outside the artwork) see-through.
-        // 0.11.5: the town picture holds the whole artwork (John: the shrinking town map was cut at the screen's edges, since at
+        // 0.11.5: the town picture holds the whole artwork (cloudhaacker: the shrinking town map was cut at the screen's edges, since at
         // zoom 1 the parchment is larger than the screen). If it does not fit, MR's town view is zoomed out to fit and rendered
         // once for the picture, then put back, all within this frame. snapTownZoom is the zoom the picture was taken at.
         private static float snapTownZoom = 1f;
@@ -1382,7 +1382,7 @@ namespace DualScreenBridge
             swToWorld = false; swCloseAfter = closeAfter;
             swFrom = zWorldNow;
             swTo = TownWorldScale() * MrMap.DefaultZoom(false);
-            // John (0.11.1): the zoom back in went too fast to follow; slower now, the closing one a little quicker than A's.
+            // cloudhaacker (0.11.1): the zoom back in went too fast to follow; slower now, the closing one a little quicker than A's.
             swTime = SwitchTime(swFrom, swTo) * (closeAfter ? 1.15f : 1.4f);
             swK = 0f; swEff = swFrom;
             swVpFrom = ArrowViewport(mr, true); swVpTo = lastTownVp;
@@ -1491,7 +1491,7 @@ namespace DualScreenBridge
             else if (geo != null && geo.Kind == "town") { ShowTownIcons(mr); TownIcons(mr); }
         }
 
-        // 0.11.2: John: the town map shows no church/inn/shop icons. The game adds them under T&D_Map(Clone)/map/icon
+        // 0.11.2: cloudhaacker: the town map shows no church/inn/shop icons. The game adds them under T&D_Map(Clone)/map/icon
         // (GUIMapTownAndDungeon.SetTownIconPos, from guidmap's town marks), the same parent as the arrow, which MR draws (its
         // _townIcons). Not known yet why they do not show: this lists what is there once per opening and moves anything not on
         // MR's drawing layer onto it (NGUI only copies the parent's layer when a child is added).

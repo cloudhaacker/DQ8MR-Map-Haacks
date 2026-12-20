@@ -1,6 +1,10 @@
 # Map Haacks release notes
 
-Map Haacks is made by John Haack (cloudhaacker), who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
+Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
+
+## 0.14.1
+
+- Fixed: after a battle, Map Haacks' chest pictures could fill the whole screen. Masterpiece Reborn rebuilds its minimap after a fight, and Map Haacks lost track of the minimap's edges, so every chest on the field map was drawn at once. Now it finds the edges again, and if it ever can't, the game's own markers show instead.
 
 ## 0.14.0: first public test
 

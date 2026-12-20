@@ -2,7 +2,7 @@
 
 **A map that flies. Chests on the map, towns in place on the field, and second-screen maps for Dragon Quest VIII (Masterpiece Reborn).** Part of the Haacks suite of mods. Get Haacked!
 
-**How it's made:** John Haack (cloudhaacker) has the ideas, does the design and tests every release on Windows and on an Ayn Thor. Claude, Anthropic's AI, writes the code.
+**How it's made:** cloudhaacker has the ideas, does the design and tests every release on Windows and on an Ayn Thor. Claude, Anthropic's AI, writes the code.
 
 ## What it does
 

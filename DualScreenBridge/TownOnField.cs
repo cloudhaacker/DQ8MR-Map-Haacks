@@ -46,7 +46,7 @@ namespace DualScreenBridge
         private static readonly Dictionary<int, Place> builtIn = new Dictionary<int, Place>
         {
             // Farebury (map 1): first from the two gates in the 0.12.6 log, then lined up by eye.
-            { 1, new Place { S = 1.0586f, R = 37.27f, Tx = -1590.14f, Tz = -1308.86f, Ty = 30.3f } },   // John's by-eye fit on the clean photo, 2026-12-15
+            { 1, new Place { S = 1.0586f, R = 37.27f, Tx = -1590.14f, Tz = -1308.86f, Ty = 30.3f } },   // cloudhaacker's by-eye fit on the clean photo, 2026-12-15
         };
         private static Dictionary<int, Place> places;
         private static readonly Dictionary<int, Pic> pics = new Dictionary<int, Pic>();
@@ -419,7 +419,7 @@ namespace DualScreenBridge
             return count;
         }
 
-        // 0.13.5's dropping of low pieces at the edge also took out big parts of the town (John's test); off until we have
+        // 0.13.5's dropping of low pieces at the edge also took out big parts of the town (cloudhaacker's test); off until we have
         // something better to go by (the wall probe below).
         private const bool DropOutside = false;
 
@@ -503,8 +503,8 @@ namespace DualScreenBridge
             return d;
         }
 
-        // For John: the photo and its outline as PNGs next to the saved picture.
-        // 0.13.6/0.13.7 probe (John's idea): the invisible walls that keep the hero in town. 0.13.6 looked on layers 23/24 and
+        // For cloudhaacker: the photo and its outline as PNGs next to the saved picture.
+        // 0.13.6/0.13.7 probe (cloudhaacker's idea): the invisible walls that keep the hero in town. 0.13.6 looked on layers 23/24 and
         // found only building boxes; the game's own ground check (FieldUtility.GetGroundHeight) uses mask 12582912 = layers
         // 22/23, and each collider's CollisionAttr says per triangle what it blocks (mask CAMERA = camera only). So: layers
         // 22-24, camera-only triangles skipped. Floor from rays down, then a fill from the hero's spot that steps 0.5 m unless
@@ -728,7 +728,7 @@ namespace DualScreenBridge
             catch (Exception e) { Log("wall probe: " + (e.InnerException ?? e).Message); }
         }
 
-        // 0.13.9, John's rule: the photo outline (BuildOutline) is the edge, except where a wall the walk ran into lies past it;
+        // 0.13.9, cloudhaacker's rule: the photo outline (BuildOutline) is the edge, except where a wall the walk ran into lies past it;
         // there the wall is the edge (whatever the yellow edge and those walls fence in counts as town). Then the town is cut
         // 1 m past each gate exit (event points that leave for another map, not doors into buildings), which drops the
         // bridges. Replaces pic.G (2 m soft edge); returns the new inside, or null if it looked wrong and the old edge stays.
@@ -790,7 +790,7 @@ namespace DualScreenBridge
                 if (y < gh - 1 && U[n + gw] && !fin[n + gw]) { fin[n + gw] = true; q.Enqueue(n + gw); }
             }
             // 0.13.10: fill enclosed holes. The outside fill can slip through a small gap in the walls into a pocket that the
-            // gap closing then seals off (John's test: a C-shaped hole by the north-east stairs).
+            // gap closing then seals off (cloudhaacker's test: a C-shaped hole by the north-east stairs).
             var outer = new bool[N];
             Action<int> Out = n0 => { if (!outer[n0] && !fin[n0]) { outer[n0] = true; q.Enqueue(n0); } };
             for (int i = 0; i < gw; i++) { Out(i); Out((gh - 1) * gw + i); }

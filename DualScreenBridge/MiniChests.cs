@@ -63,6 +63,7 @@ namespace DualScreenBridge
         private static Camera cam;
         private static int camLayer = -1, camLogs;
         private static Component panel;
+        private static bool wantPanel;   // 0.14.1: a clip panel was found once, so never draw unclipped
         private static bool camBad;
         private static int lastBadLayer = -999;
 
@@ -87,7 +88,7 @@ namespace DualScreenBridge
                     Add(list, unopenedF.GetValue(m) as GameObject, closed);
                     Add(list, openedF.GetValue(m) as GameObject, open);
                 }
-                if (camBad) { Undress(); return; }
+                if (camBad || (wantPanel && panel == null)) { Undress(); return; }
                 // Only now that we know we can draw them: MR's own sprites off.
                 foreach (Pic p in list)
                 {
@@ -116,7 +117,8 @@ namespace DualScreenBridge
             Vector3 ss = sprite.transform.localScale;
             float w0 = Mathf.Abs(ss.x), h0 = Mathf.Abs(ss.y);
             if (w0 < 0.001f || h0 < 0.001f) return;
-            if (cam == null || camLayer != go.layer) FindCamera(go);
+            // 0.14.1: after a battle MR rebuilds its minimap and the panel we clip to is destroyed: find it again.
+            if (cam == null || camLayer != go.layer || (wantPanel && panel == null)) FindCamera(go);
             list.Add(new Pic { At = sprite.transform, Marker = go, Side = Mathf.Max(w0, h0) * Size(), Tex = picture });
         }
 
@@ -141,6 +143,7 @@ namespace DualScreenBridge
                     Component p = t.GetComponent(panelType);
                     if (p != null && Convert.ToInt32(GameApi.Invoke(p, null, "get_clipping")) != 0) panel = p;
                 }
+            if (panel != null) wantPanel = true;
             camBad = cam == null || cam.targetTexture != null;
             if (camLogs < 6 && (!camBad || camLayer != lastBadLayer))
             {
@@ -158,6 +161,9 @@ namespace DualScreenBridge
             if (Event.current.type != EventType.Repaint) return;
             if (!On()) return;
             Rect clip = cam.pixelRect;
+            // 0.14.1 (cloudhaacker's test): with the clip panel gone (destroyed when MR rebuilt the minimap after a battle) every
+            // chest on the map was drawn over the whole screen. MR's markers rely on that clipping, so no panel, no drawing.
+            if (wantPanel && panel == null) return;
             if (panel != null)
             {
                 try
@@ -167,9 +173,10 @@ namespace DualScreenBridge
                     Vector3 a = cam.WorldToScreenPoint(pt.TransformPoint(new Vector3(cr.x - cr.z * 0.5f, cr.y - cr.w * 0.5f, 0f)));
                     Vector3 b = cam.WorldToScreenPoint(pt.TransformPoint(new Vector3(cr.x + cr.z * 0.5f, cr.y + cr.w * 0.5f, 0f)));
                     Rect pr = Rect.MinMaxRect(Mathf.Min(a.x, b.x), Mathf.Min(a.y, b.y), Mathf.Max(a.x, b.x), Mathf.Max(a.y, b.y));
-                    if (cr.z > 1f && cr.w > 1f) clip = Rect.MinMaxRect(Mathf.Max(clip.xMin, pr.xMin), Mathf.Max(clip.yMin, pr.yMin), Mathf.Min(clip.xMax, pr.xMax), Mathf.Min(clip.yMax, pr.yMax));
+                    if (!(cr.z > 1f && cr.w > 1f)) return;
+                    clip = Rect.MinMaxRect(Mathf.Max(clip.xMin, pr.xMin), Mathf.Max(clip.yMin, pr.yMin), Mathf.Min(clip.xMax, pr.xMax), Mathf.Min(clip.yMax, pr.yMax));
                 }
-                catch (Exception) { }
+                catch (Exception) { return; }
             }
             if (clip.width <= 0f || clip.height <= 0f) return;
             // Screen y goes up, GUI y goes down.
@@ -191,7 +198,7 @@ namespace DualScreenBridge
         }
 
         // 0.12.5: our chests are drawn in OnGUI, which is always above Masterpiece Reborn's minimap, so a chest next to the
-        // hero covered the hero's arrow (John's screenshots). We can't slip under the arrow, so when one of our chests
+        // hero covered the hero's arrow (cloudhaacker's screenshots). We can't slip under the arrow, so when one of our chests
         // overlaps it we draw the arrow (MiniMap.mpCursor, or mpStar indoors) again on top: the same NGUI sprites, read from
         // their atlas UV rect, transform corners (so the turn follows the hero) and colour.
         private static readonly List<Rect> drawn = new List<Rect>();

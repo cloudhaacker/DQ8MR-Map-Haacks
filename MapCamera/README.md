@@ -2,7 +2,7 @@
 
 A small MelonLoader tool for Dragon Quest VIII (Masterpiece Reborn) on Windows that makes map pictures from your own copy of the game. It is a research tool for the DualScreenBridge live map, kept separate so it never touches the main mod.
 
-John has the ideas, designs and tests; Claude writes the code.
+cloudhaacker has the ideas, designs and tests; Claude writes the code.
 
 | Key | What it does |
 | --- | --- |
