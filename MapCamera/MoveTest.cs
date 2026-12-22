@@ -34,6 +34,7 @@ namespace MapCamera
                 MoveReport(label);
             }
             if (!Pressed(moveKey.Value)) return;
+            if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) return;   // Ctrl + F4 is the edge look
             bool back = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
             if (Time.timeScale == 0f || InBattle() || !Walking()) { MelonLogger.Msg("MapCamera: move test only works while you can walk"); return; }
             Camera main = MainCamera();
@@ -41,7 +42,10 @@ namespace MapCamera
             if (main == null || chara == null) { MelonLogger.Msg("MapCamera: move test found no hero"); return; }
             Vector3 at; float feet, h;
             HeroBody(main, out at, out feet, out h);
-            Vector3 now = HeroPosition(chara);
+            // 0.4.0: work in world (Unity) space; the hero's own Get/SetPosition may use the game's DQ8 space, where x is flipped
+            // and units are 20x (Conversion.TODQ8POS). The old test mixed the two, so the hero went the mirrored way (cloudhaacker).
+            Transform ht = Hero();
+            Vector3 now = ht != null ? ht.position : HeroPosition(chara);
 
             Vector3 target;
             if (back)
@@ -56,22 +60,29 @@ namespace MapCamera
                 if (ahead.sqrMagnitude < 0.0001f) ahead = Vector3.forward;
                 ahead.Normalize();
                 Vector3 wanted = now + ahead * cell;
-                Vector3 ground;
-                if (!GroundAt(wanted, out ground))
-                {
-                    MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "MapCamera: move test: no ground at {0:0},{1:0} (edge of the world or not loaded); not moved", wanted.x, wanted.z));
-                    return;
-                }
+                // Walkable floor first; past the invisible walls there is none, so then any surface at all (cliffs, roofs,
+                // scenery with colliders); with nothing below, he keeps his height (Shift + F4 brings him back).
+                Vector3 ground; string how;
+                RaycastHit rh;
+                if (GroundAt(wanted, out ground)) how = "walkable ground";
+                else if (Physics.Raycast(new Vector3(wanted.x, wanted.y + 400f, wanted.z), Vector3.down, out rh, 2000f, ~0, QueryTriggerInteraction.Ignore)) { ground = rh.point; how = "a surface (" + rh.collider.name + ", layer " + rh.collider.gameObject.layer + ") but no walkable ground: out of bounds"; }
+                else { ground = wanted; how = "nothing below: out of bounds, kept his height"; }
+                MelonLogger.Msg("MapCamera: move test: target has " + how);
                 target = ground;
                 if (!moveHasHome) { moveHasHome = true; moveHome = now; }
             }
 
             int before = NearbyDrawn(target, h);
-            if (!SetHeroPosition(chara, target)) return;
+            Vector3 cpos = HeroPosition(chara);
+            bool dq8 = (cpos - now).magnitude > 1f && (new Vector3(now.x * -20f, now.y * 20f, now.z * 20f) - cpos).magnitude < (cpos - now).magnitude;
+            Vector3 send = dq8 ? new Vector3(target.x * -20f, target.y * 20f, target.z * 20f) : target;
+            if (!SetHeroPosition(chara, send)) return;
+            if (ht != null) ht.position = target;
             moveTarget = target;
             MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture,
                 "MapCamera: move test: hero moved {0} from {1:0.0},{2:0.0},{3:0.0} to {4:0.0},{5:0.0},{6:0.0} ({7:0} units; {8} objects drawn near the new spot before the move)",
-                back ? "back to the start" : "one cell ahead", now.x, now.y, now.z, target.x, target.y, target.z, Vector3.Distance(now, target), before));
+                back ? "back to the start" : "one cell ahead", now.x, now.y, now.z, target.x, target.y, target.z, Vector3.Distance(now, target), before)
+                + (dq8 ? "; the hero's own position is in DQ8 space (x flipped, x20), converted" : ""));
             moveChecks.Clear();
             moveChecks.Add(new KeyValuePair<float, string>(Time.unscaledTime + 0.5f, "0.5 s"));
             moveChecks.Add(new KeyValuePair<float, string>(Time.unscaledTime + 2f, "2 s"));
@@ -85,7 +96,8 @@ namespace MapCamera
             if (main == null || chara == null) return;
             Vector3 at; float feet, h;
             HeroBody(main, out at, out feet, out h);
-            Vector3 now = HeroPosition(chara);
+            Transform ht = Hero();
+            Vector3 now = ht != null ? ht.position : HeroPosition(chara);
             float off = Vector3.Distance(new Vector3(now.x, 0, now.z), new Vector3(moveTarget.x, 0, moveTarget.z));
             MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture,
                 "MapCamera: move test after {0}: hero at {1:0.0},{2:0.0},{3:0.0} ({4}), {5} objects drawn near him",
@@ -135,8 +147,6 @@ namespace MapCamera
                 MethodInfo set = chara.GetType().GetMethod("SetPosition", BindingFlags.Public | BindingFlags.Instance, null, new[] { typeof(Vector3) }, null);
                 if (set == null) { MelonLogger.Msg("MapCamera: move test: the hero has no SetPosition"); return false; }
                 set.Invoke(chara, new object[] { p });
-                Transform t = Hero();
-                if (t != null) t.position = p;
                 return true;
             }
             catch (Exception e) { MelonLogger.Msg("MapCamera: move test failed: " + (e.InnerException ?? e).Message); return false; }

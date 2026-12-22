@@ -1184,3 +1184,10 @@ cloudhaacker asked to park these and focus on getting a first test release out. 
 - Live map for players: zoom between set min/max height, pan within the area's bounds, recenter, optional rotate that snaps back to north, small hint bar like the fly test's (no dev keys).
 - Later/optional: "explored only" for HD/Live maps (spoiler-free), off by default.
 - Order: add modes one at a time (each needs testing on every kind of place); first candidate: Live interiors with floors.
+
+## MapCamera 0.4.0 (2026-12-22): edge look + move test fixed
+- cloudhaacker remembered the old F4 move test going the wrong way and stopping at the game's boundaries. Causes found in MoveTest.cs: (1) target worked out from the camera's Unity-space forward but handed to the hero's Get/SetPosition, which may be DQ8 space (Conversion.TODQ8POS: x * -20, y/z * 20) - mirrored; (2) ground only from move.UnityCheckHitVertical with COLATR_CHARA_PASS (walkable floor), which doesn't exist out of bounds, so it never moved past a wall.
+- Fix: all in world space (Hero() transform); ground = walkable floor, else Physics.Raycast down on all layers (out of bounds, logs what it hit), else keep height; converts to DQ8 space for SetPosition only if GetPosition reads as DQ8 (logged). Reports use the world position. Ctrl+F4 no longer also moves.
+- New Ctrl+F4 edge look (Reach.cs): logs loaded pieces (no characters/sky/UI/ours/sea-size), extent of the loaded world from the hero in cells per direction, ring counts, top-20 groups by root object; then queues survey shots (Quality 1, one per 0.2 s, midday held) for every cell out to the loaded extent (max 6 each way), nearest first, into the normal survey book; logs kept count when done.
+- build.sh references UnityEngine.PhysicsModule.
+- Ask: on the field near Farebury, try Ctrl+F4 at a couple of spots (one near the coast or cliffs), and F4 past a wall + Shift+F4 back; send log + survey folder stitch.

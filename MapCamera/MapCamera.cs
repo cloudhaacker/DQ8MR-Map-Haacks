@@ -5,7 +5,7 @@ using System.Reflection;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.3.4", "cloudhaacker (ideas, design, testing) and Claude (code)")]
+[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.4.0", "cloudhaacker (ideas, design, testing) and Claude (code)")]
 
 namespace MapCamera
 {
@@ -60,6 +60,7 @@ namespace MapCamera
                 if (PhotoUpdate()) return;
                 SurveyUpdate();
                 MoveUpdate();
+                ReachUpdate();
                 if (Pressed(dumpKey.Value)) DumpArt();
                 else if (Pressed(topKey.Value)) Photograph(false);
                 else if (Pressed(roomKey.Value)) Photograph(true);
