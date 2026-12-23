@@ -49,7 +49,7 @@ namespace MapCamera
         // Called every frame outside photo mode.
         private void SurveyUpdate()
         {
-            if (Pressed(surveyKey.Value) && !autoOn && !Shift())
+            if (Pressed(surveyKey.Value) && !autoOn && !Shift() && !Ctrl())
             {
                 surveyOn = !surveyOn;
                 heroCell = long.MinValue;

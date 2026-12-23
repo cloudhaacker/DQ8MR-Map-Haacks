@@ -1210,3 +1210,10 @@ cloudhaacker wants the hero put in EVERY cell, in bounds or not, to get whatever
 Map Haacks 0.14.2: MiniChests draws chests at a fixed on-screen size, clip.height * 0.035 * MinimapChestSize (2.6 = ~9% of the minimap window), no longer from MR's marker size (which grew with the minimap zoom). With Debug log on, one line per map gives the px and what the marker-based size would have been, for tuning.
 
 Next: cloudhaacker runs the auto survey on the Field and sends the log + stitch. Then the checker tool (compare the stitch with the game's map art, list missing land cells), then ocean fill. Time-of-day option for the survey (hold another hour, kept as a separate set) is deferred: one thing at a time.
+
+
+## MapCamera 0.5.0 result + 0.5.1 (2026-12-22)
+
+First auto survey (cloudhaacker): 1989 cells visited in 19 min, 1647 kept, stitched 8192x6226; it started from an empty survey folder (0 cells kept, cell 68). Pinning worked, no map change, 2 cells shot from beside event points. The whole continent came out, past the walls included: NW beach, the desert plateau, the east peninsula, the north tower, every mountain ridge (the tops ARE modelled: rough grey rock).
+
+Problem: square patches near Farebury. Flat, lighter green tiles with no shadows, cut along survey-cell or tile lines, some running out over the sea past the coast. Guess: low-detail stand-in terrain tiles drawn on top or instead of the detailed ground in some cells. 0.5.1 adds Ctrl + F6 "cell dump" (every renderer touching the hero's cell: path, layer, on/off, y range, size, verts, material, shader, LOD group; LOD group count in the scene; main camera position) so cloudhaacker can dump a patchy cell and a normal one to compare.

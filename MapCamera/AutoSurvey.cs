@@ -39,11 +39,58 @@ namespace MapCamera
             autoWait = cat.CreateEntry("AutoSurveyWaitSeconds", 0.5f, null, "Auto survey (Shift + survey key): how long to wait in each cell for the game to load what is near the hero", false, false, null);
         }
 
+        private static bool Ctrl() { return Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl); }
+
+        // 0.5.1, Ctrl + F6: every piece drawn in the survey cell the hero stands in, for the square patches in the 0.5.0 stitch
+        // (flat, lighter ground tiles that run out over the sea near Farebury: stand-in low-detail tiles?).
+        private void CellDump()
+        {
+            Camera main = MainCamera();
+            if (main == null || Hero() == null) { MelonLogger.Msg("MapCamera: cell dump found no hero"); return; }
+            float h, feet; Vector3 at;
+            if (!EnsureBook(main, out h, out feet, out at)) return;
+            float cell = book.Cell;
+            int cx = Mathf.FloorToInt(at.x / cell), cz = Mathf.FloorToInt(at.z / cell);
+            Rect r = new Rect(cx * cell, cz * cell, cell, cell);
+            var chars = new HashSet<Renderer>();
+            var tmp = new List<Renderer>();
+            HideCharacters(tmp);
+            foreach (Renderer x in tmp) { chars.Add(x); x.enabled = true; }
+            int lodGroups = UnityEngine.Object.FindObjectsOfType<LODGroup>().Length;
+            MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "MapCamera: cell dump: cell {0},{1} ({2:0}..{3:0} x {4:0}..{5:0}), hero at {6:0.0},{7:0.0},{8:0.0}; {9} LOD groups in the scene; main camera at {10:0},{11:0},{12:0}",
+                cx, cz, r.xMin, r.xMax, r.yMin, r.yMax, at.x, at.y, at.z, lodGroups, main.transform.position.x, main.transform.position.y, main.transform.position.z));
+            int n = 0, shown = 0;
+            foreach (Renderer rd in UnityEngine.Object.FindObjectsOfType<Renderer>())
+            {
+                if (!rd.gameObject.activeInHierarchy || chars.Contains(rd) || rd is ParticleSystemRenderer) continue;
+                Bounds b = rd.bounds;
+                if (b.max.x < r.xMin || b.min.x > r.xMax || b.max.z < r.yMin || b.min.z > r.yMax) continue;
+                string nm = rd.name.ToLowerInvariant();
+                if (nm.StartsWith("_uidrawcall")) continue;
+                n++;
+                if (shown >= 200) continue;
+                shown++;
+                string path = rd.name; Transform p = rd.transform.parent;
+                for (int i = 0; i < 4 && p != null; i++, p = p.parent) path = p.name + "/" + path;
+                MeshFilter mf = rd.GetComponent<MeshFilter>();
+                int verts = mf != null && mf.sharedMesh != null ? mf.sharedMesh.vertexCount : -1;
+                Material m = rd.sharedMaterial;
+                LODGroup lg = rd.GetComponentInParent<LODGroup>();
+                MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture,
+                    "MapCamera: cell dump:   {0} [{1}] layer {2} {3} y {4:0.0}..{5:0.0} size {6:0}x{7:0} verts {8} mat '{9}' shader '{10}'{11}",
+                    path, rd.GetType().Name, rd.gameObject.layer, rd.enabled ? "on" : "OFF", b.min.y, b.max.y, b.size.x, b.size.z, verts,
+                    m != null ? m.name : "", m != null && m.shader != null ? m.shader.name : "", lg != null ? " LOD group " + lg.name : ""));
+            }
+            MelonLogger.Msg("MapCamera: cell dump: " + n + " pieces touch this cell" + (n > shown ? " (first " + shown + " listed)" : ""));
+            surveyNote = "cell dump: " + n + " pieces in cell " + cx + "," + cz + " (see the log)";
+        }
+
         private static bool Shift() { return Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift); }
 
         // After SurveyUpdate (which leaves the survey key alone while Shift is held or the auto survey runs).
         private void AutoUpdate()
         {
+            if (Pressed(surveyKey.Value) && Ctrl() && !autoOn) { CellDump(); return; }
             if (Pressed(surveyKey.Value))
             {
                 if (autoOn) { AutoStop("stopped", true); return; }
