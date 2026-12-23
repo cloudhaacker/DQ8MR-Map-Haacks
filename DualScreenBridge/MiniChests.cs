@@ -187,9 +187,17 @@ namespace DualScreenBridge
                 if (p.At == null || p.Marker == null || !p.Marker.activeInHierarchy) continue;
                 Vector3 c = cam.WorldToScreenPoint(p.At.position);
                 Transform parent = p.At.parent != null ? p.At.parent : p.At;
-                Vector3 e = cam.WorldToScreenPoint(p.At.position + parent.TransformVector(new Vector3(p.Side, 0f, 0f)));
-                float px = Mathf.Abs(e.x - c.x);
+                // 0.14.2 (cloudhaacker): one fixed size on screen, like the town icons, instead of growing and shrinking with
+                // Masterpiece Reborn's minimap zoom. Sized from the minimap window, so a bigger minimap gets bigger chests.
+                float px = Mathf.Round(clip.height * 0.035f * Size());
                 if (px < 1f) continue;
+                int mapNo = GameApi.MapNo();
+                if (sizeLogMap != mapNo && MapKey.Debug)
+                {
+                    sizeLogMap = mapNo;
+                    Vector3 e = cam.WorldToScreenPoint(p.At.position + parent.TransformVector(new Vector3(p.Side, 0f, 0f)));
+                    MelonLogger.Msg(string.Format("minimap chests: {0:0} px on screen (minimap window {1:0} px tall); the marker-based size would be {2:0} px at this zoom", px, clip.height, Mathf.Abs(e.x - c.x)));
+                }
                 GUI.DrawTexture(new Rect(c.x - px * 0.5f - clip.xMin, (Screen.height - c.y) - px * 0.5f - (Screen.height - clip.yMax), px, px), p.Tex, ScaleMode.ScaleToFit, true);
                 drawn.Add(new Rect(c.x - px * 0.5f, (Screen.height - c.y) - px * 0.5f, px, px));
             }

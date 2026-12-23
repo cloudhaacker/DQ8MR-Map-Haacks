@@ -1191,3 +1191,22 @@ cloudhaacker asked to park these and focus on getting a first test release out. 
 - New Ctrl+F4 edge look (Reach.cs): logs loaded pieces (no characters/sky/UI/ours/sea-size), extent of the loaded world from the hero in cells per direction, ring counts, top-20 groups by root object; then queues survey shots (Quality 1, one per 0.2 s, midday held) for every cell out to the loaded extent (max 6 each way), nearest first, into the normal survey book; logs kept count when done.
 - build.sh references UnityEngine.PhysicsModule.
 - Ask: on the field near Farebury, try Ctrl+F4 at a couple of spots (one near the coast or cliffs), and F4 past a wall + Shift+F4 back; send log + survey folder stitch.
+
+
+## MapCamera 0.5.0 + Map Haacks 0.14.2 (2026-12-22)
+
+MapCamera 0.4.0 results (cloudhaacker's log): the edge look added 17 cells (Field 288 -> 305: the southern rock ridge, cliffs, small island). The field loads ONE fixed block at all times (3400x2600 units, centre -1400,-900, ~49x38 cells), the same from anywhere, even out of bounds. The number of pieces drawn changes with the hero's spot (602 near Farebury, 67-195 out at sea): small detail loads near the hero. Out of bounds the hero falls (no floor) and the game wraps him to the top, so the move test's "stayed" only meant x/z.
+
+cloudhaacker wants the hero put in EVERY cell, in bounds or not, to get whatever the game loads anywhere (he suspects missing mountain tops). MapCamera 0.5.0, AutoSurvey.cs, Shift + F6:
+- Grid = the loaded block (same renderer filter as the edge look), snake order; skips cells already kept at Quality 2 (taken standing in them, in daylight) and cells in auto.txt (visited on an earlier run). With all visited, a fresh pass starts.
+- Per cell: the spot nearest the cell middle that is clear of every EVENT func point (radius = scale + 2 hero heights, max 60); y = the highest surface under it (RaycastAll, all layers), else walkable ground, else the start height. The hero is PINNED there (SetPosition, converted to DQ8 space, + transform) in OnUpdate and OnLateUpdate, so he doesn't fall. Wait AutoSurveyWaitSeconds (0.5), then SurveyShoot at Quality 2 with the START feet height (camera heights stay the same as the normal survey).
+- A cell entirely covered by event points: he stays put and the cell is shot from there.
+- Map change = stop, the cell marked map_changed in auto.txt (skipped next time).
+- Fights blocked and midday held while running. On-screen line: cell n of m, kept, minutes left.
+- End: hero back home, "auto survey DONE" in the log and on screen (2 min), then StitchStart(null) stitches the place.
+- F6 alone during the run stops it too; SurveyUpdate ignores F6 with Shift or while the auto survey runs.
+- Event points read by reflection (MapCamera has no Assembly-CSharp reference): dq_main.ActiveScene -> CScene.Map[] -> CSceneMap.Map -> CMap.FuncPointMngr + CMapParts in MapPartsList; GetStart(FP_TYPE.EVENT)/Get/GetEnd; GetFuncPos/GetFuncScale (CFuncPointBase); DQ8 -> Unity via Conversion.DQ8ToUnityPos when the raw position isn't in the loaded area.
+
+Map Haacks 0.14.2: MiniChests draws chests at a fixed on-screen size, clip.height * 0.035 * MinimapChestSize (2.6 = ~9% of the minimap window), no longer from MR's marker size (which grew with the minimap zoom). With Debug log on, one line per map gives the px and what the marker-based size would have been, for tuning.
+
+Next: cloudhaacker runs the auto survey on the Field and sends the log + stitch. Then the checker tool (compare the stitch with the game's map art, list missing land cells), then ocean fill. Time-of-day option for the survey (hold another hour, kept as a separate set) is deferred: one thing at a time.

@@ -49,7 +49,7 @@ namespace MapCamera
         // Called every frame outside photo mode.
         private void SurveyUpdate()
         {
-            if (Pressed(surveyKey.Value))
+            if (Pressed(surveyKey.Value) && !autoOn && !Shift())
             {
                 surveyOn = !surveyOn;
                 heroCell = long.MinValue;
@@ -76,7 +76,7 @@ namespace MapCamera
             }
             if (stitching == null && stitchQueue.Count > 0) { string d = stitchQueue[0]; stitchQueue.RemoveAt(0); StitchStart(d); }
             if (stitching != null) StitchStep();
-            if (surveyOn) SurveyTick();
+            if (surveyOn && !autoOn) SurveyTick();
         }
 
         private void SurveyTick()
@@ -368,9 +368,9 @@ namespace MapCamera
 
         private void SurveyGUI()
         {
-            if (!surveyOn && stitching == null && surveyWriting == 0 && (DateTime.UtcNow - surveyNoteAt).TotalSeconds > 6) return;
+            if (!surveyOn && !autoOn && Time.unscaledTime > autoDoneUntil && stitching == null && surveyWriting == 0 && (DateTime.UtcNow - surveyNoteAt).TotalSeconds > 6) return;
             string text = surveyNote.Length > 0 ? surveyNote : "survey on";
-            if (surveyOn && !text.StartsWith("survey")) text = "survey on  |  " + text;
+            if (surveyOn && !autoOn && !text.StartsWith("survey") && !text.StartsWith("auto")) text = "survey on  |  " + text;
             float lineH = hudStyle.fontSize * 1.5f;
             float w = hudStyle.fontSize * 0.55f * text.Length + 24f;
             GUI.color = new Color(0f, 0f, 0f, 0.5f);

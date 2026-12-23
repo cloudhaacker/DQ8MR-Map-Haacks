@@ -104,7 +104,7 @@ namespace DualScreenBridge
             viewZoomPref = cat.CreateEntry("ViewSwitchZoom", 1f, null, "1: switching between the town/dungeon map and the World view (A), and closing from the World view, zooms between them; 0: plain switch", false, false, null);
             townWorldPref = cat.CreateEntry("TownWorldScale", 48f, null, "How many times the World view's normal zoom a town's spot needs to look as big as the town map (48 fits Farebury)", false, false, null);
             miniChestStylePref = cat.CreateEntry("MinimapChestStyle", 1, null, "Chests on Masterpiece Reborn's minimap: 1 Map Haacks chest pictures, 0 the game's own markers (whether chests show at all is Masterpiece Reborn's minimap chest option)", false, false, null);
-            miniChestSizePref = cat.CreateEntry("MinimapChestSize", 2.6f, null, "Size of our chest pictures on the minimap, in times Masterpiece Reborn's marker", false, false, null);
+            miniChestSizePref = cat.CreateEntry("MinimapChestSize", 2.6f, null, "Size of our chest pictures on the minimap (fixed on screen, whatever the zoom; 2.6 = about 9% of the minimap's height)", false, false, null);
             if (feel.Value < 4)
             {
                 // 0.12.2: the minimap chests were too small at 1.6; 2.6 is close to the town icons' size.
