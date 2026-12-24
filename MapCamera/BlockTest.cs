@@ -20,18 +20,28 @@ namespace MapCamera
     // every tree is drawn in its near version). Each block is photographed straight down, sea left out, and pasted into one
     // picture turned like the game's maps, at the survey stitch's scale. The hero never moves.
     //
-    // The log gives the numbers that decide whether players can have this: seconds in all, per block, and the worst frame.
+    // 0.7.1, after the first run (58 blocks in 10 s; every block that showed matched the survey, but the east was missing):
+    // - dq_fieldmap.FieldMapAutoOnOff switches off blocks more than 300 units behind the game camera. Its switch
+    //   (FieldMapAutoOnOffFlag) is held off while the test runs and put back after.
+    // - Ground reaches a little past its own block, so a square is photographed only when the blocks round it are up too.
+    // - Every square of the grid is photographed, also those with no block of their own (mountains, coast from next door).
+    // - Two renders, on black and on white, give true see-through edges; nothing below sea level is drawn.
+    //
+    // The log gives the numbers that decide whether players can have this: seconds in all, per square, and the worst frame.
     public partial class MapCameraMod
     {
         private MelonPreferences_Entry<string> blockKey;
         private bool blockOn;
-        private readonly List<int> blockList = new List<int>();
-        private int blockAt, blockFailed, blockFailRow, blockShots, blockMinX, blockMinZ, blockCols, blockRows, blockMissing, blockFrames;
+        private readonly List<int> blockList = new List<int>();       // squares, in the order they are photographed
+        private readonly List<int> blockAll = new List<int>();        // squares that have a block of their own
+        private readonly List<int> blockDark = new List<int>(), blockGone = new List<int>();       // blocks that would not load
+        private int blockAt, blockFailed, blockFailRow, blockShots, blockMinX, blockMinZ, blockCols, blockRows, blockMissing, blockFrames, blockShotFrame;
         private string blockPlace;
         private float blockTurn;
         private readonly Dictionary<int, float> blockAsked = new Dictionary<int, float>(), blockBuilt = new Dictionary<int, float>();
         private readonly Dictionary<int, int> blockBuiltFrame = new Dictionary<int, int>();
         private double blockPhotoMs, blockPhotoWorst, blockLoadSum;
+        private int blockLoads;
         private float blockWorstFrame, blockFrameSum;
         private readonly Stopwatch blockClock = new Stopwatch();
         private byte[] blockCanvas;
@@ -79,17 +89,14 @@ namespace MapCamera
             }
             blockCols = maxX - blockMinX + 1; blockRows = maxZ - blockMinZ + 1;
             if ((long)blockCols * blockRows > 400) { MelonLogger.Msg("MapCamera: block test: " + blockCols + "x" + blockRows + " blocks is more than one picture can hold"); return; }
-            // Row by row, there and back, so the next block is always next door.
-            all.Sort(delegate(int a, int b)
-            {
-                int za = a / 100, zb = b / 100;
-                if (za != zb) return za.CompareTo(zb);
-                return ((za - 1 - blockMinZ) & 1) == 0 ? (a % 100).CompareTo(b % 100) : (b % 100).CompareTo(a % 100);
-            });
-            blockList.Clear(); blockList.AddRange(all);
+            // Row by row, there and back, so the next square is always next door.
+            blockList.Clear(); blockAll.Clear(); blockAll.AddRange(all); blockGone.Clear(); blockDark.Clear();
+            for (int z = 0; z < blockRows; z++)
+                for (int i = 0; i < blockCols; i++)
+                    blockList.Add((blockMinZ + z + 1) * 100 + blockMinX + ((z & 1) == 0 ? i : blockCols - 1 - i));
             blockCanvas = new byte[(long)blockCols * BlockPx * blockRows * BlockPx * 4];
-            blockAt = blockFailed = blockFailRow = blockShots = blockMissing = blockFrames = 0;
-            blockPhotoMs = blockPhotoWorst = blockLoadSum = 0; blockWorstFrame = blockFrameSum = 0f;
+            blockAt = blockFailed = blockFailRow = blockShots = blockMissing = blockFrames = blockShotFrame = 0;
+            blockPhotoMs = blockPhotoWorst = blockLoadSum = 0; blockLoads = 0; blockWorstFrame = blockFrameSum = 0f;
             blockAsked.Clear(); blockBuilt.Clear(); blockBuiltFrame.Clear(); blockTurn = Time.unscaledTime;
             blockPlace = Place.Key();
             if (surveyNoFights.Value) SurveyWorld.BlockFights();
@@ -98,18 +105,36 @@ namespace MapCamera
             blockOn = true;
             BlockWant();
             blockClock.Reset(); blockClock.Start();
-            MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "MapCamera: block test started: {0} blocks ({1} across, {2} down), the game keeps {3} at a time; stand still. {4} stops.",
-                all.Count, blockCols, blockRows, BlockWorld.Slots(), blockKey.Value));
+            MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "MapCamera: block test started: {0} blocks, {5} squares ({1} across, {2} down), the game keeps {3} at a time; stand still. {4} stops.",
+                all.Count, blockCols, blockRows, BlockWorld.Slots(), blockKey.Value, blockList.Count));
+        }
+
+        // The blocks of a square and the eight round it.
+        private List<int> BlockRound(int cord)
+        {
+            var list = new List<int>();
+            if (blockAll.Contains(cord) && !blockGone.Contains(cord)) list.Add(cord);
+            for (int dz = -1; dz <= 1; dz++)
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    int c = cord + dz * 100 + dx;
+                    if (c != cord && blockAll.Contains(c) && !blockGone.Contains(c)) list.Add(c);
+                }
+            return list;
         }
 
         private void BlockWant()
         {
             BlockWorld.Want.Clear();
-            for (int i = blockAt; i < blockList.Count && i < blockAt + 3; i++) 
-            {
-                BlockWorld.Want.Add(blockList[i]);
-                if (!blockAsked.ContainsKey(blockList[i])) blockAsked[blockList[i]] = Time.unscaledTime;
-            }
+            int most = Math.Max(9, BlockWorld.Slots() - 10);
+            for (int i = blockAt; i < blockList.Count; i++)
+                foreach (int c in BlockRound(blockList[i]))
+                {
+                    if (BlockWorld.Want.Contains(c)) continue;
+                    if (BlockWorld.Want.Count >= most) return;
+                    BlockWorld.Want.Add(c);
+                    if (!blockAsked.ContainsKey(c)) blockAsked[c] = Time.unscaledTime;
+                }
         }
 
         private void BlockStep()
@@ -118,6 +143,7 @@ namespace MapCamera
             if (InBattle()) { BlockStop("stopped, a fight started"); return; }
             if (Time.timeScale == 0f) return;
             if (surveyDaylight.Value) SurveyWorld.HoldMidday();
+            BlockWorld.KeepAllOn();
             blockFrames++;
             blockFrameSum += Time.unscaledDeltaTime;
             if (blockFrames > 2) blockWorstFrame = Mathf.Max(blockWorstFrame, Time.unscaledDeltaTime);
@@ -126,35 +152,58 @@ namespace MapCamera
             int cord = blockList[blockAt];
             float now = Time.unscaledTime;
             Transform root;
-            foreach (int c in BlockWorld.Want)
-                if (!blockBuilt.ContainsKey(c) && BlockWorld.Built(c, out root)) { blockBuilt[c] = now; blockBuiltFrame[c] = blockFrames; }
-            if (!blockBuilt.ContainsKey(cord))
+            foreach (int c in blockAll)
             {
-                if (now - blockTurn > 15f)
+                bool up = BlockWorld.Built(c, out root);
+                if (!up) { blockBuilt.Remove(c); blockBuiltFrame.Remove(c); }
+                else if (!blockBuilt.ContainsKey(c))
                 {
-                    blockFailed++; blockFailRow++;
-                    MelonLogger.Msg("MapCamera: block test: block " + BlockWorld.Name(cord) + " did not load in 15 s; skipped (" + BlockWorld.State(cord) + ")");
-                    if (blockFailRow >= 3) { BlockStop("stopped, three blocks in a row did not load"); return; }
-                    BlockNext();
+                    blockBuilt[c] = now; blockBuiltFrame[c] = blockFrames;
+                    float asked;
+                    if (blockAsked.TryGetValue(c, out asked) && asked >= 0f) { blockLoadSum += now - asked; blockLoads++; blockAsked[c] = -1f; }
                 }
-                return;
             }
-            // The game fades a new block's pieces in over about a third of a second.
-            if (now - blockBuilt[cord] < 0.45f || blockFrames - blockBuiltFrame[cord] < 20) return;
-            if (!BlockWorld.Built(cord, out root)) { blockBuilt.Remove(cord); return; }
+            if (blockFrames - blockShotFrame < 3) return;            // a photo every third frame at most, so the game stays smooth
+            int own = 0, ownOff = 0;
+            foreach (int c in BlockRound(cord))
+            {
+                if (!blockBuilt.ContainsKey(c))
+                {
+                    if (now - blockTurn > 15f)
+                    {
+                        blockFailed++; blockFailRow++; blockGone.Add(c);
+                        MelonLogger.Msg("MapCamera: block test: block " + BlockWorld.Name(c) + " did not load in 15 s; left out (" + BlockWorld.State(c) + ")");
+                        if (blockFailRow >= 3) { BlockStop("stopped, three blocks in a row did not load"); return; }
+                        blockTurn = now;
+                        BlockWant();
+                    }
+                    return;
+                }
+                // The game fades a new block's pieces in over about a third of a second.
+                float age = now - blockBuilt[c];
+                if (age < 0.45f || blockFrames - blockBuiltFrame[c] < 20) return;
+                BlockWorld.Built(c, out root);
+                int on, off;
+                BlockCount(root, out on, out off);
+                if (on == 0 && off > 0 && !blockDark.Contains(c))             // loaded, but still switched off
+                {
+                    if (now - blockTurn < 2f) return;
+                    blockDark.Add(c);                                         // waited once; not again for its neighbours
+                }
+                if (c == cord) { own = on; ownOff = off; }
+            }
             var w = Stopwatch.StartNew();
-            int on, off;
-            BlockCount(root, out on, out off);
             BlockShoot(cord);
             double ms = w.Elapsed.TotalMilliseconds;
             blockPhotoMs += ms; blockPhotoWorst = Math.Max(blockPhotoWorst, ms);
-            blockShots++; blockFailRow = 0;
-            blockLoadSum += blockBuilt[cord] - blockAsked[cord];
-            if (blockShots <= 5 || on == 0)
-                MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "MapCamera: block test: {0} ready {1:0.00} s after it was asked for, {2} pieces showing, {3} off, photo {4:0} ms", BlockWorld.Name(cord), blockBuilt[cord] - blockAsked[cord], on, off, ms));
-            if (on == 0) blockMissing++;
+            blockShots++; blockFailRow = 0; blockShotFrame = blockFrames;
+            if (own == 0 && ownOff > 0)
+            {
+                blockMissing++;
+                MelonLogger.Msg("MapCamera: block test: " + BlockWorld.Name(cord) + " was loaded but all its " + ownOff + " pieces were off");
+            }
             BlockNext();
-            surveyNote = string.Format("block test: {0} of {1} blocks, stand still ({2} stops)", blockAt, blockList.Count, blockKey.Value);
+            surveyNote = string.Format("block test: {0} of {1} squares, stand still ({2} stops)", blockAt, blockList.Count, blockKey.Value);
         }
 
         private void BlockNext()
@@ -190,9 +239,8 @@ namespace MapCamera
             cam.layerCullDistances = new float[32];
             cam.useOcclusionCulling = false;
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = Color.magenta;
             cam.nearClipPlane = 1f;
-            cam.farClipPlane = 2000f;
+            cam.farClipPlane = 999.9f;           // from 1000 up: stops just above the sea (0), so cliffs show no more than above water
             go.transform.rotation = Quaternion.Euler(90f, 180f, 0f);        // like the game's maps: -Z up, -X right
             go.transform.position = new Vector3(2800f - 200f * x, 1000f, 200f * z - 2000f);
             var hidden = new List<Renderer>();
@@ -201,6 +249,7 @@ namespace MapCamera
             RenderTexture previous = RenderTexture.active;
             RenderTexture rt = RenderTexture.GetTemporary(px, px, 24, RenderTextureFormat.ARGB32);
             var read = new Texture2D(px, px, TextureFormat.RGBA32, false);
+            byte[] black = null, white = null;
             try
             {
                 foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
@@ -213,10 +262,14 @@ namespace MapCamera
                 foreach (Projector p in UnityEngine.Object.FindObjectsOfType<Projector>()) if (p.enabled) { p.enabled = false; shadows.Add(p); }
                 RenderSettings.fog = false;
                 cam.targetTexture = rt;
-                cam.Render();
-                RenderTexture.active = rt;
-                read.ReadPixels(new Rect(0, 0, px, px), 0, 0);
-                byte[] raw = read.GetRawTextureData();
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    cam.backgroundColor = pass == 0 ? Color.black : Color.white;
+                    cam.Render();
+                    RenderTexture.active = rt;
+                    read.ReadPixels(new Rect(0, 0, px, px), 0, 0);
+                    if (pass == 0) black = read.GetRawTextureData(); else white = read.GetRawTextureData();
+                }
                 long line = (long)blockCols * BlockPx * 4;
                 long at0 = (long)(z - blockMinZ) * BlockPx * line + (long)(x - blockMinX) * BlockPx * 4;
                 for (int row = 0; row < BlockPx; row++)
@@ -225,17 +278,20 @@ namespace MapCamera
                     int src = (px - 1 - row * Over) * px * 4;
                     for (int col = 0; col < BlockPx; col++, dst += 4)
                     {
-                        int r = 0, g = 0, b = 0, n = 0;
+                        int r = 0, g = 0, b = 0, a = 0;
                         for (int sy = 0; sy < Over; sy++)
                             for (int sx = 0; sx < Over; sx++)
                             {
                                 int i = src - sy * px * 4 + (col * Over + sx) * 4;
-                                if (raw[i] == 255 && raw[i + 1] == 0 && raw[i + 2] == 255) continue;     // nothing there
-                                r += raw[i]; g += raw[i + 1]; b += raw[i + 2]; n++;
+                                // What the white background adds is how much of it shows through.
+                                int through = (white[i] - black[i] + white[i + 1] - black[i + 1] + white[i + 2] - black[i + 2]) / 3;
+                                if (through < 0) through = 0;
+                                a += 255 - through;
+                                r += black[i]; g += black[i + 1]; b += black[i + 2];
                             }
-                        if (n == 0) continue;
-                        blockCanvas[dst] = (byte)(r / n); blockCanvas[dst + 1] = (byte)(g / n); blockCanvas[dst + 2] = (byte)(b / n);
-                        blockCanvas[dst + 3] = (byte)(255 * n / (Over * Over));
+                        if (a < 16) continue;
+                        blockCanvas[dst] = (byte)Math.Min(255, r * 255 / a); blockCanvas[dst + 1] = (byte)Math.Min(255, g * 255 / a); blockCanvas[dst + 2] = (byte)Math.Min(255, b * 255 / a);
+                        blockCanvas[dst + 3] = (byte)(a / (Over * Over));
                     }
                 }
             }
@@ -256,18 +312,19 @@ namespace MapCamera
         {
             blockOn = false;
             BlockWorld.On = false;
+            BlockWorld.PutSwitchBack();
             BlockWorld.Want.Clear();
             blockClock.Stop();
             SurveyWorld.ReleaseClock();
             SurveyWorld.NoFights = surveyOn && surveyNoFights.Value;
             double secs = blockClock.Elapsed.TotalSeconds;
             string msg = string.Format(CultureInfo.InvariantCulture,
-                "block test {0}: {1} of {2} blocks photographed in {3:0.0} s ({4:0.00} s each), {5} did not load, {6} came out empty",
+                "block test {0}: {1} of {2} squares photographed in {3:0.0} s ({4:0.00} s each), {5} blocks did not load, {6} stayed switched off",
                 how, blockShots, blockList.Count, secs, blockShots > 0 ? secs / blockShots : 0, blockFailed, blockMissing);
             MelonLogger.Msg("MapCamera: " + msg);
             if (blockShots > 0)
-                MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "MapCamera: block test: a block is ready {0:0.00} s after it is asked for on average (three are asked for at a time), photo {1:0} ms on average ({2:0} ms worst), frames {3:0.0} ms on average, worst frame {4:0} ms",
-                    blockLoadSum / blockShots, blockPhotoMs / blockShots, blockPhotoWorst, blockFrameSum / Math.Max(1, blockFrames) * 1000f, blockWorstFrame * 1000f));
+                MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "MapCamera: block test: a block is ready {0:0.00} s after it is asked for on average (as many are asked for at a time as the game keeps), photo {1:0} ms on average ({2:0} ms worst), frames {3:0.0} ms on average, worst frame {4:0} ms",
+                    blockLoadSum / Math.Max(1, blockLoads), blockPhotoMs / blockShots, blockPhotoWorst, blockFrameSum / Math.Max(1, blockFrames) * 1000f, blockWorstFrame * 1000f));
             surveyNote = msg;
             autoDoneUntil = Time.unscaledTime + 60f;
             byte[] canvas = blockCanvas;
@@ -298,7 +355,8 @@ namespace MapCamera
         private const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
         private static bool patched;
         private static MethodInfo slots, find, errors, scene;
-        private static FieldInfo tableAll;
+        private static FieldInfo tableAll, autoOff;
+        private static bool? autoWas;
         private static readonly Dictionary<int, string> names = new Dictionary<int, string>();
 
         // null when ready, else what is missing.
@@ -310,13 +368,14 @@ namespace MapCamera
             find = sub.GetMethod("SearchFieldBlockInfo", All, null, new[] { typeof(int) }, null);
             errors = sub.GetMethod("CheckLoadErrorBlockList", All, null, new[] { typeof(int) }, null);
             tableAll = sub.GetField("fldmap_table", All);
+            autoOff = map.GetField("FieldMapAutoOnOffFlag", All);
             scene = loop.GetMethod("GetMainScene", All, null, Type.EmptyTypes, null);
             MethodInfo near = map.GetMethod("GetNearFieldAreaMapCord", All, null, new[] { typeof(Vector3), typeof(int[]) }, null);
             MethodInfo dist = flag.GetMethod("CheckDistClip", All, null, new[] { typeof(float) }, null);
             MethodInfo view = null;
             foreach (MethodInfo m in mg.GetMethods(All)) if (m.Name == "mgInsideScreen" && m.GetParameters().Length == 1) view = m;
-            if (slots == null || find == null || tableAll == null || scene == null || near == null || dist == null || view == null)
-                return "missing in this version:" + (slots == null ? " slots" : "") + (find == null ? " find" : "") + (tableAll == null ? " table" : "") + (scene == null ? " scene" : "") + (near == null ? " near" : "") + (dist == null ? " dist" : "") + (view == null ? " view" : "");
+            if (slots == null || find == null || tableAll == null || autoOff == null || scene == null || near == null || dist == null || view == null)
+                return "missing in this version:" + (slots == null ? " slots" : "") + (find == null ? " find" : "") + (tableAll == null ? " table" : "") + (autoOff == null ? " switch" : "") + (scene == null ? " scene" : "") + (near == null ? " near" : "") + (dist == null ? " dist" : "") + (view == null ? " view" : "");
             if (!patched)
             {
                 var harmony = new HarmonyLib.Harmony("mapcamera.blocks");
@@ -333,16 +392,28 @@ namespace MapCamera
         private static void AfterNear(int[] __1)
         {
             if (!On || __1 == null || __1.Length <= 26) return;
-            int last = Math.Min(Slots(), __1.Length) - 1;
-            foreach (int cord in Want)
-            {
-                bool there = false;
-                for (int i = 0; i <= last; i++) if (__1[i] == cord) { there = true; break; }
-                if (there) continue;
-                while (last > 9 && Want.Contains(__1[last])) last--;
-                if (last <= 9) return;               // the hero's own block and the eight round it are never touched
-                __1[last--] = cord;
-            }
+            int keep = Math.Min(Slots(), __1.Length);
+            var need = new List<int>();
+            foreach (int cord in Want) if (Array.IndexOf(__1, cord, 0, keep) < 0) need.Add(cord);
+            if (need.Count == 0) return;
+            // Free places from the far end; the hero's own block and the eight round it are never touched.
+            var free = new List<int>();
+            for (int i = keep - 1; i > 9 && free.Count < need.Count; i--) if (!Want.Contains(__1[i])) free.Add(i);
+            // The game loads in list order, so what is wanted first goes first.
+            for (int i = 0; i < free.Count; i++) __1[free[free.Count - 1 - i]] = need[i];
+        }
+
+        // The game switches off blocks well behind its camera; with its own switch off it keeps every loaded block on.
+        public static void KeepAllOn()
+        {
+            if (autoWas == null) autoWas = (bool)autoOff.GetValue(null);
+            autoOff.SetValue(null, false);
+        }
+
+        public static void PutSwitchBack()
+        {
+            if (autoWas != null) autoOff.SetValue(null, autoWas.Value);
+            autoWas = null;
         }
 
         private static void BeforeDist(ref float __0) { if (On && __0 > 1000f) __0 = 1000f; }     // 1000 game units = 50 of Unity's

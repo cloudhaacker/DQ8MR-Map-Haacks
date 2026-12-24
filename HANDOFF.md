@@ -1324,3 +1324,12 @@ cloudhaacker on the first fill: "the initial picture isn't terrible"; wants (1) 
   - blocks outside the game camera's view aren't drawn (mglib.mgInsideScreen) and far pieces are off (CObjectDrawFlag.CheckDistClip): both answered for the game while the test runs.
   - output: UserData/MapCamera/blocks/Field_blocks_*.png + .txt, 480 px per block, turned like the maps, sea see-through. Log: seconds in all and per block, load wait, photo ms, worst frame.
 - Judge from the result: time; whether trees and pieces are all there compared with the survey stitch; seams between rows (only neighbours along a row are loaded together, so trees leaning over from the next row can be cut).
+
+
+## MapCamera 0.7.0 F3 result; MapCamera 0.7.1 (2026-12-24, built, untested in game)
+
+- First run (cloudhaacker, log 23:55): 58 blocks in 10.1 s (survey: 19 min), ready 0.06 s after asking, worst frame 49 ms. Laid over the survey stitch it lines up, and where a block showed, coverage is the same or slightly more (average colour difference 5 to 10 of 255). Missing: everything east of a straight line, a few squares with no block of their own, slivers between rows; pink rim along the coast.
+- Cause of the missing east: dq_fieldmap.FieldMapAutoOnOff (called by the game every step) switches off blocks whose centre is more than 6000 game units (300 Unity) behind the game camera, measured along its view; only when dq_fieldmap.FieldMapAutoOnOffFlag is true. It is not a story or distance rule. 0.7.1 holds the flag false during the run and puts the old value back in BlockStop. The same rule applies to normal flights in Map Haacks: land behind the game camera is off there too.
+- 0.7.1 also: photographs every square of the grid (12 x 9 = 108), each only when the blocks round it are up; asks for as many blocks ahead as the game keeps (slots - 10), nearest first; two renders per square (black, white) for true see-through; far plane just above the sea, so no pink rim and no cliffs under water. All survey land except about 700 pixels lies inside the grid.
+- Still open for players: with Masterpiece Reborn's view distance at its lowest the near list is 26 long and is left alone, so the run could not ask for anything. Needs another way in, or raising the setting for the run.
+- 0.15.4 MatchLight ran in the same session at night: red x0.81, green x0.81, blue x0.93, 9658 of 10000 spots. No screenshot yet.
