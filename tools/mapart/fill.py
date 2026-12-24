@@ -6,7 +6,11 @@ This tool replaces each painted spot with ground of that kind, made from small p
 (grass, forest, sand, rock, sea), and puts trees where the game's own painted map has trees (from the game map layer).
 Edges are blended so nothing looks pasted on. Written by Claude for cloudhaacker's Map Haacks.
 
-usage: fill.py stitch.png marks.png game_layer.jpg out.png [--seed N]
+Give it the "_land" stitch (MapCamera 0.6.3+, sea see-through) and the sea stays see-through: spots marked water are cut
+out instead of painted, and land painted out over the sea gets a clean soft edge.
+
+usage: fill.py stitch.png marks.png game_layer.jpg out.png [--seed N] [--patches patches.png]
+  --patches       also save ONLY the painted spots, see-through everywhere else (to lay under the models in the 3D field)
   stitch.png      the turned Field stitch (MapCamera 0.6.1+), e.g. 8192x6226
   marks.png       the fill marker page's saved marks (any size; scaled to the stitch)
   game_layer.jpg  the game map lined up with the stitch (Field_game_map_layer.jpg), any size
@@ -48,7 +52,7 @@ def material_classes(small_bgr, small_alpha, marked):
     h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
     gray = cv2.cvtColor(small_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
     detail = cv2.blur(np.abs(cv2.Laplacian(gray, cv2.CV_32F)), (9, 9))
-    ok = (small_alpha > 0) & ~marked
+    ok = (small_alpha > 250) & ~marked
     cls = {
         "grass": ok & (h >= 38) & (h <= 62) & (s > 110) & (v > 110) & (detail < 26),
         "forest": ok & (h >= 38) & (h <= 75) & (s > 120) & (v > 40) & (v < 135) & (detail > 32),
@@ -103,6 +107,7 @@ def main():
     ap.add_argument("stitch"); ap.add_argument("marks"); ap.add_argument("layer"); ap.add_argument("out")
     ap.add_argument("--seed", type=int, default=8)
     ap.add_argument("--preview", default=None, help="also save a small JPEG preview here")
+    ap.add_argument("--patches", default=None, help="also save only the painted spots here")
     a = ap.parse_args()
     rng = np.random.default_rng(a.seed)
 
@@ -110,7 +115,9 @@ def main():
     H, W = st.shape[:2]
     rgb = st[:, :, :3]
     alpha = st[:, :, 3]
-    print("stitch", W, "x", H)
+    # "_land" stitch: the sea is see-through but its colours are still stored under the zero alpha (unsurveyed cells are black)
+    live_sea = bool(((alpha[::8, ::8] < 128) & (rgb[::8, ::8].sum(axis=2, dtype=np.int32) > 60)).mean() > 0.002)
+    print("stitch", W, "x", H, "- sea is see-through" if live_sea else "- sea is in the picture")
 
     labels = label_maps(load_rgba(a.marks), W, H)
     marked = np.zeros_like(next(iter(labels.values())))
@@ -133,6 +140,7 @@ def main():
 
     out = rgb.astype(np.float32)
     out_alpha = alpha.copy()
+    patches = np.zeros((H, W, 4), np.uint8) if a.patches else None
     for mat, m in labels.items():
         if not m.any(): continue
         n, lab_img, stats, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8), 8)
@@ -142,6 +150,14 @@ def main():
             x0, y0 = max(0, (x - pad) * 4), max(0, (y - pad) * 4)
             x1, y1 = min(W, (x + w + pad) * 4), min(H, (y + h + pad) * 4)
             bw, bh = x1 - x0, y1 - y0
+            mask = (lab_img[y0 // 4:y1 // 4, x0 // 4:x1 // 4] == i).astype(np.float32)
+            mask = cv2.resize(mask, (bw, bh), interpolation=cv2.INTER_LINEAR)
+            mask = np.clip(cv2.GaussianBlur(mask, (0, 0), 7) * 1.15, 0, 1)[:, :, None]
+            if mat == "sea" and live_sea:      # cut a hole: the game's own sea shows there
+                out_alpha[y0:y1, x0:x1] = (out_alpha[y0:y1, x0:x1] * (1 - mask[:, :, 0])).astype(np.uint8)
+                if patches is not None:
+                    patches[y0:y1, x0:x1, 3] = (patches[y0:y1, x0:x1, 3] * (1 - mask[:, :, 0])).astype(np.uint8)
+                continue
             if mat == "grass":
                 tex = synth(rgb, cands["grass"] or cands["forest"], x0, y0, bw, bh, rng)
                 if cands["forest"]:
@@ -155,16 +171,22 @@ def main():
             if mat != "sea":
                 r = cv2.resize(relief[y0 // 4:y1 // 4, x0 // 4:x1 // 4], (bw, bh), interpolation=cv2.INTER_LINEAR)[:, :, None]
                 tex = tex * (1 + np.clip(r, -40, 40) / 320)
-            mask = (lab_img[y0 // 4:y1 // 4, x0 // 4:x1 // 4] == i).astype(np.float32)
-            mask = cv2.resize(mask, (bw, bh), interpolation=cv2.INTER_LINEAR)
-            mask = np.clip(cv2.GaussianBlur(mask, (0, 0), 7) * 1.15, 0, 1)[:, :, None]
-            out[y0:y1, x0:x1] = out[y0:y1, x0:x1] * (1 - mask) + tex * mask
-            out_alpha[y0:y1, x0:x1] = np.maximum(out_alpha[y0:y1, x0:x1], (mask[:, :, 0] * 255).astype(np.uint8))
+            # laid over what is there: see-through ground (sea, unsurveyed) adds no colour of its own to the edge
+            old = out_alpha[y0:y1, x0:x1].astype(np.float32)[:, :, None] / 255 * (1 - mask)
+            total = old + mask
+            out[y0:y1, x0:x1] = np.where(total > 1e-3, (out[y0:y1, x0:x1] * old + tex * mask) / np.maximum(total, 1e-3), out[y0:y1, x0:x1])
+            out_alpha[y0:y1, x0:x1] = np.clip(total[:, :, 0] * 255 + 0.5, 0, 255).astype(np.uint8)
+            if patches is not None:
+                hit = mask[:, :, 0] * 255 > patches[y0:y1, x0:x1, 3]
+                patches[y0:y1, x0:x1][hit] = np.dstack([np.clip(tex, 0, 255), mask * 255]).astype(np.uint8)[hit]
         print("filled", mat, n - 1, "spots")
 
     res = np.dstack([np.clip(out, 0, 255).astype(np.uint8), out_alpha])
     Image.fromarray(res, "RGBA").save(a.out, compress_level=6)
     print("saved", a.out)
+    if patches is not None:
+        Image.fromarray(patches, "RGBA").save(a.patches, compress_level=6)
+        print("saved", a.patches)
     if a.preview:
         p = cv2.resize(res[:, :, 2::-1], (W // 4, H // 4), interpolation=cv2.INTER_AREA)
         cv2.imwrite(a.preview, p, [cv2.IMWRITE_JPEG_QUALITY, 88])

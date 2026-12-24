@@ -153,7 +153,8 @@ namespace MapCamera
 
             var hidden = new List<Renderer>();
             var lowDetail = new List<Renderer>();
-            byte[] mask = null;
+            var sea = new List<Renderer>();
+            byte[] mask = null, seaMask = null;
             var shadows = new List<Projector>();
             bool fog = RenderSettings.fog;
             float lodBias = QualitySettings.lodBias, shadowDistance = QualitySettings.shadowDistance;
@@ -172,6 +173,7 @@ namespace MapCamera
                     string n = r.name.ToLowerInvariant();
                     if (n.StartsWith("back") || n.Contains("farthest") || n.Contains("sky")) { r.enabled = false; hidden.Add(r); continue; }
                     if (IsLowDetail(r)) lowDetail.Add(r);
+                    else if (IsSea(r)) sea.Add(r);
                 }
                 if (hideCharacters.Value)
                 {
@@ -220,6 +222,46 @@ namespace MapCamera
                     }
                 }
                 for (int i = 3; i < mask.Length; i += 4) mask[i] = 255;
+
+                // 0.6.3: and once more without the sea. All the shots of a cell are taken in the same frame, so the waves stand still
+                // between them and every pixel that changes is sea (white in the cell's sea mask). The background is pink for this
+                // one, so sea over nothing counts too; so does empty space, which should be see-through as well.
+                seaMask = new byte[px * px * 4];
+                if (sea.Count > 0)
+                {
+                    foreach (Renderer r in sea) r.enabled = false;
+                    try
+                    {
+                        cam.backgroundColor = Color.magenta;
+                        cam.Render();
+                        RenderTexture.active = rt;
+                        read.ReadPixels(new Rect(0, 0, px, px), 0, 0);
+                        read.Apply();
+                    }
+                    finally
+                    {
+                        cam.backgroundColor = Color.black;
+                        foreach (Renderer r in sea) if (r != null) r.enabled = true;
+                    }
+                    byte[] raw3 = read.GetRawTextureData();
+                    for (int row = 0; row < px; row++)
+                    {
+                        int src = (px - 1 - row) * px * 4, dst = row * px * 4;
+                        for (int i = 0; i < px * 4; i += 4)
+                        {
+                            int d = Math.Abs(raw3[src + i] - pixels[dst + i]) + Math.Abs(raw3[src + i + 1] - pixels[dst + i + 1]) + Math.Abs(raw3[src + i + 2] - pixels[dst + i + 2]);
+                            if (d > 12) { seaMask[dst + i] = 255; seaMask[dst + i + 1] = 255; seaMask[dst + i + 2] = 255; }
+                        }
+                    }
+                }
+                for (int i = 3; i < seaMask.Length; i += 4) seaMask[i] = 255;
+                if (!seaLogged)
+                {
+                    seaLogged = true;
+                    string names = "";
+                    foreach (Renderer r in sea) names += (names.Length > 0 ? ", " : "") + r.name;
+                    MelonLogger.Msg("MapCamera: sea mask: " + (sea.Count > 0 ? sea.Count + " sea piece(s) here: " + names : "no sea piece here"));
+                }
             }
             finally
             {
@@ -251,16 +293,18 @@ namespace MapCamera
             SurveyCell have = book.Get(want.X, want.Z);
             // Nothing there (a fade to black, empty space beside a room), or no better than the shot already kept.
             if (count == 0 || lit < count / 100 + 1) return;
-            string maskFile = book.MaskFile(want.X, want.Z);
+            string maskFile = book.MaskFile(want.X, want.Z), seaFile = book.SeaFile(want.X, want.Z);
             if (have != null && have.Quality >= want.Quality && light <= have.Light * 1.05f)
             {
                 // The kept photo stays; only give it a mask if it has none yet (the ground is the same from here).
                 if (mask != null && !File.Exists(maskFile)) WriteLater(maskFile, mask, px);
+                if (seaMask != null && !File.Exists(seaFile)) WriteLater(seaFile, seaMask, px);
                 return;
             }
 
             string file = book.CellFile(want.X, want.Z);
             if (mask != null) WriteLater(maskFile, mask, px);
+            if (seaMask != null) WriteLater(seaFile, seaMask, px);
             book.Put(new SurveyCell { X = want.X, Z = want.Z, Quality = want.Quality, Light = light });
             book.SaveIndex();
             surveyNote = string.Format("survey: {0} cells in {1}", book.Count, book.Folder);
@@ -280,6 +324,14 @@ namespace MapCamera
             if (p == null || !p.name.StartsWith("world")) return false;
             return !r.name.ToLowerInvariant().StartsWith("sea");
         }
+
+        // The game's sea plate: Map/world01/sea1 on the field.
+        internal static bool IsSea(Renderer r)
+        {
+            Transform p = r.transform.parent;
+            return p != null && p.name.StartsWith("world") && r.name.ToLowerInvariant().StartsWith("sea");
+        }
+        private bool seaLogged;
 
         private void WriteLater(string file, byte[] rgba, int px)
         {
@@ -320,7 +372,8 @@ namespace MapCamera
             public int Next, MinX, MaxX, MinZ, MaxZ, Width, Height, CellPx;
             public float Scale;
             public byte[] Canvas, MaskCanvas;
-            public int Masks;
+            public int Masks, SeaMasks;
+            public byte[] SeaCanvas;   // one byte per pixel: how much of it is sea
             public bool Turn;
             public Texture2D Load;
         }
@@ -360,6 +413,7 @@ namespace MapCamera
             s.MinX = minX; s.MaxX = maxX; s.MinZ = minZ; s.MaxZ = maxZ; s.Turn = stitchGame.Value;
             s.Canvas = new byte[(long)s.Width * s.Height * 4];
             s.MaskCanvas = new byte[(long)s.Width * s.Height * 4];
+            s.SeaCanvas = new byte[(long)s.Width * s.Height];
             s.Load = new Texture2D(2, 2, TextureFormat.RGBA32, false);
             stitching = s;
             MelonLogger.Msg(string.Format("MapCamera: stitching {0} cells of {1} into {2}x{3} ({4:0.###} px per unit)", s.Cells.Count, b.Folder, s.Width, s.Height, b.Ppu * s.Scale));
@@ -373,12 +427,18 @@ namespace MapCamera
                 SurveyCell c = s.Cells[s.Next];
                 string file = s.Book.CellFile(c.X, c.Z);
                 if (!File.Exists(file) || !ImageConversion.LoadImage(s.Load, File.ReadAllBytes(file))) continue;
-                StitchPaste(s, c, s.Load.GetPixels32(), s.Load.width, s.Load.height, s.Canvas);
+                StitchPaste(s, c, s.Load.GetPixels32(), s.Load.width, s.Load.height, s.Canvas, 4);
                 string mf = s.Book.MaskFile(c.X, c.Z);
                 if (File.Exists(mf) && ImageConversion.LoadImage(s.Load, File.ReadAllBytes(mf)))
                 {
-                    StitchPaste(s, c, s.Load.GetPixels32(), s.Load.width, s.Load.height, s.MaskCanvas);
+                    StitchPaste(s, c, s.Load.GetPixels32(), s.Load.width, s.Load.height, s.MaskCanvas, 4);
                     s.Masks++;
+                }
+                string sf = s.Book.SeaFile(c.X, c.Z);
+                if (File.Exists(sf) && ImageConversion.LoadImage(s.Load, File.ReadAllBytes(sf)))
+                {
+                    StitchPaste(s, c, s.Load.GetPixels32(), s.Load.width, s.Load.height, s.SeaCanvas, 1);
+                    s.SeaMasks++;
                 }
             }
             surveyNote = string.Format("stitching {0}/{1} cells...", s.Next, s.Cells.Count);
@@ -386,7 +446,7 @@ namespace MapCamera
             StitchSave(s);
         }
 
-        private static void StitchPaste(Stitching s, SurveyCell c, Color32[] src, int sw, int sh, byte[] canvas)
+        private static void StitchPaste(Stitching s, SurveyCell c, Color32[] src, int sw, int sh, byte[] canvas, int channels)
         {
             {
                 // Where this cell lands in the picture (north up); edges rounded the same way for neighbours so no seams open.
@@ -409,7 +469,8 @@ namespace MapCamera
                             int baseIndex = s.Turn ? sy * sw : (sh - 1 - sy) * sw;
                             for (int sx = c0; sx < c1; sx++) { Color32 p = src[baseIndex + (s.Turn ? sw - 1 - sx : sx)]; r += p.r; g += p.g; b += p.b; k++; }
                         }
-                        long at = ((long)(y0 + oy) * s.Width + x0 + ox) * 4;
+                        long at = ((long)(y0 + oy) * s.Width + x0 + ox) * channels;
+                        if (channels == 1) { canvas[at] = (byte)(r / k); continue; }
                         canvas[at] = (byte)(r / k); canvas[at + 1] = (byte)(g / k); canvas[at + 2] = (byte)(b / k); canvas[at + 3] = 255;
                     }
                 }
@@ -435,8 +496,8 @@ namespace MapCamera
                     "left edge at x = {6:0.###}, top edge at z = {7:0.###}; world x = left + px / ppu, world z = top - py / ppu\r\n" +
                     "empty (transparent) where nothing was surveyed\r\n",
                     bk.Folder, s.Cells.Count, bk.Cell, s.Width, s.Height, ppu, s.MinX * bk.Cell, (s.MaxZ + 1) * bk.Cell));
-            byte[] canvas = s.Canvas, maskCanvas = s.MaskCanvas;
-            int masks = s.Masks, cellCount = s.Cells.Count;
+            byte[] canvas = s.Canvas, maskCanvas = s.MaskCanvas, seaCanvas = s.SeaCanvas;
+            int seaMasks = s.SeaMasks, masks = s.Masks, cellCount = s.Cells.Count;
             int w = s.Width, h = s.Height;
             surveyNote = "saving " + name;
             System.Threading.Interlocked.Increment(ref surveyWriting);
@@ -450,6 +511,15 @@ namespace MapCamera
                         string mfile = Path.Combine(Path.GetDirectoryName(file2), Path.GetFileNameWithoutExtension(file2) + "_lowdetail.png");
                         PngWriter.Write(mfile, maskCanvas, w, h);
                         MelonLogger.Msg("MapCamera: saved " + Path.GetFileName(mfile) + " (white = the game's low-detail stand-in ground; " + masks + " of " + cellCount + " cells have a mask)");
+                    }
+                    if (seaMasks > 0)
+                    {
+                        // The same picture with the sea see-through, so the game's own moving sea can show there.
+                        for (long i = 0; i < seaCanvas.LongLength; i++)
+                            if (canvas[i * 4 + 3] != 0) canvas[i * 4 + 3] = (byte)(255 - seaCanvas[i]);
+                        string lfile = Path.Combine(Path.GetDirectoryName(file2), Path.GetFileNameWithoutExtension(file2) + "_land.png");
+                        PngWriter.Write(lfile, canvas, w, h);
+                        MelonLogger.Msg("MapCamera: saved " + Path.GetFileName(lfile) + " (land only, the sea is see-through; " + seaMasks + " of " + cellCount + " cells have a sea mask)");
                     }
                     MelonLogger.Msg("MapCamera: saved " + name + " (" + (new FileInfo(file2).Length / 1024) + " KB)");
                     surveyNote = "saved " + name;
@@ -500,6 +570,7 @@ namespace MapCamera
         public List<SurveyCell> All() { return new List<SurveyCell>(cells.Values); }
         public string CellFile(int x, int z) { return Path.Combine(Path.Combine(Dir, "cells"), "c_" + x + "_" + z + ".png"); }
         public string MaskFile(int x, int z) { return Path.Combine(Path.Combine(Dir, "cells"), "m_" + x + "_" + z + ".png"); }
+        public string SeaFile(int x, int z) { return Path.Combine(Path.Combine(Dir, "cells"), "s_" + x + "_" + z + ".png"); }
 
         // Cells much darker than this place's usual light were taken at night or in a fade.
         public float DarkLimit()
