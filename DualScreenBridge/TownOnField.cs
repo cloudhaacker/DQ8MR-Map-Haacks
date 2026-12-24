@@ -1158,6 +1158,7 @@ namespace DualScreenBridge
         private static int sheetMap = int.MinValue;
         private static float nextSheetCheck;
         private static bool flyTestOn;
+        internal static bool FlyTestOn { get { return flyTestOn; } }
 
         // Which flight is running (4x a second): MapCamera's F5 fly test or our own.
         private static void FindFlight()

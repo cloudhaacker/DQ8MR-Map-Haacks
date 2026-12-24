@@ -1276,3 +1276,14 @@ cloudhaacker on the first fill: "the initial picture isn't terrible"; wants (1) 
 - FieldFill.cs: tiles from UserData/DualScreenBridge/fieldfill, one loaded per frame on the field; no folder = no fill. Shown during the fly-up / F5 fly test, fading in at 25-80 units up like the town photo. Sprites/Default, depth-tested, drawn one queue after everything else on the field (it writes no depth, so the sea drawn later would cover it); height 20 + 0.4..8 units more with camera height, against depth flicker. With MapCamera installed: Ctrl+G on/off, Ctrl+T / Ctrl+B up/down 0.5 (Shift 5).
 - Look for: flicker, trees or mountains covered by the fill (a shader that writes no depth), coast patches floating above the sea seen from the side, bright patches at evening/night (midday photos, no tint yet).
 - Log lines: "field fill: 50 tiles", "drawn with", "all 50 tiles ready", "drawn at queue N (after ... last is ...)".
+
+
+## 0.15.0 never ran; Map Haacks 0.15.1: the whole land under the field (2026-12-23, built, untested in game)
+
+- cloudhaacker's log 21:42 shows 0.14.2: Mod Haacks' loader put its own copy (ModHaacks/Map Haacks/MapHaacks.dll, loose in that folder) back over the 0.15.0 he copied to Mods. Rule: ship test zips with the DLL at ModHaacks/Map Haacks/MapHaacks.dll, and check the version line in the log first.
+- His F5 screenshot (809 hero heights) corrects the 0.15.0 plan of patches only: the game streams land in 200 m blocks (dq_fieldmap, FLD_AREA_BLOCK_SCALE 4000 / 20) near the hero; beyond them is bare sea with only the world01 mountains. (Masterpiece Reborn's "View distance" option, Stock / Far / Very far, loads more blocks: DQ8MR.Mods.Toolkit.ViewDistance.) His original idea was right: the whole picture under the modelled field.
+- FieldFill now has two layers: "under" = the whole filled land just above the sea (sea1's bounds + 0.8, logged), seen wherever no land is loaded; "patch" = the painted spots at height 20.5, over the flat base ground where it is loaded. 78 + 50 tiles, 43 MB on disk, DXT5 in memory, one tile every other frame (~4 s at 60 fps after arriving on the field).
+- Flicker: instead of lifting the sheets, the field flight's near clip grows with height (0.1 x height above the ground - 20, max 500), in MapKey.Show and for MapCamera's F5 camera.
+- fill.py closes pinholes (154 groups of slivers under 1500 px between the game's pieces, inland only).
+- Minimap chests no longer drawn over the F5 fly test. Known, F5 only: a pale piece of the sky shows at the edge (our own flight already hides it).
+- Look for: "field fill: sea at height ...", a visible step in brightness where loaded blocks meet the picture (midday photo, other hours), the picture covering beaches lower than sea + 0.8.

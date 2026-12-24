@@ -697,7 +697,9 @@ namespace DualScreenBridge
             if (flyCam == null) return;
             float far = mainFar;
             if (geo != null) far = Mathf.Max(far, Vector3.Distance(p.Pos, geo.Hero) * 4f + 1000f);
-            p.Apply(flyCam, Mathf.Max(0.05f, mainNear), far);
+            float near = Mathf.Max(0.05f, mainNear);
+            if (geo != null && geo.Kind == "field") near = FieldFill.Near(near, p.Pos.y - geo.Hero.y);
+            p.Apply(flyCam, near, far);
             bool filled = false;
             if (fillMr != null)
             {

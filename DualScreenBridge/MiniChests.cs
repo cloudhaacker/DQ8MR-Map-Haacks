@@ -159,6 +159,7 @@ namespace DualScreenBridge
         {
             if (pics.Count == 0 || cam == null || camBad || !cam.enabled || !cam.gameObject.activeInHierarchy) return;
             if (Event.current.type != EventType.Repaint) return;
+            if (TownOnField.FlyTestOn) return;   // 0.15.1: stray chests over MapCamera's F5 fly test
             if (!On()) return;
             Rect clip = cam.pixelRect;
             // 0.14.1 (cloudhaacker's test): with the clip panel gone (destroyed when MR rebuilt the minimap after a battle) every

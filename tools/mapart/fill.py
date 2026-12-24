@@ -102,6 +102,26 @@ def synth(stitch, cands, x0, y0, w, h, rng):
     return out[PATCH // 2:PATCH // 2 + h, PATCH // 2:PATCH // 2 + w]
 
 
+def close_pinholes(rgb, alpha, biggest=1500):
+    """Tiny see-through spots enclosed by land (slivers between the game's pieces) are painted from what is around them;
+    the open sea, its coast and larger inlets stay as they are."""
+    n, lab, stats, _ = cv2.connectedComponentsWithStats((alpha < 128).astype(np.uint8), 8)
+    sea = np.isin(lab, [i for i in range(1, n) if stats[i, cv2.CC_STAT_AREA] > biggest])
+    coast = cv2.dilate(sea.astype(np.uint8), np.ones((25, 25), np.uint8)) > 0
+    inland = ~coast & (alpha < 255)
+    bad = (~coast & (alpha < 235)).astype(np.uint8)
+    count, bl, bs, _ = cv2.connectedComponentsWithStats(cv2.dilate(bad, np.ones((3, 3), np.uint8)), 8)
+    rgb, alpha = rgb.copy(), alpha.copy()
+    for i in range(1, count):
+        x, y, w, h, _a = bs[i]
+        y0, y1, x0, x1 = max(0, y - 8), y + h + 8, max(0, x - 8), x + w + 8
+        part = np.ascontiguousarray(rgb[y0:y1, x0:x1])
+        rgb[y0:y1, x0:x1] = cv2.inpaint(part, (bl[y0:y1, x0:x1] == i).astype(np.uint8), 4, cv2.INPAINT_TELEA)
+    alpha[inland] = 255
+    print("closed", count - 1, "pinholes")
+    return rgb, alpha
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("stitch"); ap.add_argument("marks"); ap.add_argument("layer"); ap.add_argument("out")
@@ -181,7 +201,9 @@ def main():
                 patches[y0:y1, x0:x1][hit] = np.dstack([np.clip(tex, 0, 255), mask * 255]).astype(np.uint8)[hit]
         print("filled", mat, n - 1, "spots")
 
-    res = np.dstack([np.clip(out, 0, 255).astype(np.uint8), out_alpha])
+    out = np.clip(out, 0, 255).astype(np.uint8)
+    if live_sea: out, out_alpha = close_pinholes(out, out_alpha)
+    res = np.dstack([out, out_alpha])
     Image.fromarray(res, "RGBA").save(a.out, compress_level=6)
     print("saved", a.out)
     if patches is not None:

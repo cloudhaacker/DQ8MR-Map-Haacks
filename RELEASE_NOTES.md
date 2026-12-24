@@ -2,9 +2,9 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
-## 0.15.0 (test build)
+## 0.15.1 (test build)
 
-- The fly-away map on the field can fill in the game's bare spots with painted ground, if the fill pictures are installed. They aren't part of the download yet.
+- The fly-away map on the field can show the whole land, also where the game hasn't loaded it, with its bare spots filled in, if the fill pictures are installed. They aren't part of the download yet.
 
 ## 0.14.2
 
