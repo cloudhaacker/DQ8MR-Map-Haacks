@@ -1237,3 +1237,8 @@ Next: cloudhaacker runs Shift+F6 once, sends the stitch + _lowdetail.png. Then t
 - MapCamera 0.6.1: stitches are turned 180 degrees by default (pref StitchGameOrientation) to match the game's maps (Farebury at the top; see the Dec town-map note: navi_m01 = view from the north). .txt gives left edge x = (maxX+1)*cell, top edge z = minZ*cell; world x = left - px/ppu, world z = top + py/ppu. Masks are stitched the same way.
 
 Next: cloudhaacker re-stitches (F11, no new survey), marks the areas, sends the marks PNG. Then the offline fill tool.
+
+
+## MapCamera 0.6.2 (2026-12-23): F8 saves the field map
+
+F8 with the field map open saved nothing: it only saved town map windows and navi* textures. The field map is drawn from 42 NGUI atlases map_a0Atlas..map_f6Atlas (1024x1024 each, rows a-f x 0-6) plus map_seaAtlas, map_wmapAtlas, mini_map*, and the screen RenderTexture "DQ8MR map" (2560x1353). 0.6.2 saves all of those (no big copies) and writes art/field_map_layout.txt: every map_* UIAtlas (sprite name, outer, inner rects) and every UISprite using one (path, spriteName, local/world position, scale, active), so the whole field map can be rebuilt offline as one picture and lined up with the survey stitch (field map north points 0,-1 on the ground; 0.640 x 0.560 map units per metre, from Map Haacks' log).

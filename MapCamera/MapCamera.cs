@@ -5,7 +5,7 @@ using System.Reflection;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.6.1", "cloudhaacker (ideas, design, testing) and Claude (code)")]
+[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.6.2", "cloudhaacker (ideas, design, testing) and Claude (code)")]
 
 namespace MapCamera
 {
@@ -113,7 +113,10 @@ namespace MapCamera
                 string n = t.name.ToLowerInvariant();
                 if (n.Contains("map") || n.Contains("navi")) listed.Add(t.name + " " + t.width + "x" + t.height + " (" + t.GetType().Name + ")");
                 if (n.StartsWith("navi")) AddTexture(wanted, t, "loaded");
+                // 0.6.2: the field map's own pictures (map_a0Atlas..map_f6Atlas, sea, world map) and the map screen itself.
+                if ((n.StartsWith("map_") && n.EndsWith("atlas")) || n.StartsWith("mini_map") || n == "dq8mr map") AddTexture(wanted, t, "loaded");
             }
+            try { DumpMapLayout(dir); } catch (Exception e) { MelonLogger.Warning("MapCamera: map layout not written: " + e.Message); }
             listed.Sort(StringComparer.Ordinal);
             MelonLogger.Msg("MapCamera: " + listed.Count + " loaded textures with map or navi in the name:");
             foreach (string line in listed) MelonLogger.Msg("  " + line);
@@ -143,6 +146,62 @@ namespace MapCamera
                 catch (Exception e) { MelonLogger.Warning("MapCamera: could not save " + tex.name + ": " + e.Message); }
             }
             MelonLogger.Msg("MapCamera: saved " + saved + " pictures to " + dir);
+        }
+
+        // 0.6.2: how the field map is put together, so it can be rebuilt as one picture offline: every sprite in the map_*
+        // atlases (name and rectangle) and every map sprite on screen (where it sits, how big, which sprite).
+        private static void DumpMapLayout(string dir)
+        {
+            var lines = new List<string>();
+            Type atlasType = Game.Find("UIAtlas"), spriteType = Game.Find("UISprite");
+            int atlases = 0, tiles = 0;
+            if (atlasType != null)
+            {
+                foreach (UnityEngine.Object a in Resources.FindObjectsOfTypeAll(atlasType))
+                {
+                    Texture tex = Game.TryGet(a, "texture") as Texture;
+                    if (tex == null || !(tex.name.StartsWith("map_") || tex.name.StartsWith("mini_map"))) continue;
+                    atlases++;
+                    lines.Add("atlas " + a.name + " texture " + tex.name + " " + tex.width + "x" + tex.height + " coords " + Game.TryGet(a, "coordinates"));
+                    System.Collections.IEnumerable list = Game.TryGet(a, "spriteList") as System.Collections.IEnumerable;
+                    if (list == null) continue;
+                    foreach (object sp in list)
+                    {
+                        object o = Game.TryGet(sp, "outer");
+                        object inner = Game.TryGet(sp, "inner");
+                        lines.Add("  sprite " + Game.TryGet(sp, "name") + " outer " + R(o) + " inner " + R(inner));
+                    }
+                }
+            }
+            if (spriteType != null)
+            {
+                foreach (UnityEngine.Object c in Resources.FindObjectsOfTypeAll(spriteType))
+                {
+                    Component comp = c as Component;
+                    if (comp == null) continue;
+                    object atlas = Game.TryGet(comp, "atlas");
+                    Texture tex = atlas != null ? Game.TryGet(atlas, "texture") as Texture : null;
+                    if (tex == null || !tex.name.StartsWith("map_")) continue;
+                    tiles++;
+                    Transform t = comp.transform;
+                    string path = t.name; Transform p = t.parent;
+                    for (int i = 0; i < 4 && p != null; i++, p = p.parent) path = p.name + "/" + path;
+                    lines.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "tile {0} sprite {1} atlas {2} local {3:0.###},{4:0.###} scale {5:0.###},{6:0.###} world {7:0.###},{8:0.###} active {9}",
+                        path, Game.TryGet(comp, "spriteName"), tex.name, t.localPosition.x, t.localPosition.y, t.localScale.x, t.localScale.y,
+                        t.position.x, t.position.y, comp.gameObject.activeInHierarchy));
+                }
+            }
+            string file = Path.Combine(dir, "field_map_layout.txt");
+            File.WriteAllLines(file, lines.ToArray());
+            MelonLogger.Msg("MapCamera: field map layout: " + atlases + " atlases, " + tiles + " map sprites -> " + Path.GetFileName(file));
+        }
+
+        private static string R(object r)
+        {
+            if (!(r is Rect)) return "?";
+            Rect x = (Rect)r;
+            return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.###},{1:0.###},{2:0.###},{3:0.###}", x.x, x.y, x.width, x.height);
         }
 
         private static void AddTexture(Dictionary<Texture, string> wanted, Texture tex, string from)
