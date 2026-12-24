@@ -1311,3 +1311,16 @@ cloudhaacker on the first fill: "the initial picture isn't terrible"; wants (1) 
 - 0.15.3 CutSlab: for pieces by the sea, a copy of the model without the flat triangles (within 2 of height 20) that reach over open sea is shown while the picture shows; the game's own model is put back after. Needs readable meshes. If they are locked, a still picture of the sea ("cover" layer, height 20.8, from the marks painted water, fill_tiles.py --stitch --marks) covers the marked corners.
 - Log: "N flat triangles left out: <piece>" or "model locked: <piece>", and one summary line per flight (first 3).
 - Ground blocks now also recognised by "_ji".
+
+
+## 0.15.3 result; Map Haacks 0.15.4 (light match) + MapCamera 0.7.0 (F3 block test) (2026-12-23, built, untested in game)
+
+- 0.15.3 (cloudhaacker, log 23:39): the corner over the sea is gone, through the still-sea cover: the game's block models are locked (isReadable false), so CutSlab never cuts. The black strip is gone too: "1 lone moving pieces off" = p01_f22_02-1/f22_02-m1 (Anim/f01f22_z0_a1_n1_WaterFall) at -1482,-863. That piece isn't at the strip's place, so what removed the strip isn't certain.
+- "Darker squares round Farebury" = time of day: the loaded ground follows the clock, the picture was taken at midday. 0.15.4 MatchLight: at the start of a flight the ground near the hero (400 units across) is photographed at 4 units a pixel and compared with fieldfill/land.png (now the picture in colour, land in its alpha); the ratio per colour tints the picture. Log: "light matched to the live ground: red x.., green x.., blue x..". The still-sea cover gets the same tint.
+- MapCamera 0.7.0, F3 on the field = the proof for player-made pictures. How the game loads land (read from the IL):
+  - a block is a Unity scene bundle, map/f01/<block>_f.unity3d (UnityMap.LoadBlockMap, additive scene); number = (z + 1) * 100 + x, centre in Unity space x = 2800 - 200 * x, z = 200 * z - 2000 (d_21 = 421 at -1400,-1400).
+  - field_sub.fldmap_table lists every block with its continent (area_type). The run takes the hero's continent.
+  - loading and unloading both ask dq_fieldmap.GetNearFieldAreaMapCord(pos, int[]); only the first BuildFieldBlockNum() places keep a block loaded. A postfix puts our blocks (this one + the next two) in the last of those places, never in the first ten. Lists of 26 (ViewDistance.StockSet: which blocks are simulated) are left alone.
+  - blocks outside the game camera's view aren't drawn (mglib.mgInsideScreen) and far pieces are off (CObjectDrawFlag.CheckDistClip): both answered for the game while the test runs.
+  - output: UserData/MapCamera/blocks/Field_blocks_*.png + .txt, 480 px per block, turned like the maps, sea see-through. Log: seconds in all and per block, load wait, photo ms, worst frame.
+- Judge from the result: time; whether trees and pieces are all there compared with the survey stitch; seams between rows (only neighbours along a row are loaded together, so trees leaning over from the next row can be cut).

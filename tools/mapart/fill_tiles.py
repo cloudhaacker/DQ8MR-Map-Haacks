@@ -89,9 +89,11 @@ def main():
     if a.stitch and a.marks:
         p = cover_picture(a); cut(p, "cover", a, lines); os.remove(p)
     # where there is land, coarse (4 units a pixel): the mod switches off flat ground pieces that stick out over the sea
-    al = cv2.imread(a.filled, cv2.IMREAD_UNCHANGED)[:, :, 3]
-    w, h = round(al.shape[1] / a.ppu / 4), round(al.shape[0] / a.ppu / 4)
-    cv2.imwrite(os.path.join(a.out, "land.png"), cv2.resize(al, (w, h), interpolation=cv2.INTER_AREA))
+    # and, in colour, how bright the picture is there: the mod compares it with the live ground to match the time of day
+    f = cv2.imread(a.filled, cv2.IMREAD_UNCHANGED)
+    f[f[:, :, 3] == 0] = 0
+    w, h = round(f.shape[1] / a.ppu / 4), round(f.shape[0] / a.ppu / 4)
+    cv2.imwrite(os.path.join(a.out, "land.png"), cv2.resize(f, (w, h), interpolation=cv2.INTER_AREA))
     lines.append("land land.png %.4f %.4f 4" % (a.left, a.top))
     open(os.path.join(a.out, "fieldfill.txt"), "w").write("\r\n".join(lines) + "\r\n")
 

@@ -48,13 +48,13 @@ namespace DualScreenBridge
                     float up = seen.transform.position.y - height;
                     float a = Mathf.Clamp01((up - 25f) / 55f);
                     a = a * a * (3f - 2f * a);
-                    if (!queueSet) { SetQueue(); FindSea(); }
+                    if (!queueSet) { SetQueue(); FindSea(); MatchLight(seen); }
                     if (seen.name == "MapCameraFlyTest")
                     {
                         if (testCam != seen) { testCam = seen; testNear = seen.nearClipPlane; }   // the test's own value, for the way down
                         seen.nearClipPlane = Near(testNear, up);
                     }
-                    mat.color = new Color(1f, 1f, 1f, a);
+                    mat.color = new Color(light.r, light.g, light.b, a);
                     under.transform.position = new Vector3(0f, underY, 0f);
                     cover.transform.position = new Vector3(0f, height + 0.8f, 0f);
                     patch.transform.position = new Vector3(0f, height + extra + 0.5f, 0f);
@@ -75,6 +75,89 @@ namespace DualScreenBridge
 
         // Near clip for a camera "up" units above the ground (also used by the map key's own flight on the field).
         internal static float Near(float near, float up) { return Mathf.Max(near, Mathf.Min(0.1f * (up - 20f), 500f)); }
+
+        // 0.15.4 (cloudhaacker's screenshot: the loaded ground was darker than the picture round it): the picture was taken at
+        // midday, the game's ground follows the clock. At the start of a flight the ground near the hero is photographed small,
+        // straight down, and compared with the same spot of the picture; the picture then takes on that light.
+        private static Color light = Color.white;
+        private static void MatchLight(Camera seen)
+        {
+            light = Color.white;
+            if (land == null || seen == null) return;
+            const int N = 100;
+            float half = N * landCell / 2f;                    // 400 units across
+            Vector3 mid = GameApi.HeroTransform() != null ? GameApi.HeroTransform().position : seen.transform.position;
+            int i0 = Mathf.RoundToInt((landX - mid.x) / landCell) - N / 2, j0 = Mathf.RoundToInt((mid.z - landZ) / landCell) - N / 2;
+            var off = new List<Renderer>();
+            bool fog = RenderSettings.fog, shown = root.activeSelf;
+            RenderTexture before = RenderTexture.active;
+            RenderTexture rt = null;
+            GameObject go = null;
+            Texture2D read = null;
+            try
+            {
+                root.SetActive(false);
+                foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
+                {
+                    if (!r.enabled) continue;
+                    string n = r.name.ToLowerInvariant();
+                    Transform p = r.transform.parent;
+                    bool sea = p != null && p.name.StartsWith("world") && n.StartsWith("sea");
+                    if (sea || r is SkinnedMeshRenderer || r is ParticleSystemRenderer || n.StartsWith("maphaacks") || n.StartsWith("back") || n.Contains("farthest") || n.Contains("sky")) { r.enabled = false; off.Add(r); }
+                }
+                RenderSettings.fog = false;
+                rt = RenderTexture.GetTemporary(N, N, 24, RenderTextureFormat.ARGB32);
+                go = new GameObject("MapHaacksLight");
+                Camera cam = go.AddComponent<Camera>();
+                cam.CopyFrom(seen);
+                cam.enabled = false;
+                cam.ResetProjectionMatrix();
+                cam.orthographic = true;
+                cam.orthographicSize = half;
+                cam.aspect = 1f;
+                cam.rect = new Rect(0, 0, 1, 1);
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = Color.magenta;
+                cam.nearClipPlane = 1f;
+                cam.farClipPlane = 2000f;
+                cam.layerCullDistances = new float[32];
+                cam.useOcclusionCulling = false;
+                go.transform.rotation = Quaternion.Euler(90f, 180f, 0f);
+                go.transform.position = new Vector3(landX - (i0 + N / 2) * landCell, 1000f, landZ + (j0 + N / 2) * landCell);
+                cam.targetTexture = rt;
+                cam.Render();
+                cam.targetTexture = null;
+                RenderTexture.active = rt;
+                read = new Texture2D(N, N, TextureFormat.RGBA32, false);
+                read.ReadPixels(new Rect(0, 0, N, N), 0, 0);
+                Color32[] now = read.GetPixels32();
+                double lr = 0, lg = 0, lb = 0, pr = 0, pg = 0, pb = 0;
+                int used = 0;
+                for (int j = 0; j < N; j++)
+                    for (int i = 0; i < N; i++)
+                    {
+                        int x = i0 + i, y = j0 + j;
+                        if (x < 0 || y < 0 || x >= landW || y >= landH) continue;
+                        Color32 pic = land[(landH - 1 - y) * landW + x], live = now[(N - 1 - j) * N + i];
+                        if (pic.a < 250 || (live.r == 255 && live.g == 0 && live.b == 255)) continue;
+                        lr += live.r; lg += live.g; lb += live.b; pr += pic.r; pg += pic.g; pb += pic.b; used++;
+                    }
+                if (used >= 300 && pr > 0 && pg > 0 && pb > 0)
+                    light = new Color(Mathf.Clamp((float)(lr / pr), 0.1f, 1.3f), Mathf.Clamp((float)(lg / pg), 0.1f, 1.3f), Mathf.Clamp((float)(lb / pb), 0.1f, 1.3f));
+                MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "field fill: light matched to the live ground: red x{0:0.00}, green x{1:0.00}, blue x{2:0.00} ({3} of {4} spots compared)", light.r, light.g, light.b, used, N * N));
+            }
+            catch (Exception e) { MelonLogger.Msg("field fill: light not matched: " + (e.InnerException ?? e).Message); }
+            finally
+            {
+                foreach (Renderer r in off) if (r != null) r.enabled = true;
+                RenderSettings.fog = fog;
+                RenderTexture.active = before;
+                if (rt != null) RenderTexture.ReleaseTemporary(rt);
+                if (go != null) UnityEngine.Object.Destroy(go);
+                if (read != null) UnityEngine.Object.Destroy(read);
+                root.SetActive(shown);
+            }
+        }
 
         private static void FindSea()
         {
@@ -107,7 +190,7 @@ namespace DualScreenBridge
         private static bool Sea(float x, float z)
         {
             int i = Mathf.FloorToInt((landX - x) / landCell), j = Mathf.FloorToInt((z - landZ) / landCell);
-            return i >= 0 && j >= 0 && i < landW && j < landH && land[(landH - 1 - j) * landW + i].r < 60;
+            return i >= 0 && j >= 0 && i < landW && j < landH && land[(landH - 1 - j) * landW + i].a < 60;
         }
 
         // Leaves the flat filler triangles that reach over the sea out of a copy of the model. Returns how many (-1: model locked).
@@ -166,7 +249,7 @@ namespace DualScreenBridge
                     int i = Mathf.FloorToInt((landX - x) / landCell), j = Mathf.FloorToInt((z - landZ) / landCell);
                     if (i < 0 || j < 0 || i >= landW || j >= landH) continue;
                     n++;
-                    if (land[(landH - 1 - j) * landW + i].r < 60) sea++;
+                    if (land[(landH - 1 - j) * landW + i].a < 60) sea++;
                 }
             return n > 0 ? sea / (float)n : 0f;
         }

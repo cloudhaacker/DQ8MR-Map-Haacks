@@ -531,7 +531,7 @@ namespace MapCamera
 
         private void SurveyGUI()
         {
-            if (!surveyOn && !autoOn && Time.unscaledTime > autoDoneUntil && stitching == null && surveyWriting == 0 && (DateTime.UtcNow - surveyNoteAt).TotalSeconds > 6) return;
+            if (!surveyOn && !autoOn && !blockOn && Time.unscaledTime > autoDoneUntil && stitching == null && surveyWriting == 0 && (DateTime.UtcNow - surveyNoteAt).TotalSeconds > 6) return;
             string text = surveyNote.Length > 0 ? surveyNote : "survey on";
             if (surveyOn && !autoOn && !text.StartsWith("survey") && !text.StartsWith("auto")) text = "survey on  |  " + text;
             float lineH = hudStyle.fontSize * 1.5f;
