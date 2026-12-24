@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Map fill marker</title>
-<meta name="claude:search" content="A paint tool for marking spots on a stitched overhead game map that need filling in. Open a big map picture, paint over areas with colour-coded labels for grass, coast, water or rock, zoom and pan, undo, and save the marks as a PNG. Dark editor with a map canvas and a slim toolbar, like a simple image editor or mask painter.">
+<meta name="claude:search" content="A paint tool for marking spots on a stitched overhead game map that need filling in. Open a big map picture, paint over areas with colour-coded labels for grass, coast, water or rock, compare against a see-through reference map layer, zoom and pan, undo, and save the marks as a PNG. Dark editor with a map canvas and a slim toolbar, like a simple image editor or mask painter.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&display=swap" rel="stylesheet">
 <style>
@@ -34,12 +34,14 @@ input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
   <div class="grp">
     <label class="btn">Open map<input id="openMap" type="file" accept="image/png,image/jpeg,image/webp"></label>
     <label class="btn">Open marks<input id="openMarks" type="file" accept="image/png"></label>
+    <label class="btn">Game map layer<input id="openLayer" type="file" accept="image/png,image/jpeg,image/webp"></label>
     <button id="save">Save marks</button>
   </div>
   <div class="grp" id="labels"></div>
   <div class="grp">
     <span class="small">Brush</span><input id="size" type="range" min="2" max="120" value="18"><span id="sizeV" class="small">18</span>
     <span class="small">Marks</span><input id="alpha" type="range" min="0" max="100" value="55">
+    <span class="small">Game map</span><input id="lalpha" type="range" min="0" max="100" value="0" title="See-through game map over the photo map (G toggles)">
   </div>
   <div class="grp">
     <button id="undo">Undo</button>
@@ -62,7 +64,8 @@ canvas#view{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
   <div id="empty"><div>
     <h2>Paint the spots that need filling</h2>
     <p>Open a stitched map from MapCamera (the big Field_stitched_….png). Pick a label, then paint over every area that's missing detail: flat filler grass, a coast that just stops, anything that looks unfinished.</p>
-    <p>Scroll to zoom, drag with the right mouse button (or hold Space, or use Move) to pan. Keys: 1–4 labels, E eraser, [ and ] brush size, Ctrl+Z undo, H hide marks.</p>
+    <p>Scroll to zoom, drag with the right mouse button (or hold Space, or use Move) to pan. Keys: 1–4 labels, E eraser, [ and ] brush size, Ctrl+Z undo, H hide marks, G game map layer on/off.</p>
+    <p>Optional: open the game map layer (Field_game_map_layer.jpg) and slide Game map up to see the game's own painted map over the photos, lined up.</p>
     <p>Save marks when you're done and send the PNG to Claude. You can open it again later to keep going.</p>
   </div></div>
   <div id="status">No map open</div>
@@ -81,7 +84,7 @@ const $=id=>document.getElementById(id);
 const view=$('view'),ctx=view.getContext('2d'),stage=$('stage');
 let mapCan=null,mapName='map',fullW=0,fullH=0;     // display copy of the map
 let marks=null,mctx=null,mdata=null,MW=0,MH=0;     // marks at quarter of the map's size
-let label=0,size=18,alpha=0.55,showMarks=true,hand=false,space=false;
+let layer=null,lalpha=0,lastL=0.5,label=0,size=18,alpha=0.55,showMarks=true,hand=false,space=false;
 let sc=1,ox=0,oy=0;                                // view transform: screen = ox + mapPx*sc
 const undo=[];
 
@@ -90,6 +93,13 @@ $('labels').addEventListener('click',e=>{const b=e.target.closest('button');if(b
 function setLabel(i){label=i;for(const b of $('labels').children)b.setAttribute('aria-pressed',+b.dataset.i===i)}
 $('size').addEventListener('input',e=>{size=+e.target.value;$('sizeV').textContent=size});
 $('alpha').addEventListener('input',e=>{alpha=e.target.value/100;draw()});
+$('lalpha').addEventListener('input',e=>{lalpha=e.target.value/100;draw()});
+$('openLayer').addEventListener('change',async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{layer=await createImageBitmap(f);if(!lalpha){lalpha=0.5;$('lalpha').value=50}draw();status('Game map layer: '+f.name+(mapCan?'':' (open the map too)'))}
+  catch(err){status('Could not open that layer: '+err.message)}
+  e.target.value='';
+});
 $('hand').addEventListener('click',()=>{hand=!hand;$('hand').setAttribute('aria-pressed',hand);view.style.cursor=hand?'grab':'crosshair'});
 $('fit').addEventListener('click',fit);
 $('undo').addEventListener('click',doUndo);
@@ -153,6 +163,7 @@ function paint(){
   if(!mapCan)return;
   ctx.imageSmoothingEnabled=sc*fullW/mapCan.width<2;
   ctx.drawImage(mapCan,ox,oy,fullW*sc,fullH*sc);
+  if(layer&&lalpha>0){ctx.globalAlpha=lalpha;ctx.imageSmoothingEnabled=true;ctx.drawImage(layer,ox,oy,fullW*sc,fullH*sc);ctx.globalAlpha=1}
   if(showMarks&&marks){ctx.globalAlpha=alpha;ctx.imageSmoothingEnabled=false;ctx.drawImage(marks,ox,oy,fullW*sc,fullH*sc);ctx.globalAlpha=1}
   if(cursor){const d=devicePixelRatio||1;ctx.strokeStyle='#fff';ctx.lineWidth=1;ctx.beginPath();ctx.arc(cursor.x,cursor.y,size*4*sc,0,Math.PI*2);ctx.stroke()}
 }
@@ -206,7 +217,7 @@ addEventListener('keydown',e=>{
   if((e.ctrlKey||e.metaKey)&&k==='z'){e.preventDefault();doUndo();return}
   if(k===' '){space=true;view.style.cursor='grab';e.preventDefault();return}
   const li=LABELS.findIndex(l=>l.k===k);if(li>=0){setLabel(li);return}
-  if(k==='['){size=Math.max(2,size-3)}else if(k===']'){size=Math.min(120,size+3)}else if(k==='h'){showMarks=!showMarks;draw();return}else return;
+  if(k==='['){size=Math.max(2,size-3)}else if(k===']'){size=Math.min(120,size+3)}else if(k==='h'){showMarks=!showMarks;draw();return}else if(k==='g'){if(lalpha>0){lastL=lalpha;lalpha=0}else lalpha=lastL||0.5;$('lalpha').value=Math.round(lalpha*100);draw();return}else return;
   $('size').value=size;$('sizeV').textContent=size;draw();
 });
 addEventListener('keyup',e=>{if(e.key===' '){space=false;view.style.cursor=hand?'grab':'crosshair'}});
