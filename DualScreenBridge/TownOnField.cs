@@ -1116,11 +1116,11 @@ namespace DualScreenBridge
             bool big = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
             float dx = 0f, dz = 0f, dr = 0f, ds = 1f; bool reset = false;
             float step = big ? 10f : 1f;
-            // Map up is field -Z, map right is field +X.
+            // Map up is field -Z, map right is field -X (MapCamera 0.6.4's F5 view is turned the same way).
             if (Input.GetKeyDown(KeyCode.I)) dz = -step;
             if (Input.GetKeyDown(KeyCode.K)) dz = step;
-            if (Input.GetKeyDown(KeyCode.J)) dx = -step;
-            if (Input.GetKeyDown(KeyCode.L)) dx = step;
+            if (Input.GetKeyDown(KeyCode.J)) dx = step;
+            if (Input.GetKeyDown(KeyCode.L)) dx = -step;
             if (Input.GetKeyDown(KeyCode.U)) dr = big ? 5f : 0.5f;
             if (Input.GetKeyDown(KeyCode.O)) dr = big ? -5f : -0.5f;
             if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus)) ds = big ? 0.95f : 0.99f;

@@ -5,7 +5,7 @@ using System.Reflection;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.6.3", "cloudhaacker (ideas, design, testing) and Claude (code)")]
+[assembly: MelonInfo(typeof(MapCamera.MapCameraMod), "MapCamera", "0.6.4", "cloudhaacker (ideas, design, testing) and Claude (code)")]
 
 namespace MapCamera
 {

@@ -1287,3 +1287,19 @@ cloudhaacker on the first fill: "the initial picture isn't terrible"; wants (1) 
 - fill.py closes pinholes (154 groups of slivers under 1500 px between the game's pieces, inland only).
 - Minimap chests no longer drawn over the F5 fly test. Known, F5 only: a pale piece of the sky shows at the edge (our own flight already hides it).
 - Look for: "field fill: sea at height ...", a visible step in brightness where loaded blocks meet the picture (midday photo, other hours), the picture covering beaches lower than sea + 0.8.
+
+
+## 0.15.1 result; Map Haacks 0.15.2 + MapCamera 0.6.4 (2026-12-23, built, untested in game)
+
+- 0.15.1 (cloudhaacker, log 22:11, three F5 screenshots): works. Whole land shows, sea moves around it, 128 tiles ready in 4.5 s, sea at height 0, no flicker reported. The height gap is slightly visible in F5 only.
+- Leftover 1: a flat filler slab's corner sticks out over the sea past the painted coast (he had marked it blue). A hole in the picture can't remove real geometry. Now: while the picture shows, flat pieces (under 1 unit tall, within 3 of height 20, over 20x20) with more than 1% of their footprint over open sea are switched off; the picture below has the same ground. fieldfill/land.png (4 units a pixel) says where land is. Non-flat ones are only logged ("kept, not flat").
+- Leftover 2: a black and white moving strip along the cliff north-west of Farebury, seen from (-1415,-1445), gone nearer to it. It stands where no ground block is loaded. Cause not known. Best guess: a moving-texture piece without its block; pieces with an Anim* shader outside every loaded <block>_01-m1 are switched off, and every piece there is logged ("where no ground is loaded", first 3 flights). If it still shows, find it in that list.
+- MapCamera 0.6.4: F5 turned 180 degrees (Farebury at the top like the maps); sky pieces hidden in the upper half. Map Haacks' Ctrl+J/L tuning keys swapped to match (map right = field -X).
+- Zip holds only the changed fieldfill files (fieldfill.txt, land.png); the tiles are 0.15.1's.
+
+### Plan: no game art in the release (cloudhaacker's question, 2026-12-23)
+- Goal: HD, painted and live maps for players without shipping pictures of the game and without a 20-minute survey.
+- Ship the recipe, not the picture: cloudhaacker's marks (labels only, no game art), the fill rules, the paint filter, placements. Each player's own game makes the pictures from its own files and keeps them on disk.
+- Speed: of the 19 minutes, 1989 stops x 0.5 s = 16.6 minutes were only waiting for the game to load land round the hero. The rest (~2.4 min) took three renders and three full-size PNGs per cell at 5 times the detail the map uses, sea cells included. Without the waits it should come to about a minute or less, done in small steps while playing.
+- To prove first (next build): load one field block by itself, away from the hero (dq_fieldmap loads map/f01 blocks of 200 units one by one; Unity's own LoadFromFileAsync exists), photograph it, unload it; log the time and any hitch. Then: how many blocks, port fill.py to C#, four times of day (light only?), Thor speed.
+- Until a player's pictures are ready the game's own painted map shows, as now.

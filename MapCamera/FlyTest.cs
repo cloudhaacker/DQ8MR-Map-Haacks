@@ -6,7 +6,7 @@ using UnityEngine;
 namespace MapCamera
 {
     // Phase 9 test, no map yet: one key lifts a camera from where the game's camera is up over the hero until it looks straight
-    // down (north up), narrowing the lens on the way so the view flattens like a map; the same key flies it back to exactly where it
+    // down (turned like the game's maps), narrowing the lens on the way so the view flattens like a map; the same key flies it back to exactly where it
     // started and hands the screen back. The game holds still meanwhile, like photo mode. At the top: wheel or Z/X height, O fog.
     public partial class MapCameraMod
     {
@@ -28,7 +28,7 @@ namespace MapCamera
             flyKey = cat.CreateEntry("FlyTestKey", "F5", null, "Fly-away test: camera up to a bird's-eye view and back (no map yet)", false, false, null);
             flyHeight = cat.CreateEntry("FlyHeightHeroHeights", 150f, null, "How high the fly test goes, in hero heights", false, false, null);
             flySeconds = cat.CreateEntry("FlySeconds", 1.5f, null, "How long the flight up (and back) takes", false, false, null);
-            flyNorthUp = cat.CreateEntry("FlyNorthUp", true, null, "Turn to north-up on the way up, like a map", false, false, null);
+            flyNorthUp = cat.CreateEntry("FlyNorthUp", true, null, "Turn on the way up so the view lies like the game's own map (Farebury at the top)", false, false, null);
         }
 
         // True while the fly test owns the screen.
@@ -104,19 +104,41 @@ namespace MapCamera
             float wideHalf = flyTopHeight * Mathf.Tan(30f * Mathf.Deg2Rad);
             float height = wideHalf / Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad);
             float startYaw = flyStartRot.eulerAngles.y;
-            float yaw = flyNorthUp.Value ? Mathf.LerpAngle(startYaw, 0f, e) : startYaw;
+            float yaw = flyNorthUp.Value ? Mathf.LerpAngle(startYaw, 180f, e) : startYaw;
             Quaternion top = Quaternion.Euler(90f, yaw, 0f);
             Vector3 topPos = flyHero + Vector3.up * height;
             flyCam.transform.position = Vector3.Lerp(flyStartPos, topPos, e);
             flyCam.transform.rotation = Quaternion.Slerp(flyStartRot, top, Mathf.Clamp01(e * 1.4f));
             flyCam.fieldOfView = fov;
+            FlySky(e > 0.5f);
             flyCam.farClipPlane = Mathf.Max(flyCam.farClipPlane, height * 3f);
             flyCam.layerCullDistances = new float[32];
+        }
+
+        // Pieces of the sky dome hang in the picture from high up; off for the upper half of the flight.
+        private readonly List<Renderer> flySkyOff = new List<Renderer>();
+        private bool flySkyHidden;
+        private void FlySky(bool hide)
+        {
+            if (hide == flySkyHidden) return;
+            flySkyHidden = hide;
+            if (hide)
+            {
+                foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
+                {
+                    string n = r.name.ToLowerInvariant();
+                    if (r.enabled && (n.StartsWith("back") || n.Contains("farthest") || n.Contains("sky"))) { r.enabled = false; flySkyOff.Add(r); }
+                }
+                return;
+            }
+            foreach (Renderer r in flySkyOff) if (r != null) r.enabled = true;
+            flySkyOff.Clear();
         }
 
         private void FlyEnd()
         {
             flyState = 0;
+            FlySky(false);
             if (flyGo != null) UnityEngine.Object.Destroy(flyGo);
             flyGo = null; flyCam = null;
             Time.timeScale = flySavedTimeScale;

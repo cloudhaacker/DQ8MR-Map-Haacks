@@ -58,14 +58,16 @@ namespace DualScreenBridge
                     under.transform.position = new Vector3(0f, underY, 0f);
                     patch.transform.position = new Vector3(0f, height + extra + 0.5f, 0f);
                     if (a <= 0f) show = false;
+                    Strays(a > 0.6f);
                 }
-                else if (!want) queueSet = false;
+                else { Strays(false); if (!want) queueSet = false; }
                 if (root.activeSelf != show) root.SetActive(show);
             }
             catch (Exception e)
             {
                 failed = true;
                 if (root != null) root.SetActive(false);
+                try { Strays(false); } catch (Exception) { }
                 MelonLogger.Msg("field fill: switched off (" + (e.InnerException ?? e).Message + ")");
             }
         }
@@ -87,6 +89,91 @@ namespace DualScreenBridge
             }
         }
 
+        // ---- 0.15.2: pieces of the field that spoil the picture (cloudhaacker's screenshots), off while the picture shows ----
+        // 1. Flat ground slabs (the game's filler) that stick out over the sea past the painted coast: the picture under them has
+        //    the same ground without the corner.
+        // 2. Moving-texture pieces standing alone where the game has no ground loaded (a black and white strip by a cliff).
+        private static Color32[] land;
+        private static int landW, landH, strayLogs;
+        private static float landX, landZ, landCell = 4f;
+        private static bool straysOff;
+        private static readonly List<Renderer> strays = new List<Renderer>();
+
+        // Part of a footprint that is open sea in the picture, 0..1.
+        private static float SeaPart(Bounds b)
+        {
+            int n = 0, sea = 0;
+            for (float z = b.min.z + 2f; z < b.max.z; z += landCell)
+                for (float x = b.min.x + 2f; x < b.max.x; x += landCell)
+                {
+                    int i = Mathf.FloorToInt((landX - x) / landCell), j = Mathf.FloorToInt((z - landZ) / landCell);
+                    if (i < 0 || j < 0 || i >= landW || j >= landH) continue;
+                    n++;
+                    if (land[(landH - 1 - j) * landW + i].r < 60) sea++;
+                }
+            return n > 0 ? sea / (float)n : 0f;
+        }
+
+        private static void Strays(bool off)
+        {
+            if (off == straysOff) return;
+            straysOff = off;
+            if (!off)
+            {
+                foreach (Renderer r in strays) if (r != null) r.enabled = true;
+                strays.Clear();
+                return;
+            }
+            if (land == null) return;
+            var ground = new List<Bounds>();
+            var pieces = new List<Renderer>();
+            foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
+            {
+                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy || r is SkinnedMeshRenderer || r is ParticleSystemRenderer) continue;
+                if (r.gameObject.layer == 5 || r.gameObject.layer >= 30 || r.name.StartsWith("MapHaacks") || r.name.StartsWith("_UIDrawCall")) continue;
+                Transform p = r.transform.parent;
+                if (p != null && p.name.StartsWith("world")) continue;       // mountains and sea
+                Bounds b = r.bounds;
+                if (b.size.x > 600f || b.size.z > 600f) continue;            // sky
+                pieces.Add(r);
+                if (r.name.EndsWith("_01-m1") && b.size.x > 50f && b.size.z > 50f) ground.Add(b);
+            }
+            bool log = strayLogs < 3;
+            if (log) strayLogs++;
+            int slabs = 0, lone = 0, listed = 0;
+            foreach (Renderer r in pieces)
+            {
+                Bounds b = r.bounds;
+                if (b.size.x > 20f && b.size.z > 20f && b.min.y > height - 3f && b.max.y < height + 3f)
+                {
+                    float part = SeaPart(b);
+                    if (part > 0.01f)
+                    {
+                        bool flat = b.size.y < 1f;
+                        if (log) MelonLogger.Msg("field fill: ground over the sea" + (flat ? " (off): " : " (kept, not flat): ") + Describe(r) + string.Format(CultureInfo.InvariantCulture, ", {0:0}% sea", part * 100f));
+                        if (flat) { r.enabled = false; strays.Add(r); slabs++; continue; }
+                    }
+                }
+                bool inside = false;
+                foreach (Bounds g in ground)
+                    if (b.center.x > g.min.x - 5f && b.center.x < g.max.x + 5f && b.center.z > g.min.z - 5f && b.center.z < g.max.z + 5f) { inside = true; break; }
+                if (inside || ground.Count == 0) continue;
+                bool moving = false;
+                foreach (Material m in r.sharedMaterials) if (m != null && m.shader != null && m.shader.name.StartsWith("Anim")) moving = true;
+                if (log && listed++ < 60) MelonLogger.Msg("field fill: where no ground is loaded" + (moving ? " (off): " : ": ") + Describe(r));
+                if (moving) { r.enabled = false; strays.Add(r); lone++; }
+            }
+            if (log) MelonLogger.Msg("field fill: " + ground.Count + " ground blocks loaded; switched off " + slabs + " slabs over the sea and " + lone + " lone moving pieces");
+        }
+
+        private static string Describe(Renderer r)
+        {
+            Bounds b = r.bounds;
+            string mats = "";
+            foreach (Material m in r.sharedMaterials) if (m != null) mats += " [" + m.name + "|" + (m.shader != null ? m.shader.name : "") + "|" + (m.mainTexture != null ? m.mainTexture.name : "no picture") + "]";
+            return string.Format(CultureInfo.InvariantCulture, "{0}/{1} at {2:0},{3:0} size {4:0}x{5:0} height {6:0.0}..{7:0.0}{8}", r.transform.parent != null ? r.transform.parent.name : "", r.name, b.center.x, b.center.z, b.size.x, b.size.z, b.min.y, b.max.y, mats);
+        }
+
         private static void Read()
         {
             read = true;
@@ -99,6 +186,16 @@ namespace DualScreenBridge
                 string[] p = line.Trim().Split(' ');
                 if (p[0] == "height" && p.Length > 1) height = float.Parse(p[1], c);
                 else if (p[0] == "border" && p.Length > 2) { border = float.Parse(p[1], c); size = float.Parse(p[2], c); }
+                else if (p[0] == "land" && p.Length > 4 && File.Exists(Path.Combine(dir, p[1])))
+                {
+                    var t = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                    if (ImageConversion.LoadImage(t, File.ReadAllBytes(Path.Combine(dir, p[1])), false))
+                    {
+                        landW = t.width; landH = t.height; land = t.GetPixels32();
+                        landX = float.Parse(p[2], c); landZ = float.Parse(p[3], c); landCell = float.Parse(p[4], c);
+                    }
+                    UnityEngine.Object.Destroy(t);
+                }
                 else if ((p[0] == "under" || p[0] == "patch") && p.Length > 5)
                 {
                     var t = new Tile { File = Path.Combine(dir, p[1]), X0 = float.Parse(p[2], c), Z0 = float.Parse(p[3], c), X1 = float.Parse(p[4], c), Z1 = float.Parse(p[5], c), Under = p[0] == "under" };
