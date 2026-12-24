@@ -5,7 +5,15 @@
 
 Read this first when picking the project up in a new session.
 
-## Current state (2026-11-19; read this block first)
+## START HERE (2026-12-24): player-made field picture
+
+Newest work first. Read this block and the last section of this file ("MapCamera 0.7.1 result; next: the fill in C#"); go to older sections only when needed.
+- Versions: Map Haacks 0.15.4 (tested, fine), MapCamera 0.7.2 (built, untested: beach fix only).
+- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. The photo half works (5.7 s for the continent). Next is the fill half, in C#, inside Map Haacks.
+- Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
+- He isn't a coder: he tests in game and sends the log. Test zips use the ModHaacks layout (`ModHaacks/Map Haacks/MapHaacks.dll`, `ModHaacks/Map Haacks Camera/MapCamera.dll`), or Mod Haacks' loader puts its old copy back. Check the version line in the log first.
+
+## Older state (2026-11-19; read this block first)
 - Repo `cloudhaacker/DroidDeck-DualScreen`, branch `dual-screen-map`, now DroidDeck 0.7.1 merged with all fork features (see the 0.7.1 merge section at the end). `main` is plain upstream (GitHub's Sync fork only updates `main`); never install its APK.
 - App builds: CI "Build APK" (`gh workflow run "Build APK" --ref dual-screen-map`) is the only compile check; the APK is the `droiddeck-apk` artifact (about 188 MB, carries its own add-on packs). Package `com.droiddeck.dualscreen`, repo test key, so it installs beside official DroidDeck. The red sign/packs/publish jobs need upstream secrets and always fail in the fork; only "Compile APK and Android tests" matters.
 - Mod: latest DLL v0.7.6 (Phase 1: mod draws the chest icons, star at the arrow's scale, app lists the town art it keeps), needs the new APK and viewer, built, untested. v0.7.5 with the chest-icon APK 257be4f tested 2026-11-29 on the Thor and Windows: both fine. v0.7.4 tested 2026-11-29 on Windows: art shows in the viewer, chests show and turn grey; still a jump to the map centre entering Kalderasha's house and the well (same map number). v0.7.3 (sharp town art) tested 2026-11-29 on the Thor: sharp; the Windows viewer showed no town art (art name had '/' in it). v0.7.2 (live towns and dungeons) tested 2026-11-29: hero spot matches the game's own marker to a pixel in Farebury, buildings and Waterfall Cave levels 1-2; art too blurry (fixed in 0.7.3); entering a building briefly shows the map centre with a north arrow before the star; star too small; MR chest markers not shown. v0.7.1 (place dots) tested 2026-11-29 on the Thor and Windows: dots right, no flicker; could not zoom out past about a continent (fixed in the 0.7.2 APK/viewer). v0.7.0 (live field map v1) tested 2026-11-29 on the Thor and the Windows viewer: works. v0.6.58 (live pos probe) tested 2026-11-28: works. v0.6.57: live map probe off. v0.6.56 tested 2026-11-28: probe worked; world map flash still there. v0.6.55 tested 2026-11-28: world map icons correct in town (brief flash of all icons when the copy opens); probe found no picture. v0.6.53 did not hide anything in town (filter inverted). v0.6.52 confirmed 2026-11-28: the World view knows where the hero is from the start and follows death warps and teleports. v0.6.51's field-memory approach is replaced by v0.6.53. v0.6.50 confirmed: full scrollable area map in the field, zoom kept, follows the hero. Earlier releases (town/area/world maps, Icons button, idle screens, boot credit, auto-open, per-game bottom screen) all tested and working.
@@ -1333,3 +1341,19 @@ cloudhaacker on the first fill: "the initial picture isn't terrible"; wants (1) 
 - 0.7.1 also: photographs every square of the grid (12 x 9 = 108), each only when the blocks round it are up; asks for as many blocks ahead as the game keeps (slots - 10), nearest first; two renders per square (black, white) for true see-through; far plane just above the sea, so no pink rim and no cliffs under water. All survey land except about 700 pixels lies inside the grid.
 - Still open for players: with Masterpiece Reborn's view distance at its lowest the near list is 26 long and is left alone, so the run could not ask for anything. Needs another way in, or raising the setting for the run.
 - 0.15.4 MatchLight ran in the same session at night: red x0.81, green x0.81, blue x0.93, 9658 of 10000 spots. No screenshot yet.
+
+## MapCamera 0.7.1 result; next: the fill in C# (2026-12-24)
+
+- 0.7.1 (cloudhaacker, log 12:46): 108 of 108 squares in 5.7 s, nothing failed or stayed off, photo 18 ms on average, frames 15 ms on average, worst 54 ms. Against the survey stitch: 99.07% of its land is there, average colour difference 7.5 of 255, no visible seams. East, castle top, cracks and pink rim all fixed.
+- The gap: the southeast beach (squares h_25, i_24, i_25; about two thirds of what is missing). It lies at sea level and the far plane just above the sea cut it off. The rest is small bits (swaying trees, coast).
+- 0.7.2 (built, untested): far plane back down; a third render with the sea shown marks where the sea lies over the picture (the survey's method). Also removes the dark see-through rim along the coast. Expect about 9 ms more per photo.
+- 0.15.4 MatchLight: he says the squares round Farebury look better; treat as fixed unless he reports otherwise.
+
+Next, in Map Haacks (not MapCamera, players don't have that):
+1. Move BlockTest's loading and photos into Map Haacks. Make the picture once, save it under UserData (first time on the field, or from an options row), and reuse it. Remake it if the game version changes.
+2. Port tools/mapart/fill.py. His marks are in the repo: tools/mapart/marks/field_marks.png (2048x1557, four flat colours, his own paint, no game art). They are drawn on the 8192x6226 survey stitch: left x = 272, top z = -2176, 2.4094118 px per unit. The block picture: left x = -100, top z = -1900, 2.4 px per unit. Convert through world coordinates.
+3. fill.py also reads the game's painted map for tree places and relief. That picture is game art: don't ship it. Either take it from the running game, or ship only a tree mask or list of points made from it.
+4. OpenCV steps that need C# versions: HSV, Laplacian and blur masks, connected components, Hann-window patches, pinhole closing (inpaint). Do it off the main thread and compare the result with fill.py on the same picture.
+5. Feed FieldFill from the made picture instead of the fieldfill folder: under tiles, patch tiles, the still-sea cover (from the marks painted water), and land.png for MatchLight.
+6. Open: with Masterpiece Reborn's view distance on its lowest setting the near list is 26 long and is left alone, so no blocks can be asked for. Raise the setting for the run, or find another way in.
+7. Other continents: the block table has them, but they need the hero to be there, and marks of their own.

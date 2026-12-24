@@ -25,7 +25,9 @@ namespace MapCamera
     //   (FieldMapAutoOnOffFlag) is held off while the test runs and put back after.
     // - Ground reaches a little past its own block, so a square is photographed only when the blocks round it are up too.
     // - Every square of the grid is photographed, also those with no block of their own (mountains, coast from next door).
-    // - Two renders, on black and on white, give true see-through edges; nothing below sea level is drawn.
+    // - Two renders, on black and on white, give true see-through edges.
+    // 0.7.2: a third render with the sea shown tells where the sea lies over the picture; those spots are left empty. (0.7.1
+    // stopped the camera just above sea level, which also cut off the beach in the southeast, which lies right at that height.)
     //
     // The log gives the numbers that decide whether players can have this: seconds in all, per square, and the worst frame.
     public partial class MapCameraMod
@@ -240,7 +242,7 @@ namespace MapCamera
             cam.useOcclusionCulling = false;
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.nearClipPlane = 1f;
-            cam.farClipPlane = 999.9f;           // from 1000 up: stops just above the sea (0), so cliffs show no more than above water
+            cam.farClipPlane = 2000f;
             go.transform.rotation = Quaternion.Euler(90f, 180f, 0f);        // like the game's maps: -Z up, -X right
             go.transform.position = new Vector3(2800f - 200f * x, 1000f, 200f * z - 2000f);
             var hidden = new List<Renderer>();
@@ -249,26 +251,29 @@ namespace MapCamera
             RenderTexture previous = RenderTexture.active;
             RenderTexture rt = RenderTexture.GetTemporary(px, px, 24, RenderTextureFormat.ARGB32);
             var read = new Texture2D(px, px, TextureFormat.RGBA32, false);
-            byte[] black = null, white = null;
+            byte[] black = null, white = null, withSea = null;
+            var sea = new List<Renderer>();
             try
             {
                 foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
                 {
                     if (!r.enabled) continue;
                     string n = r.name.ToLowerInvariant();
-                    if (n.StartsWith("back") || n.Contains("farthest") || n.Contains("sky") || n.StartsWith("maphaacks") || IsSea(r)) { r.enabled = false; hidden.Add(r); }
+                    if (n.StartsWith("back") || n.Contains("farthest") || n.Contains("sky") || n.StartsWith("maphaacks") || IsSea(r)) { r.enabled = false; hidden.Add(r); if (IsSea(r)) sea.Add(r); }
                 }
                 HideCharacters(hidden);
                 foreach (Projector p in UnityEngine.Object.FindObjectsOfType<Projector>()) if (p.enabled) { p.enabled = false; shadows.Add(p); }
                 RenderSettings.fog = false;
                 cam.targetTexture = rt;
-                for (int pass = 0; pass < 2; pass++)
+                for (int pass = 0; pass < 3; pass++)
                 {
-                    cam.backgroundColor = pass == 0 ? Color.black : Color.white;
+                    if (pass == 2) foreach (Renderer r in sea) r.enabled = true;
+                    cam.backgroundColor = pass == 1 ? Color.white : Color.black;
                     cam.Render();
                     RenderTexture.active = rt;
                     read.ReadPixels(new Rect(0, 0, px, px), 0, 0);
-                    if (pass == 0) black = read.GetRawTextureData(); else white = read.GetRawTextureData();
+                    byte[] shot = read.GetRawTextureData();
+                    if (pass == 0) black = shot; else if (pass == 1) white = shot; else withSea = shot;
                 }
                 long line = (long)blockCols * BlockPx * 4;
                 long at0 = (long)(z - blockMinZ) * BlockPx * line + (long)(x - blockMinX) * BlockPx * 4;
@@ -283,6 +288,8 @@ namespace MapCamera
                             for (int sx = 0; sx < Over; sx++)
                             {
                                 int i = src - sy * px * 4 + (col * Over + sx) * 4;
+                                // The sea changes only the spots it lies over; everything else comes out the same twice.
+                                if (Math.Abs(withSea[i] - black[i]) + Math.Abs(withSea[i + 1] - black[i + 1]) + Math.Abs(withSea[i + 2] - black[i + 2]) > 6) continue;
                                 // What the white background adds is how much of it shows through.
                                 int through = (white[i] - black[i] + white[i + 1] - black[i + 1] + white[i + 2] - black[i + 2]) / 3;
                                 if (through < 0) through = 0;
