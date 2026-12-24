@@ -446,7 +446,7 @@ namespace DualScreenBridge
                 SeaPic = seaPic, SeaSize = Px, Bed = under, Log = Log
             };
             map = null; mapNext = 0; seaPic = null;
-            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.16.1";
+            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.16.2";
             paint = p; painted = null;
             step = Step.Painting;
             new Thread(delegate ()

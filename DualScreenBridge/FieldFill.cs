@@ -30,6 +30,8 @@ namespace DualScreenBridge
         private static float height = 20f, underY = 1f, bedY = -4.5f, extra, border = 8f, size = 512f;
         private static GameObject root, under, patch, cover, bed;
         private static Material mat, bedMat;
+        private static int seaOrder;
+        private static bool seaLogged;
 
         // From TownOnField.Tick, every frame. seen = the flight's camera while it runs.
         public static void Tick(bool want, Camera seen)
@@ -86,7 +88,7 @@ namespace DualScreenBridge
         {
             light = Color.white;
             if (land == null || seen == null) return;
-            const int N = 100;
+            const int N = 100, Fine = 4;                       // 0.16.2: 1 unit a pixel, about what the screen shows, then averaged
             float half = N * landCell / 2f;                    // 400 units across
             Vector3 mid = GameApi.HeroTransform() != null ? GameApi.HeroTransform().position : seen.transform.position;
             int i0 = Mathf.RoundToInt((landX - mid.x) / landCell) - N / 2, j0 = Mathf.RoundToInt((mid.z - landZ) / landCell) - N / 2;
@@ -108,7 +110,7 @@ namespace DualScreenBridge
                     if (sea || r is SkinnedMeshRenderer || r is ParticleSystemRenderer || n.StartsWith("maphaacks") || n.StartsWith("back") || n.Contains("farthest") || n.Contains("sky")) { r.enabled = false; off.Add(r); }
                 }
                 RenderSettings.fog = false;
-                rt = RenderTexture.GetTemporary(N, N, 24, RenderTextureFormat.ARGB32);
+                rt = RenderTexture.GetTemporary(N * Fine, N * Fine, 24, RenderTextureFormat.ARGB32);
                 go = new GameObject("MapHaacksLight");
                 Camera cam = go.AddComponent<Camera>();
                 cam.CopyFrom(seen);
@@ -130,8 +132,8 @@ namespace DualScreenBridge
                 cam.Render();
                 cam.targetTexture = null;
                 RenderTexture.active = rt;
-                read = new Texture2D(N, N, TextureFormat.RGBA32, false);
-                read.ReadPixels(new Rect(0, 0, N, N), 0, 0);
+                read = new Texture2D(N * Fine, N * Fine, TextureFormat.RGBA32, false);
+                read.ReadPixels(new Rect(0, 0, N * Fine, N * Fine), 0, 0);
                 Color32[] now = read.GetPixels32();
                 double lr = 0, lg = 0, lb = 0, pr = 0, pg = 0, pb = 0;
                 int used = 0;
@@ -140,9 +142,18 @@ namespace DualScreenBridge
                     {
                         int x = i0 + i, y = j0 + j;
                         if (x < 0 || y < 0 || x >= landW || y >= landH) continue;
-                        Color32 pic = land[(landH - 1 - y) * landW + x], live = now[(N - 1 - j) * N + i];
-                        if (pic.a < 250 || (live.r == 255 && live.g == 0 && live.b == 255)) continue;
-                        lr += live.r; lg += live.g; lb += live.b; pr += pic.r; pg += pic.g; pb += pic.b; used++;
+                        Color32 pic = land[(landH - 1 - y) * landW + x];
+                        if (pic.a < 250) continue;
+                        double r = 0, g = 0, b = 0;
+                        bool empty = false;
+                        for (int k = 0; k < Fine * Fine && !empty; k++)
+                        {
+                            Color32 live = now[((N - 1 - j) * Fine + k / Fine) * N * Fine + i * Fine + k % Fine];
+                            empty = live.r == 255 && live.g == 0 && live.b == 255;
+                            r += live.r; g += live.g; b += live.b;
+                        }
+                        if (empty) continue;
+                        lr += r / (Fine * Fine); lg += g / (Fine * Fine); lb += b / (Fine * Fine); pr += pic.r; pg += pic.g; pb += pic.b; used++;
                     }
                 if (used >= 300 && pr > 0 && pg > 0 && pb > 0)
                     light = new Color(Mathf.Clamp((float)(lr / pr), 0.1f, 1.3f), Mathf.Clamp((float)(lg / pg), 0.1f, 1.3f), Mathf.Clamp((float)(lb / pb), 0.1f, 1.3f));
@@ -172,10 +183,16 @@ namespace DualScreenBridge
                 int queue = int.MaxValue;
                 string shaders = "";
                 foreach (Material m in r.sharedMaterials) if (m != null) { queue = Mathf.Min(queue, m.renderQueue); shaders += " " + (m.shader != null ? m.shader.name : "?"); }
-                if (queue < int.MaxValue && bedMat.renderQueue != queue - 1)
+                if (queue < int.MaxValue) bedMat.renderQueue = queue - 1;
+                if (seaOrder != r.sortingOrder)
                 {
-                    bedMat.renderQueue = queue - 1;
-                    MelonLogger.Msg("field fill: seabed drawn at queue " + (queue - 1) + ", just before the sea (" + shaders.Trim() + ")");
+                    seaOrder = r.sortingOrder;
+                    foreach (Renderer b in bed.GetComponentsInChildren<Renderer>(true)) b.sortingOrder = seaOrder - 1;
+                }
+                if (!seaLogged)
+                {
+                    seaLogged = true;
+                    MelonLogger.Msg("field fill: seabed drawn before the sea: sea at queue " + queue + ", order " + seaOrder + " (" + shaders.Trim() + ")");
                 }
                 bedY = r.bounds.min.y - 4.5f;
                 float y = Mathf.Min(r.bounds.max.y + 0.8f, height - 0.5f);
@@ -426,7 +443,9 @@ namespace DualScreenBridge
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var r = go.AddComponent<MeshRenderer>();
             r.sharedMaterial = t.Bed ? bedMat : mat;
-            r.sortingOrder = t.Under ? 0 : t.Cover ? 2 : 1;   // patches after the land picture
+            // Patches after the land picture. The seabed before everything: a sorting order counts before the queue, and with a higher
+            // one than the sea's it was drawn over the water (0.16.1).
+            r.sortingOrder = t.Bed ? seaOrder - 1 : t.Under ? 0 : t.Cover ? 2 : 1;
             var block = new MaterialPropertyBlock();
             block.SetTexture("_MainTex", tex);
             r.SetPropertyBlock(block);

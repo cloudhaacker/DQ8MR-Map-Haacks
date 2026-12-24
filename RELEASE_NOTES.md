@@ -2,6 +2,11 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.16.2 (test build)
+
+- The sand at the beaches now lies under the water, not on top of it. The field picture doesn't have to be made again.
+- The land near the hero and the rest of the field match more closely in brightness.
+
 ## 0.16.1 (test build)
 
 - The field picture now has the shallow water at beaches: sand that goes on under the sea. Make the field picture again on the options page to get it.
