@@ -20,16 +20,16 @@ namespace DualScreenBridge
 {
     internal static class FieldFill
     {
-        private struct Tile { public string File; public float X0, Z0, X1, Z1; public bool Under, Cover; }
+        private struct Tile { public string File; public float X0, Z0, X1, Z1; public bool Under, Cover, Bed; }
         private static readonly List<Tile> tiles = new List<Tile>();
         private static readonly List<Texture2D> textures = new List<Texture2D>();
         private static bool read, failed, hiddenByKey, queueSet;
         private static int next;
         private static Camera testCam;
         private static float testNear;
-        private static float height = 20f, underY = 1f, extra, border = 8f, size = 512f;
-        private static GameObject root, under, patch, cover;
-        private static Material mat;
+        private static float height = 20f, underY = 1f, bedY = -4.5f, extra, border = 8f, size = 512f;
+        private static GameObject root, under, patch, cover, bed;
+        private static Material mat, bedMat;
 
         // From TownOnField.Tick, every frame. seen = the flight's camera while it runs.
         public static void Tick(bool want, Camera seen)
@@ -54,7 +54,9 @@ namespace DualScreenBridge
                         if (testCam != seen) { testCam = seen; testNear = seen.nearClipPlane; }   // the test's own value, for the way down
                         seen.nearClipPlane = Near(testNear, up);
                     }
-                    mat.color = new Color(light.r, light.g, light.b, a);
+                    mat.color = bedMat.color = new Color(light.r, light.g, light.b, a);
+                    FogLift.On(seen, a);
+                    bed.transform.position = new Vector3(0f, bedY, 0f);
                     under.transform.position = new Vector3(0f, underY, 0f);
                     cover.transform.position = new Vector3(0f, height + 0.8f, 0f);
                     patch.transform.position = new Vector3(0f, height + extra + 0.5f, 0f);
@@ -165,6 +167,17 @@ namespace DualScreenBridge
             {
                 Transform p = r.transform.parent;
                 if (p == null || !p.name.StartsWith("world") || !r.name.ToLowerInvariant().StartsWith("sea")) continue;
+                // 0.16.1: the seabed (cloudhaacker: the beach goes on under the water) lies below the sea and is drawn just before it,
+                // so the game's own see-through sea blends over it.
+                int queue = int.MaxValue;
+                string shaders = "";
+                foreach (Material m in r.sharedMaterials) if (m != null) { queue = Mathf.Min(queue, m.renderQueue); shaders += " " + (m.shader != null ? m.shader.name : "?"); }
+                if (queue < int.MaxValue && bedMat.renderQueue != queue - 1)
+                {
+                    bedMat.renderQueue = queue - 1;
+                    MelonLogger.Msg("field fill: seabed drawn at queue " + (queue - 1) + ", just before the sea (" + shaders.Trim() + ")");
+                }
+                bedY = r.bounds.min.y - 4.5f;
                 float y = Mathf.Min(r.bounds.max.y + 0.8f, height - 0.5f);
                 if (Mathf.Abs(y - underY) > 0.01f)
                     MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "field fill: sea at height {0:0.0}..{1:0.0}, land picture at {2:0.0}, patches at {3:0.0}", r.bounds.min.y, r.bounds.max.y, y, height + extra + 0.5f));
@@ -325,7 +338,7 @@ namespace DualScreenBridge
         {
             Strays(false);
             if (root != null) UnityEngine.Object.Destroy(root);
-            root = under = patch = cover = null;
+            root = under = patch = cover = bed = null;
             foreach (Mesh m in meshes) if (m != null) UnityEngine.Object.Destroy(m);
             foreach (Texture2D t in textures) if (t != null) UnityEngine.Object.Destroy(t);
             meshes.Clear(); textures.Clear(); tiles.Clear();
@@ -356,9 +369,9 @@ namespace DualScreenBridge
                     }
                     UnityEngine.Object.Destroy(t);
                 }
-                else if ((p[0] == "under" || p[0] == "patch" || p[0] == "cover") && p.Length > 5)
+                else if ((p[0] == "under" || p[0] == "patch" || p[0] == "cover" || p[0] == "bed") && p.Length > 5)
                 {
-                    var t = new Tile { File = Path.Combine(dir, p[1]), X0 = float.Parse(p[2], c), Z0 = float.Parse(p[3], c), X1 = float.Parse(p[4], c), Z1 = float.Parse(p[5], c), Under = p[0] == "under", Cover = p[0] == "cover" };
+                    var t = new Tile { File = Path.Combine(dir, p[1]), X0 = float.Parse(p[2], c), Z0 = float.Parse(p[3], c), X1 = float.Parse(p[4], c), Z1 = float.Parse(p[5], c), Under = p[0] == "under", Cover = p[0] == "cover", Bed = p[0] == "bed" };
                     if (File.Exists(t.File)) tiles.Add(t);
                 }
             }
@@ -372,6 +385,7 @@ namespace DualScreenBridge
                 Shader sh = Shader.Find("Sprites/Default") ?? Shader.Find("Unlit/Transparent");
                 if (sh == null) { failed = true; MelonLogger.Msg("field fill: no shader to draw with"); return; }
                 mat = new Material(sh) { hideFlags = HideFlags.HideAndDontSave };
+                bedMat = new Material(sh) { hideFlags = HideFlags.HideAndDontSave };
                 MelonLogger.Msg("field fill: drawn with " + sh.name);
             }
             if (root == null)
@@ -386,6 +400,8 @@ namespace DualScreenBridge
                 cover = new GameObject("MapHaacksFillCover");
                 cover.transform.SetParent(root.transform, false);
                 cover.SetActive(false);
+                bed = new GameObject("MapHaacksFillBed");
+                bed.transform.SetParent(root.transform, false);
             }
             Tile t = tiles[next++];
             // Loading into a DXT texture keeps it compressed: a quarter of the video memory.
@@ -406,10 +422,10 @@ namespace DualScreenBridge
             mesh.triangles = new[] { 0, 1, 2, 0, 2, 3 };
             mesh.RecalculateBounds();
             var go = new GameObject("MapHaacksFill" + next);
-            go.transform.SetParent((t.Under ? under : t.Cover ? cover : patch).transform, false);
+            go.transform.SetParent((t.Under ? under : t.Cover ? cover : t.Bed ? bed : patch).transform, false);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var r = go.AddComponent<MeshRenderer>();
-            r.sharedMaterial = mat;
+            r.sharedMaterial = t.Bed ? bedMat : mat;
             r.sortingOrder = t.Under ? 0 : t.Cover ? 2 : 1;   // patches after the land picture
             var block = new MaterialPropertyBlock();
             block.SetTexture("_MainTex", tex);
@@ -447,6 +463,47 @@ namespace DualScreenBridge
             if (move == 0f) return;
             extra += move;
             MelonLogger.Msg("field fill: height " + (height + extra).ToString("0.0", CultureInfo.InvariantCulture));
+        }
+    }
+
+    // 0.16.1: the game's distance fog darkens its loaded land the higher the camera is, but not our picture (cloudhaacker's "darker
+    // squares": 19% darker at 900 hero heights at night). As the picture fades in, the fog is moved away, for the flight's camera only.
+    internal class FogLift : MonoBehaviour
+    {
+        private static FogLift one;
+        private static int logs;
+        private float lift, start, end;
+        private bool fog, changed;
+        private int seen;
+
+        public static void On(Camera cam, float amount)
+        {
+            if (one == null || one.gameObject != cam.gameObject) one = cam.gameObject.GetComponent<FogLift>();
+            if (one == null) one = cam.gameObject.AddComponent<FogLift>();
+            one.lift = amount;
+            one.seen = Time.frameCount;
+        }
+
+        private void OnPreRender()
+        {
+            if (lift <= 0f || Time.frameCount - seen > 1 || !RenderSettings.fog) return;
+            fog = true; start = RenderSettings.fogStartDistance; end = RenderSettings.fogEndDistance;
+            changed = true;
+            if (lift > 0.98f)
+            {
+                if (logs++ < 2) MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "field fill: the game's fog ({0}, {1:0}..{2:0}, colour {3}) lifted for the flight, camera at {4:0}", RenderSettings.fogMode, start, end, RenderSettings.fogColor, transform.position.y));
+                RenderSettings.fog = false;
+                return;
+            }
+            RenderSettings.fogStartDistance = start / (1f - lift);
+            RenderSettings.fogEndDistance = end / (1f - lift);
+        }
+
+        private void OnPostRender()
+        {
+            if (!changed) return;
+            changed = false;
+            RenderSettings.fog = fog; RenderSettings.fogStartDistance = start; RenderSettings.fogEndDistance = end;
         }
     }
 }

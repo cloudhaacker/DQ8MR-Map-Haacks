@@ -43,7 +43,7 @@ namespace DualScreenBridge
         private static int at, minX, minZ, cols, rows, frames, shotFrame, failRow;
         private static float turn, worst;
         private static double shootMs;
-        private static byte[] canvas, seaPic;
+        private static byte[] canvas, bed, seaPic;        // bed: the ground without the sea over it, at half size
         private static readonly Stopwatch clock = new Stopwatch();
 
         // painting
@@ -189,6 +189,7 @@ namespace DualScreenBridge
             for (int z = 0; z < rows; z++)
                 for (int i = 0; i < cols; i++) squares.Add((minZ + z + 1) * 100 + minX + ((z & 1) == 0 ? i : cols - 1 - i));
             canvas = new byte[cols * Px * rows * Px * 4];
+            bed = new byte[cols * (Px / 2) * rows * (Px / 2) * 4];
             seaPic = null;
             at = frames = shotFrame = failRow = 0; worst = 0f; shootMs = 0;
             turn = Time.unscaledTime;
@@ -387,6 +388,24 @@ namespace DualScreenBridge
                     canvas[dst + 3] = (byte)(a / (Over * Over));
                 }
             }
+            // What lies there without the sea: near a beach the game's sea is see-through and the sand goes on under it.
+            const int Big = Over * 2;
+            for (int y = 0; y < Px / 2; y++)
+                for (int x = 0; x < Px / 2; x++)
+                {
+                    int r = 0, g = 0, b = 0, a = 0;
+                    for (int sy = 0; sy < Big; sy++)
+                        for (int sx = 0; sx < Big; sx++)
+                        {
+                            int i = ((px - 1 - y * Big - sy) * px + x * Big + sx) * 4;
+                            a += 255 - Math.Max(0, (white[i] - black[i] + white[i + 1] - black[i + 1] + white[i + 2] - black[i + 2]) / 3);
+                            r += black[i]; g += black[i + 1]; b += black[i + 2];
+                        }
+                    if (a < 64) continue;
+                    int d = ((row * (Px / 2) + y) * cols * (Px / 2) + col * (Px / 2) + x) * 4;
+                    bed[d] = (byte)Math.Min(255, r * 255 / a); bed[d + 1] = (byte)Math.Min(255, g * 255 / a); bed[d + 2] = (byte)Math.Min(255, b * 255 / a);
+                    bed[d + 3] = (byte)(a / (Big * Big));
+                }
             if (land > 0 || seaPic != null) return;
             // The first square that is nothing but sea is kept: a still picture of it covers the corner of land that sticks out.
             var s = new byte[Px * Px * 3];
@@ -409,8 +428,8 @@ namespace DualScreenBridge
             FieldBlocks.Want.Clear();
             FieldKeep.ReleaseClock();
             FieldKeep.NoFights = false;
-            byte[] photo = canvas;
-            canvas = null;
+            byte[] photo = canvas, under = bed;
+            canvas = bed = null;
             Log(string.Format(CultureInfo.InvariantCulture, "photos {0}: {1} of {2} squares in {3:0.0} s, {4:0} ms each, worst frame {5:0} ms, {6} blocks left out, sea sample {7}",
                 problem ?? "done", at, squares.Count, clock.Elapsed.TotalSeconds, at > 0 ? shootMs / at : 0, worst * 1000f, gone.Count, seaPic != null ? "kept" : "missing"));
             if (problem != null)
@@ -424,10 +443,10 @@ namespace DualScreenBridge
                 Photo = photo, W = cols * Px, H = rows * Px, Left = 2900.0 - 200 * minX, Top = 200.0 * minZ - 2100, Ppu = Px / (double)Size,
                 // GUIMapWorld's own rule: 800 units a tile, x from 2900 to the left, z from -2100 down; ours starts at tile a3.
                 Map = map, MapW = MapCols * MapTile, MapH = MapRows * MapTile, MapPpu = MapTile / 800.0, MapLeft = 2900 * MapTile / 800.0 - 3 * MapTile, MapTop = 2100 * MapTile / 800.0,
-                SeaPic = seaPic, SeaSize = Px, Log = Log
+                SeaPic = seaPic, SeaSize = Px, Bed = under, Log = Log
             };
             map = null; mapNext = 0; seaPic = null;
-            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.16.0";
+            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.16.1";
             paint = p; painted = null;
             step = Step.Painting;
             new Thread(delegate ()

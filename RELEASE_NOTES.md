@@ -2,6 +2,11 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.16.1 (test build)
+
+- The field picture now has the shallow water at beaches: sand that goes on under the sea. Make the field picture again on the options page to get it.
+- Land near the hero no longer looks darker than the rest of the field from high up.
+
 ## 0.16.0 (test build)
 
 - **Field picture** on the options page: your own game photographs its whole land and fills in the bare spots, so the fly-away on the field shows the full land. It takes under a minute, is made once and is kept on your computer. Nothing from the game is in the download. First continent only for now.

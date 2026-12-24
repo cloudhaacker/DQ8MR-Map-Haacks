@@ -31,6 +31,8 @@ namespace DualScreenBridge
         // A square photo of open sea (RGB), or null.
         public byte[] SeaPic;
         public int SeaSize;
+        // The ground as it is without the sea over it, RGBA at half the photo's size, or null.
+        public byte[] Bed;
         // The marks and where they lie.
         public byte[] Marks;
         public int MarksW, MarksH;
@@ -92,6 +94,7 @@ namespace DualScreenBridge
             int closed = Pinholes();
             Percent = 60;
             Cover();
+            TrimBed();
             double fillSeconds = clock.Elapsed.TotalSeconds;
             int tiles = Write(dir, note);
             Percent = 100;
@@ -484,6 +487,29 @@ namespace DualScreenBridge
                 }
         }
 
+        // The seabed is only needed where the sea is, and a little way under the shore so no gap shows.
+        private void TrimBed()
+        {
+            if (Bed == null) return;
+            const int Reach = 8;
+            int w = W / 2, h = H / 2, n = 0;
+            var near = new byte[w * h];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int i = (y * 2 * W + x * 2) * 4 + 3;
+                    if (Photo[i] < 250 || Photo[i + 4] < 250 || Photo[i + W * 4] < 250 || Photo[i + W * 4 + 4] < 250) near[y * w + x] = 1;
+                }
+            for (int y = 0; y < h; y++) Spread(near, y * w, 1, w, Reach, 1, 2);
+            for (int x = 0; x < w; x++) Spread(near, x, w, h, Reach, 2, 4);
+            for (int p = 0; p < near.Length; p++)
+            {
+                if ((near[p] & 4) == 0) Bed[p * 4 + 3] = 0;
+                else if (Bed[p * 4 + 3] > 0 && near[p] == 7) n++;
+            }
+            Log("seabed: " + n + " spots under the sea");
+        }
+
         // ---- files ----
 
         private int Write(string dir, string note)
@@ -493,19 +519,23 @@ namespace DualScreenBridge
             var list = new StringBuilder();
             list.Append("# Map Haacks field picture, made by your own game (" + note + "): file, world x and z of left/top and right/bottom edge\r\n");
             list.Append("height 20\r\nborder " + Pad + " " + Tile + "\r\n");
-            int step = Tile - 2 * Pad, n = 0, all = 3 * ((H + step - 1) / step) * ((W + step - 1) / step), done = 0;
+            int step = Tile - 2 * Pad, n = 0, all = 4 * ((H + step - 1) / step) * ((W + step - 1) / step), done = 0;
             var t = new byte[Tile * Tile * 4];
-            for (int layer = 0; layer < 3; layer++)
-                for (int y = 0; y < H; y += step)
-                    for (int x = 0; x < W; x += step)
+            string[] kinds = { "under", "patch", "cover", "bed" };
+            for (int layer = 0; layer < (Bed != null ? 4 : 3); layer++)
+            {
+                double ppu = layer == 3 ? Ppu / 2 : Ppu;
+                for (int y = 0; y < (layer == 3 ? H / 2 : H); y += step)
+                    for (int x = 0; x < (layer == 3 ? W / 2 : W); x += step)
                     {
                         Percent = 60 + 38 * done++ / all;
                         if (!Cut(layer, x - Pad, y - Pad, t)) continue;
-                        string name = (layer == 0 ? "under_" : layer == 1 ? "patch_" : "cover_") + x / step + "_" + y / step + ".png";
+                        string name = kinds[layer] + "_" + x / step + "_" + y / step + ".png";
                         WritePng(Path.Combine(dir, name), t, Tile, Tile);
-                        list.AppendFormat(inv, "{0} {1} {2:0.0000} {3:0.0000} {4:0.0000} {5:0.0000}\r\n", name.Substring(0, 5), name, Left - x / Ppu, Top + y / Ppu, Left - (x + step) / Ppu, Top + (y + step) / Ppu);
+                        list.AppendFormat(inv, "{0} {1} {2:0.0000} {3:0.0000} {4:0.0000} {5:0.0000}\r\n", kinds[layer], name, Left - x / ppu, Top + y / ppu, Left - (x + step) / ppu, Top + (y + step) / ppu);
                         n++;
                     }
+            }
             // Small and in colour, 4 units a pixel: where land is, and how bright the picture is there.
             int lw = (int)Math.Round(W / Ppu / 4), lh = (int)Math.Round(H / Ppu / 4);
             var land = new byte[lw * lh * 4];
@@ -533,16 +563,17 @@ namespace DualScreenBridge
         {
             Array.Clear(t, 0, t.Length);
             bool any = false;
+            int w = layer == 3 ? W / 2 : W, h = layer == 3 ? H / 2 : H;
             for (int y = 0; y < Tile; y++)
             {
                 int py = y0 + y;
-                if (py < 0 || py >= H) continue;
+                if (py < 0 || py >= h) continue;
                 for (int x = 0; x < Tile; x++)
                 {
                     int px = x0 + x, i, d = (y * Tile + x) * 4;
-                    if (px < 0 || px >= W) continue;
-                    byte[] from = Photo;
-                    if (layer == 0) i = (py * W + px) * 4;
+                    if (px < 0 || px >= w) continue;
+                    byte[] from = layer == 3 ? Bed : Photo;
+                    if (layer == 0 || layer == 3) i = (py * w + px) * 4;
                     else { from = (layer == 1 ? patches : cover).At(px, py, false, out i); if (from == null) continue; }
                     if (from[i + 3] == 0) continue;
                     t[d] = from[i]; t[d + 1] = from[i + 1]; t[d + 2] = from[i + 2]; t[d + 3] = from[i + 3];
