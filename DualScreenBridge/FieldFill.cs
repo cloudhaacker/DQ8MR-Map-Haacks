@@ -20,7 +20,7 @@ namespace DualScreenBridge
 {
     internal static class FieldFill
     {
-        private struct Tile { public string File; public float X0, Z0, X1, Z1; public bool Under; }
+        private struct Tile { public string File; public float X0, Z0, X1, Z1; public bool Under, Cover; }
         private static readonly List<Tile> tiles = new List<Tile>();
         private static readonly List<Texture2D> textures = new List<Texture2D>();
         private static bool read, failed, hiddenByKey, queueSet;
@@ -28,7 +28,7 @@ namespace DualScreenBridge
         private static Camera testCam;
         private static float testNear;
         private static float height = 20f, underY = 1f, extra, border = 8f, size = 512f;
-        private static GameObject root, under, patch;
+        private static GameObject root, under, patch, cover;
         private static Material mat;
 
         // From TownOnField.Tick, every frame. seen = the flight's camera while it runs.
@@ -56,6 +56,7 @@ namespace DualScreenBridge
                     }
                     mat.color = new Color(1f, 1f, 1f, a);
                     under.transform.position = new Vector3(0f, underY, 0f);
+                    cover.transform.position = new Vector3(0f, height + 0.8f, 0f);
                     patch.transform.position = new Vector3(0f, height + extra + 0.5f, 0f);
                     if (a <= 0f) show = false;
                     Strays(a > 0.6f);
@@ -90,14 +91,70 @@ namespace DualScreenBridge
         }
 
         // ---- 0.15.2: pieces of the field that spoil the picture (cloudhaacker's screenshots), off while the picture shows ----
-        // 1. Flat ground slabs (the game's filler) that stick out over the sea past the painted coast: the picture under them has
-        //    the same ground without the corner.
+        // 1. The game's flat filler ground that sticks out over the sea past the painted coast. It is part of a block's one big
+        //    ground model (hills and all), so those flat triangles are left out of a copy of the model shown meanwhile (0.15.3);
+        //    the picture below has the same ground without the corner. If the game keeps its models locked, a still picture of
+        //    the sea is laid over the marked corners instead.
         // 2. Moving-texture pieces standing alone where the game has no ground loaded (a black and white strip by a cliff).
         private static Color32[] land;
         private static int landW, landH, strayLogs;
         private static float landX, landZ, landCell = 4f;
         private static bool straysOff;
         private static readonly List<Renderer> strays = new List<Renderer>();
+        private struct Cut { public MeshFilter Filter; public Mesh Own, Copy; }
+        private static readonly List<Cut> cuts = new List<Cut>();
+
+        private static bool Sea(float x, float z)
+        {
+            int i = Mathf.FloorToInt((landX - x) / landCell), j = Mathf.FloorToInt((z - landZ) / landCell);
+            return i >= 0 && j >= 0 && i < landW && j < landH && land[(landH - 1 - j) * landW + i].r < 60;
+        }
+
+        // Leaves the flat filler triangles that reach over the sea out of a copy of the model. Returns how many (-1: model locked).
+        private static int CutSlab(Renderer r)
+        {
+            MeshFilter mf = r.GetComponent<MeshFilter>();
+            Mesh own = mf != null ? mf.sharedMesh : null;
+            if (own == null) return 0;
+            if (!own.isReadable) return -1;
+            Matrix4x4 m = r.transform.localToWorldMatrix;
+            Vector3[] v = own.vertices;
+            for (int i = 0; i < v.Length; i++) v[i] = m.MultiplyPoint3x4(v[i]);
+            int gone = 0;
+            var lists = new List<int[]>();
+            for (int s = 0; s < own.subMeshCount; s++)
+            {
+                if (own.GetTopology(s) != MeshTopology.Triangles) return 0;
+                int[] t = own.GetTriangles(s);
+                var keep = new List<int>(t.Length);
+                for (int k = 0; k + 2 < t.Length; k += 3)
+                {
+                    Vector3 a = v[t[k]], b = v[t[k + 1]], c = v[t[k + 2]];
+                    float lo = Mathf.Min(a.y, Mathf.Min(b.y, c.y)), hi = Mathf.Max(a.y, Mathf.Max(b.y, c.y));
+                    bool drop = false;
+                    if (hi - lo < 0.5f && Mathf.Abs(lo - height) < 2f)
+                    {
+                        float longest = Mathf.Max((a - b).magnitude, Mathf.Max((b - c).magnitude, (c - a).magnitude));
+                        int n = Mathf.Clamp(Mathf.CeilToInt(longest / landCell), 1, 80);
+                        for (int p = 0; p <= n && !drop; p++)
+                            for (int q = 0; q <= n - p && !drop; q++)
+                            {
+                                Vector3 at = a + (b - a) * (p / (float)n) + (c - a) * (q / (float)n);
+                                drop = Sea(at.x, at.z);
+                            }
+                    }
+                    if (drop) gone++;
+                    else { keep.Add(t[k]); keep.Add(t[k + 1]); keep.Add(t[k + 2]); }
+                }
+                lists.Add(keep.ToArray());
+            }
+            if (gone == 0) return 0;
+            Mesh copy = UnityEngine.Object.Instantiate(own);
+            for (int s = 0; s < lists.Count; s++) copy.SetTriangles(lists[s], s);
+            mf.sharedMesh = copy;
+            cuts.Add(new Cut { Filter = mf, Own = own, Copy = copy });
+            return gone;
+        }
 
         // Part of a footprint that is open sea in the picture, 0..1.
         private static float SeaPart(Bounds b)
@@ -122,6 +179,13 @@ namespace DualScreenBridge
             {
                 foreach (Renderer r in strays) if (r != null) r.enabled = true;
                 strays.Clear();
+                foreach (Cut c in cuts)
+                {
+                    if (c.Filter != null && c.Filter.sharedMesh == c.Copy) c.Filter.sharedMesh = c.Own;
+                    if (c.Copy != null) UnityEngine.Object.Destroy(c.Copy);
+                }
+                cuts.Clear();
+                if (cover != null) cover.SetActive(false);
                 return;
             }
             if (land == null) return;
@@ -136,23 +200,21 @@ namespace DualScreenBridge
                 Bounds b = r.bounds;
                 if (b.size.x > 600f || b.size.z > 600f) continue;            // sky
                 pieces.Add(r);
-                if (r.name.EndsWith("_01-m1") && b.size.x > 50f && b.size.z > 50f) ground.Add(b);
+                if ((r.name.EndsWith("_01-m1") || r.name.EndsWith("_ji")) && b.size.x > 50f && b.size.z > 50f) ground.Add(b);
             }
             bool log = strayLogs < 3;
             if (log) strayLogs++;
-            int slabs = 0, lone = 0, listed = 0;
+            int slabs = 0, lone = 0, listed = 0, locked = 0, looked = 0;
             foreach (Renderer r in pieces)
             {
                 Bounds b = r.bounds;
-                if (b.size.x > 20f && b.size.z > 20f && b.min.y > height - 3f && b.max.y < height + 3f)
+                if (b.size.x > 20f && b.size.z > 20f && b.min.y < height + 1f && b.max.y > height - 1f && SeaPart(b) > 0f)
                 {
-                    float part = SeaPart(b);
-                    if (part > 0.01f)
-                    {
-                        bool flat = b.size.y < 1f;
-                        if (log) MelonLogger.Msg("field fill: ground over the sea" + (flat ? " (off): " : " (kept, not flat): ") + Describe(r) + string.Format(CultureInfo.InvariantCulture, ", {0:0}% sea", part * 100f));
-                        if (flat) { r.enabled = false; strays.Add(r); slabs++; continue; }
-                    }
+                    looked++;
+                    int gone = CutSlab(r);
+                    if (gone < 0) locked++;
+                    if (gone > 0) slabs += gone;
+                    if (log && gone != 0) MelonLogger.Msg("field fill: ground over the sea, " + (gone < 0 ? "model locked: " : gone + " flat triangles left out: ") + Describe(r));
                 }
                 bool inside = false;
                 foreach (Bounds g in ground)
@@ -163,7 +225,8 @@ namespace DualScreenBridge
                 if (log && listed++ < 60) MelonLogger.Msg("field fill: where no ground is loaded" + (moving ? " (off): " : ": ") + Describe(r));
                 if (moving) { r.enabled = false; strays.Add(r); lone++; }
             }
-            if (log) MelonLogger.Msg("field fill: " + ground.Count + " ground blocks loaded; switched off " + slabs + " slabs over the sea and " + lone + " lone moving pieces");
+            if (locked > 0 && cover != null) cover.SetActive(true);
+            if (log) MelonLogger.Msg("field fill: " + ground.Count + " ground blocks loaded; looked at " + looked + " pieces by the sea, left out " + slabs + " flat triangles, " + locked + " models locked" + (locked > 0 ? " (still sea laid over the marked corners)" : "") + "; " + lone + " lone moving pieces off");
         }
 
         private static string Describe(Renderer r)
@@ -196,9 +259,9 @@ namespace DualScreenBridge
                     }
                     UnityEngine.Object.Destroy(t);
                 }
-                else if ((p[0] == "under" || p[0] == "patch") && p.Length > 5)
+                else if ((p[0] == "under" || p[0] == "patch" || p[0] == "cover") && p.Length > 5)
                 {
-                    var t = new Tile { File = Path.Combine(dir, p[1]), X0 = float.Parse(p[2], c), Z0 = float.Parse(p[3], c), X1 = float.Parse(p[4], c), Z1 = float.Parse(p[5], c), Under = p[0] == "under" };
+                    var t = new Tile { File = Path.Combine(dir, p[1]), X0 = float.Parse(p[2], c), Z0 = float.Parse(p[3], c), X1 = float.Parse(p[4], c), Z1 = float.Parse(p[5], c), Under = p[0] == "under", Cover = p[0] == "cover" };
                     if (File.Exists(t.File)) tiles.Add(t);
                 }
             }
@@ -223,6 +286,9 @@ namespace DualScreenBridge
                 under.transform.SetParent(root.transform, false);
                 patch = new GameObject("MapHaacksFillPatch");
                 patch.transform.SetParent(root.transform, false);
+                cover = new GameObject("MapHaacksFillCover");
+                cover.transform.SetParent(root.transform, false);
+                cover.SetActive(false);
             }
             Tile t = tiles[next++];
             // Loading into a DXT texture keeps it compressed: a quarter of the video memory.
@@ -242,11 +308,11 @@ namespace DualScreenBridge
             mesh.triangles = new[] { 0, 1, 2, 0, 2, 3 };
             mesh.RecalculateBounds();
             var go = new GameObject("MapHaacksFill" + next);
-            go.transform.SetParent((t.Under ? under : patch).transform, false);
+            go.transform.SetParent((t.Under ? under : t.Cover ? cover : patch).transform, false);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var r = go.AddComponent<MeshRenderer>();
             r.sharedMaterial = mat;
-            r.sortingOrder = t.Under ? 0 : 1;   // patches after the land picture
+            r.sortingOrder = t.Under ? 0 : t.Cover ? 2 : 1;   // patches after the land picture
             var block = new MaterialPropertyBlock();
             block.SetTexture("_MainTex", tex);
             r.SetPropertyBlock(block);

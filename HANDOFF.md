@@ -1303,3 +1303,11 @@ cloudhaacker on the first fill: "the initial picture isn't terrible"; wants (1) 
 - Speed: of the 19 minutes, 1989 stops x 0.5 s = 16.6 minutes were only waiting for the game to load land round the hero. The rest (~2.4 min) took three renders and three full-size PNGs per cell at 5 times the detail the map uses, sea cells included. Without the waits it should come to about a minute or less, done in small steps while playing.
 - To prove first (next build): load one field block by itself, away from the hero (dq_fieldmap loads map/f01 blocks of 200 units one by one; Unity's own LoadFromFileAsync exists), photograph it, unload it; log the time and any hitch. Then: how many blocks, port fill.py to C#, four times of day (light only?), Thor speed.
 - Until a player's pictures are ready the game's own painted map shows, as now.
+
+
+## 0.15.2 result; Map Haacks 0.15.3: the corner cut out of the block's model (2026-12-23, built, untested in game)
+
+- 0.15.2 / MapCamera 0.6.4 (cloudhaacker, log 22:34, screenshot): F5 is the right way up. The land corner over the sea still shows: 0 slabs found. The filler is not a separate flat piece; each block's ground is one model, hills included (<block>_01-m1, or <block>_01-m1/<block>_ji like f21_ji, 212x203, height -3..53). The black and white strip isn't in this screenshot and neither flight was from the old spot, so it is still open; "0 lone moving pieces" means the Anim* guess has matched nothing so far.
+- 0.15.3 CutSlab: for pieces by the sea, a copy of the model without the flat triangles (within 2 of height 20) that reach over open sea is shown while the picture shows; the game's own model is put back after. Needs readable meshes. If they are locked, a still picture of the sea ("cover" layer, height 20.8, from the marks painted water, fill_tiles.py --stitch --marks) covers the marked corners.
+- Log: "N flat triangles left out: <piece>" or "model locked: <piece>", and one summary line per flight (first 3).
+- Ground blocks now also recognised by "_ji".
