@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Map fill marker</title>
+<meta name="claude:search" content="A paint tool for marking spots on a stitched overhead game map that need filling in. Open a big map picture, paint over areas with colour-coded labels for grass, coast, water or rock, zoom and pan, undo, and save the marks as a PNG. Dark editor with a map canvas and a slim toolbar, like a simple image editor or mask painter.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#121619;--bar:#1b2126;--ink:#e9eef2;--dim:#93a1ac;--line:#2c353c;--acc:#ffd84a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Manrope,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+button,label.btn{font:inherit;color:var(--ink);background:#252d33;border:1px solid var(--line);border-radius:8px;min-height:40px;padding:0 12px;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+button:focus-visible,label.btn:focus-within,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button[aria-pressed=true]{border-color:var(--acc);background:#2f3a42}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{background:var(--bar);border-bottom:1px solid var(--line);padding:8px 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+header h1{font-size:17px;font-weight:800;margin:0 10px 0 0;white-space:nowrap}
+.grp{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding-right:10px;border-right:1px solid var(--line)}
+.grp:last-child{border-right:0}
+.sw{width:16px;height:16px;border-radius:4px;display:inline-block;border:1px solid #0006}
+input[type=range]{width:110px;accent-color:var(--acc)}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+.small{color:var(--dim);font-size:13px}
+</style>
+<header>
+  <h1>Map fill marker</h1>
+  <div class="grp">
+    <label class="btn">Open map<input id="openMap" type="file" accept="image/png,image/jpeg,image/webp"></label>
+    <label class="btn">Open marks<input id="openMarks" type="file" accept="image/png"></label>
+    <button id="save">Save marks</button>
+  </div>
+  <div class="grp" id="labels"></div>
+  <div class="grp">
+    <span class="small">Brush</span><input id="size" type="range" min="2" max="120" value="18"><span id="sizeV" class="small">18</span>
+    <span class="small">Marks</span><input id="alpha" type="range" min="0" max="100" value="55">
+  </div>
+  <div class="grp">
+    <button id="undo">Undo</button>
+    <button id="fit">Fit</button>
+    <button id="hand" aria-pressed="false">Move</button>
+  </div>
+</header>
+
+<style>
+main{flex:1;position:relative;overflow:hidden;background:#0b0e10;touch-action:none}
+canvas#view{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+#empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px}
+#empty div{max-width:560px}
+#empty h2{font-size:34px;line-height:1.08;margin:0 0 12px;font-weight:800}
+#empty p{color:var(--dim);margin:6px 0}
+#status{position:absolute;left:10px;bottom:10px;background:#000a;border-radius:8px;padding:6px 10px;font-size:13px;color:var(--ink);pointer-events:none}
+</style>
+<main id="stage">
+  <canvas id="view"></canvas>
+  <div id="empty"><div>
+    <h2>Paint the spots that need filling</h2>
+    <p>Open a stitched map from MapCamera (the big Field_stitched_….png). Pick a label, then paint over every area that's missing detail: flat filler grass, a coast that just stops, anything that looks unfinished.</p>
+    <p>Scroll to zoom, drag with the right mouse button (or hold Space, or use Move) to pan. Keys: 1–4 labels, E eraser, [ and ] brush size, Ctrl+Z undo, H hide marks.</p>
+    <p>Save marks when you're done and send the PNG to Claude. You can open it again later to keep going.</p>
+  </div></div>
+  <div id="status">No map open</div>
+</main>
+
+<script>
+{
+const LABELS=[
+  {k:'1',name:'Grass / land',c:[60,180,75]},
+  {k:'2',name:'Coast / beach',c:[240,196,25]},
+  {k:'3',name:'Water',c:[47,127,255]},
+  {k:'4',name:'Rock / cliff',c:[170,170,170]},
+  {k:'e',name:'Eraser',c:null}
+];
+const $=id=>document.getElementById(id);
+const view=$('view'),ctx=view.getContext('2d'),stage=$('stage');
+let mapCan=null,mapName='map',fullW=0,fullH=0;     // display copy of the map
+let marks=null,mctx=null,mdata=null,MW=0,MH=0;     // marks at quarter of the map's size
+let label=0,size=18,alpha=0.55,showMarks=true,hand=false,space=false;
+let sc=1,ox=0,oy=0;                                // view transform: screen = ox + mapPx*sc
+const undo=[];
+
+$('labels').innerHTML=LABELS.map((l,i)=>`<button data-i="${i}" aria-pressed="${i===0}" title="${l.name} (${l.k.toUpperCase()})">${l.c?`<span class="sw" style="background:rgb(${l.c})"></span>`:''}${l.name}</button>`).join('');
+$('labels').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setLabel(+b.dataset.i)});
+function setLabel(i){label=i;for(const b of $('labels').children)b.setAttribute('aria-pressed',+b.dataset.i===i)}
+$('size').addEventListener('input',e=>{size=+e.target.value;$('sizeV').textContent=size});
+$('alpha').addEventListener('input',e=>{alpha=e.target.value/100;draw()});
+$('hand').addEventListener('click',()=>{hand=!hand;$('hand').setAttribute('aria-pressed',hand);view.style.cursor=hand?'grab':'crosshair'});
+$('fit').addEventListener('click',fit);
+$('undo').addEventListener('click',doUndo);
+
+function status(t){$('status').textContent=t}
+
+$('openMap').addEventListener('change',async e=>{
+  const f=e.target.files[0];if(!f)return;
+  status('Loading '+f.name+' ('+(f.size/1048576).toFixed(0)+' MB)…');
+  try{
+    const bmp=await createImageBitmap(f);
+    fullW=bmp.width;fullH=bmp.height;mapName=f.name.replace(/\.[^.]+$/,'');
+    const s=Math.min(1,4096/Math.max(fullW,fullH));
+    mapCan=document.createElement('canvas');mapCan.width=Math.round(fullW*s);mapCan.height=Math.round(fullH*s);
+    mapCan.getContext('2d').drawImage(bmp,0,0,mapCan.width,mapCan.height);bmp.close&&bmp.close();
+    MW=Math.max(1,Math.round(fullW/4));MH=Math.max(1,Math.round(fullH/4));
+    marks=document.createElement('canvas');marks.width=MW;marks.height=MH;mctx=marks.getContext('2d');
+    mdata=mctx.createImageData(MW,MH);undo.length=0;
+    $('empty').style.display='none';fit();
+    status(f.name+': '+fullW+'×'+fullH+' (marks at '+MW+'×'+MH+')');
+  }catch(err){status('Could not open that picture: '+err.message)}
+  e.target.value='';
+});
+
+$('openMarks').addEventListener('change',async e=>{
+  const f=e.target.files[0];if(!f)return;
+  if(!marks){status('Open the map first, then its marks');e.target.value='';return}
+  try{
+    const bmp=await createImageBitmap(f);
+    const c=document.createElement('canvas');c.width=MW;c.height=MH;const g=c.getContext('2d');
+    g.imageSmoothingEnabled=false;g.drawImage(bmp,0,0,MW,MH);
+    pushUndo();mdata=g.getImageData(0,0,MW,MH);
+    // snap every pixel to the nearest label so the colours stay exact
+    const d=mdata.data;
+    for(let i=0;i<d.length;i+=4){
+      if(d[i+3]<128){d[i+3]=0;continue}
+      let best=0,bd=1e9;
+      for(let j=0;j<4;j++){const q=LABELS[j].c,dd=(d[i]-q[0])**2+(d[i+1]-q[1])**2+(d[i+2]-q[2])**2;if(dd<bd){bd=dd;best=j}}
+      const q=LABELS[best].c;d[i]=q[0];d[i+1]=q[1];d[i+2]=q[2];d[i+3]=255;
+    }
+    mctx.putImageData(mdata,0,0);draw();status('Marks loaded from '+f.name);
+  }catch(err){status('Could not open those marks: '+err.message)}
+  e.target.value='';
+});
+
+function pushUndo(){if(!mdata)return;undo.push(new Uint8ClampedArray(mdata.data));if(undo.length>12)undo.shift()}
+function doUndo(){if(!undo.length)return;mdata.data.set(undo.pop());mctx.putImageData(mdata,0,0);draw();status('Undone ('+undo.length+' more)')}
+
+function resize(){const r=stage.getBoundingClientRect(),d=devicePixelRatio||1;view.width=Math.round(r.width*d);view.height=Math.round(r.height*d);draw()}
+const ro=new ResizeObserver(resize);ro.observe(stage);
+
+function fit(){
+  if(!mapCan)return;
+  const d=devicePixelRatio||1,W=view.width,H=view.height;
+  sc=Math.min(W/fullW,H/fullH)*0.96;ox=(W-fullW*sc)/2;oy=(H-fullH*sc)/2;draw();
+}
+let raf=0;
+function draw(){if(raf)return;raf=requestAnimationFrame(()=>{raf=0;paint()})}
+function paint(){
+  ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#0b0e10';ctx.fillRect(0,0,view.width,view.height);
+  if(!mapCan)return;
+  ctx.imageSmoothingEnabled=sc*fullW/mapCan.width<2;
+  ctx.drawImage(mapCan,ox,oy,fullW*sc,fullH*sc);
+  if(showMarks&&marks){ctx.globalAlpha=alpha;ctx.imageSmoothingEnabled=false;ctx.drawImage(marks,ox,oy,fullW*sc,fullH*sc);ctx.globalAlpha=1}
+  if(cursor){const d=devicePixelRatio||1;ctx.strokeStyle='#fff';ctx.lineWidth=1;ctx.beginPath();ctx.arc(cursor.x,cursor.y,size*4*sc,0,Math.PI*2);ctx.stroke()}
+}
+
+// screen (device px) -> marks px
+function toMarks(x,y){return[(x-ox)/sc/4,(y-oy)/sc/4]}
+let dirty=null;
+function stamp(mx,my){
+  const r=size,c=LABELS[label].c,d=mdata.data;
+  const x0=Math.max(0,Math.floor(mx-r)),x1=Math.min(MW-1,Math.ceil(mx+r)),y0=Math.max(0,Math.floor(my-r)),y1=Math.min(MH-1,Math.ceil(my+r));
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+    if((x-mx)**2+(y-my)**2>r*r)continue;
+    const i=(y*MW+x)*4;
+    if(c){d[i]=c[0];d[i+1]=c[1];d[i+2]=c[2];d[i+3]=255}else d[i+3]=0;
+  }
+  if(!dirty)dirty=[x0,y0,x1,y1];else{dirty[0]=Math.min(dirty[0],x0);dirty[1]=Math.min(dirty[1],y0);dirty[2]=Math.max(dirty[2],x1);dirty[3]=Math.max(dirty[3],y1)}
+}
+function flush(){if(!dirty)return;const[x0,y0,x1,y1]=dirty;if(x1>=x0&&y1>=y0)mctx.putImageData(mdata,0,0,x0,y0,x1-x0+1,y1-y0+1);dirty=null;draw()}
+function strokeTo(a,b){const dx=b[0]-a[0],dy=b[1]-a[1],n=Math.max(1,Math.ceil(Math.hypot(dx,dy)/Math.max(1,size/3)));for(let i=1;i<=n;i++)stamp(a[0]+dx*i/n,a[1]+dy*i/n)}
+
+const pts=new Map();let mode=null,last=null,cursor=null,pinch=null;
+function dev(e){const r=view.getBoundingClientRect(),d=devicePixelRatio||1;return{x:(e.clientX-r.left)*d,y:(e.clientY-r.top)*d}}
+view.addEventListener('contextmenu',e=>e.preventDefault());
+view.addEventListener('pointerdown',e=>{
+  if(!mapCan)return;view.setPointerCapture(e.pointerId);const p=dev(e);pts.set(e.pointerId,p);
+  if(pts.size===2){const[a,b]=[...pts.values()];pinch={d:Math.hypot(a.x-b.x,a.y-b.y),cx:(a.x+b.x)/2,cy:(a.y+b.y)/2};mode='pinch';return}
+  if(e.button===1||e.button===2||hand||space){mode='pan';last=p;view.style.cursor='grabbing';return}
+  if(e.button===0){mode='paint';pushUndo();last=toMarks(p.x,p.y);stamp(last[0],last[1]);flush()}
+});
+view.addEventListener('pointermove',e=>{
+  const p=dev(e);cursor=p;
+  if(pts.has(e.pointerId))pts.set(e.pointerId,p);
+  if(mode==='paint'){const m=toMarks(p.x,p.y);strokeTo(last,m);last=m;flush()}
+  else if(mode==='pan'){ox+=p.x-last.x;oy+=p.y-last.y;last=p;draw()}
+  else if(mode==='pinch'&&pts.size===2){
+    const[a,b]=[...pts.values()],d=Math.hypot(a.x-b.x,a.y-b.y),cx=(a.x+b.x)/2,cy=(a.y+b.y)/2,k=d/pinch.d;
+    ox=cx-(pinch.cx-ox)*k;oy=cy-(pinch.cy-oy)*k;sc*=k;pinch={d,cx,cy};draw();
+  }else draw();
+});
+function up(e){pts.delete(e.pointerId);if(pts.size===0){mode=null;view.style.cursor=hand?'grab':'crosshair'}}
+view.addEventListener('pointerup',up);view.addEventListener('pointercancel',up);
+view.addEventListener('pointerleave',()=>{cursor=null;draw()});
+view.addEventListener('wheel',e=>{
+  if(!mapCan)return;e.preventDefault();const p=dev(e),k=Math.exp(-e.deltaY*0.0015);
+  const ns=Math.min(Math.max(sc*k,0.02),12),kk=ns/sc;ox=p.x-(p.x-ox)*kk;oy=p.y-(p.y-oy)*kk;sc=ns;draw();
+},{passive:false});
+
+addEventListener('keydown',e=>{
+  if(e.target.tagName==='INPUT'&&e.target.type!=='range')return;
+  const k=e.key.toLowerCase();
+  if((e.ctrlKey||e.metaKey)&&k==='z'){e.preventDefault();doUndo();return}
+  if(k===' '){space=true;view.style.cursor='grab';e.preventDefault();return}
+  const li=LABELS.findIndex(l=>l.k===k);if(li>=0){setLabel(li);return}
+  if(k==='['){size=Math.max(2,size-3)}else if(k===']'){size=Math.min(120,size+3)}else if(k==='h'){showMarks=!showMarks;draw();return}else return;
+  $('size').value=size;$('sizeV').textContent=size;draw();
+});
+addEventListener('keyup',e=>{if(e.key===' '){space=false;view.style.cursor=hand?'grab':'crosshair'}});
+
+let dl=null;
+(async()=>{try{dl=window.claude&&await window.claude.use('downloads')}catch(e){dl=null}})();
+$('save').addEventListener('click',async()=>{
+  if(!marks){status('Nothing to save yet');return}
+  const blob=await new Promise(r=>marks.toBlob(r,'image/png'));
+  const filename=mapName+'_marks.png';
+  try{
+    if(dl){await dl.save({filename,data:blob});status('Saved '+filename)}
+    else{
+      const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;document.body.appendChild(a);a.click();a.remove();
+      status('Saving '+filename+' (if nothing downloads, this view can\u2019t save files: open the page on its own)');
+    }
+  }catch(err){status('Not saved: '+(err.message||err))}
+});
+}
+</script>
+</body>
+</html>

@@ -17,6 +17,7 @@ namespace MapCamera
         private MelonPreferences_Entry<string> surveyKey, stitchKey;
         private MelonPreferences_Entry<float> surveyCell, surveyPpu;
         private MelonPreferences_Entry<int> stitchMax;
+        private MelonPreferences_Entry<bool> stitchGame;
         private MelonPreferences_Entry<bool> surveyDaylight, surveyNoFights;
         private readonly List<string> stitchQueue = new List<string>();
         private bool surveyOn;
@@ -43,6 +44,7 @@ namespace MapCamera
             surveyPpu = cat.CreateEntry("SurveyPixelsPerUnit", 12f, null, "Survey cell detail in pixels per world unit (fixed per place once a survey has started)", false, false, null);
             surveyDaylight = cat.CreateEntry("SurveyDaylight", true, null, "Hold the game's clock at midday while survey is on (put back when it stops)", false, false, null);
             surveyNoFights = cat.CreateEntry("SurveyNoFights", true, null, "No random fights while survey is on", false, false, null);
+            stitchGame = cat.CreateEntry("StitchGameOrientation", true, null, "Stitched maps turned to match the game's own maps (south, -Z, at the top); false = north (+Z) up", false, false, null);
             stitchMax = cat.CreateEntry("StitchMaxSide", 8192, null, "Longest side of a stitched map in pixels (larger maps are scaled down; up to 16384)", false, false, null);
         }
 
@@ -315,10 +317,11 @@ namespace MapCamera
         {
             public SurveyBook Book;
             public List<SurveyCell> Cells;
-            public int Next, MinX, MaxZ, Width, Height, CellPx;
+            public int Next, MinX, MaxX, MinZ, MaxZ, Width, Height, CellPx;
             public float Scale;
             public byte[] Canvas, MaskCanvas;
             public int Masks;
+            public bool Turn;
             public Texture2D Load;
         }
 
@@ -354,7 +357,7 @@ namespace MapCamera
             s.Scale = Mathf.Min(1f, Mathf.Clamp(stitchMax.Value, 512, 16384) / (float)Math.Max(fullW, fullH));
             s.Width = Mathf.Max(1, Mathf.RoundToInt(fullW * s.Scale));
             s.Height = Mathf.Max(1, Mathf.RoundToInt(fullH * s.Scale));
-            s.MinX = minX; s.MaxZ = maxZ;
+            s.MinX = minX; s.MaxX = maxX; s.MinZ = minZ; s.MaxZ = maxZ; s.Turn = stitchGame.Value;
             s.Canvas = new byte[(long)s.Width * s.Height * 4];
             s.MaskCanvas = new byte[(long)s.Width * s.Height * 4];
             s.Load = new Texture2D(2, 2, TextureFormat.RGBA32, false);
@@ -387,8 +390,10 @@ namespace MapCamera
         {
             {
                 // Where this cell lands in the picture (north up); edges rounded the same way for neighbours so no seams open.
-                int x0 = Mathf.RoundToInt((c.X - s.MinX) * s.CellPx * s.Scale), x1 = Mathf.RoundToInt((c.X - s.MinX + 1) * s.CellPx * s.Scale);
-                int y0 = Mathf.RoundToInt((s.MaxZ - c.Z) * s.CellPx * s.Scale), y1 = Mathf.RoundToInt((s.MaxZ - c.Z + 1) * s.CellPx * s.Scale);
+                // 0.6.1: turned 180 degrees (cloudhaacker: the game's maps have Farebury at the top) when Turn is on.
+                int gx = s.Turn ? s.MaxX - c.X : c.X - s.MinX, gy = s.Turn ? c.Z - s.MinZ : s.MaxZ - c.Z;
+                int x0 = Mathf.RoundToInt(gx * s.CellPx * s.Scale), x1 = Mathf.RoundToInt((gx + 1) * s.CellPx * s.Scale);
+                int y0 = Mathf.RoundToInt(gy * s.CellPx * s.Scale), y1 = Mathf.RoundToInt((gy + 1) * s.CellPx * s.Scale);
                 int ow = x1 - x0, oh = y1 - y0;
                 if (ow <= 0 || oh <= 0) return;
                 for (int oy = 0; oy < oh; oy++)
@@ -401,8 +406,8 @@ namespace MapCamera
                         int r = 0, g = 0, b = 0, k = 0;
                         for (int sy = r0; sy < r1; sy++)
                         {
-                            int baseIndex = (sh - 1 - sy) * sw;
-                            for (int sx = c0; sx < c1; sx++) { Color32 p = src[baseIndex + sx]; r += p.r; g += p.g; b += p.b; k++; }
+                            int baseIndex = s.Turn ? sy * sw : (sh - 1 - sy) * sw;
+                            for (int sx = c0; sx < c1; sx++) { Color32 p = src[baseIndex + (s.Turn ? sw - 1 - sx : sx)]; r += p.r; g += p.g; b += p.b; k++; }
                         }
                         long at = ((long)(y0 + oy) * s.Width + x0 + ox) * 4;
                         canvas[at] = (byte)(r / k); canvas[at + 1] = (byte)(g / k); canvas[at + 2] = (byte)(b / k); canvas[at + 3] = 255;
@@ -419,11 +424,17 @@ namespace MapCamera
             string name = Safe(bk.Folder) + "_stitched_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + s.Width + "x" + s.Height + ".png";
             string file2 = Path.Combine(bk.Dir, name);
             float ppu = bk.Ppu * s.Scale;
-            File.WriteAllText(Path.ChangeExtension(file2, ".txt"), string.Format(CultureInfo.InvariantCulture,
-                "stitched survey of {0}: {1} cells of {2:0.###} units, picture {3}x{4}, {5:0.####} px per unit, north (+Z) up\r\n" +
-                "left edge at x = {6:0.###}, top edge at z = {7:0.###}; world x = left + px / ppu, world z = top - py / ppu\r\n" +
-                "empty (transparent) where nothing was surveyed\r\n",
-                bk.Folder, s.Cells.Count, bk.Cell, s.Width, s.Height, ppu, s.MinX * bk.Cell, (s.MaxZ + 1) * bk.Cell));
+            File.WriteAllText(Path.ChangeExtension(file2, ".txt"), s.Turn
+                ? string.Format(CultureInfo.InvariantCulture,
+                    "stitched survey of {0}: {1} cells of {2:0.###} units, picture {3}x{4}, {5:0.####} px per unit, turned like the game's maps (south, -Z, up)\r\n" +
+                    "left edge at x = {6:0.###}, top edge at z = {7:0.###}; world x = left - px / ppu, world z = top + py / ppu\r\n" +
+                    "empty (transparent) where nothing was surveyed\r\n",
+                    bk.Folder, s.Cells.Count, bk.Cell, s.Width, s.Height, ppu, (s.MaxX + 1) * bk.Cell, s.MinZ * bk.Cell)
+                : string.Format(CultureInfo.InvariantCulture,
+                    "stitched survey of {0}: {1} cells of {2:0.###} units, picture {3}x{4}, {5:0.####} px per unit, north (+Z) up\r\n" +
+                    "left edge at x = {6:0.###}, top edge at z = {7:0.###}; world x = left + px / ppu, world z = top - py / ppu\r\n" +
+                    "empty (transparent) where nothing was surveyed\r\n",
+                    bk.Folder, s.Cells.Count, bk.Cell, s.Width, s.Height, ppu, s.MinX * bk.Cell, (s.MaxZ + 1) * bk.Cell));
             byte[] canvas = s.Canvas, maskCanvas = s.MaskCanvas;
             int masks = s.Masks, cellCount = s.Cells.Count;
             int w = s.Width, h = s.Height;

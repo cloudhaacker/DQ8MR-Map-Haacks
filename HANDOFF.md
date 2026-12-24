@@ -1227,3 +1227,13 @@ cloudhaacker's cell dumps (0.5.1): the flat squares are the game's low-detail WO
 Note: the mask likely also flags the grey mountain ridges if they are world01 rock (to check on the stitched mask); the fill tool should treat ground and rock separately.
 
 Next: cloudhaacker runs Shift+F6 once, sends the stitch + _lowdetail.png. Then the offline fill tool (tools/mapart): paint the masked areas from nearby real ground, guided by the game's map art; preview with the flagged areas outlined so cloudhaacker can approve or mark changes.
+
+
+## 0.6.0 result + MapCamera 0.6.1 + fill marker page (2026-12-23)
+
+0.6.0 auto survey (cloudhaacker): 1981 cells in 18 min, all 1647 cells got masks. The _lowdetail mask shows ONLY the two grey mountain ridges (the world01 model is the mountains). The flat filler squares are NOT world01: they are the plain base ground pieces of the detailed blocks (<block>_01-m1, material f01g01_01, flat at y = 20) where the block has nothing else. So the mask can't find them; cloudhaacker also sees other unfinished spots that aren't white. Decision: he marks the areas by hand.
+
+- tools/fillmarker/index.html (also a claude.ai page "Map fill marker"): open a stitched map, paint labels (grass/land 60,180,75; coast/beach 240,196,25; water 47,127,255; rock/cliff 170,170,170; eraser), zoom/pan, undo, save <map>_marks.png at a quarter of the map's size (exact label colours, transparent elsewhere). Uses the downloads capability; reopening marks continues.
+- MapCamera 0.6.1: stitches are turned 180 degrees by default (pref StitchGameOrientation) to match the game's maps (Farebury at the top; see the Dec town-map note: navi_m01 = view from the north). .txt gives left edge x = (maxX+1)*cell, top edge z = minZ*cell; world x = left - px/ppu, world z = top + py/ppu. Masks are stitched the same way.
+
+Next: cloudhaacker re-stitches (F11, no new survey), marks the areas, sends the marks PNG. Then the offline fill tool.
