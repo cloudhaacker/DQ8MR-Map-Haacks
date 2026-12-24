@@ -110,6 +110,8 @@ namespace DualScreenBridge
         {
             try
             {
+                FindFlight();
+                FieldFill.Tick(GameApi.MapNo() == MapGeo.FieldMap && (MapKey.Busy || flyTestOn), Seen());
                 if (!MapKey.TownPhotos) { if (!photosOffDone) { photosOffDone = true; PhotosOff(); } return; }
                 photosOffDone = false;
                 if (MapKey.DevTools) Keys();
@@ -1157,7 +1159,8 @@ namespace DualScreenBridge
         private static float nextSheetCheck;
         private static bool flyTestOn;
 
-        private static void Sheets()
+        // Which flight is running (4x a second): MapCamera's F5 fly test or our own.
+        private static void FindFlight()
         {
             float now = Time.unscaledTime;
             if (now >= nextSheetCheck)
@@ -1172,6 +1175,12 @@ namespace DualScreenBridge
                     if (c.name == "MapHaacksFlyAway") flyCam = c;
                 }
             }
+        }
+
+        private static Camera Seen() { return flyTestOn ? flyCam : (MapKey.FlyCamera != null ? MapKey.FlyCamera : flyCam); }
+
+        private static void Sheets()
+        {
             bool want = GameApi.MapNo() == MapGeo.FieldMap && (MapKey.Busy || flyTestOn);
             sheetMap = int.MinValue;
             foreach (var kv in Places())
@@ -1197,7 +1206,7 @@ namespace DualScreenBridge
                 // 0.13.3: fades in as the camera climbs from 25 m to 80 m above the town (and out on the way down); once it is
                 // mostly in, the field's own model of the town is switched off so only the photo shows.
                 // 0.13.4: our own flight camera renders by hand, so it isn't in Camera.allCameras; read it from MapKey.
-                Camera seen = flyTestOn ? flyCam : (MapKey.FlyCamera != null ? MapKey.FlyCamera : flyCam);
+                Camera seen = Seen();
                 float up = seen != null ? seen.transform.position.y - kv.Value.Ty : 1000f;
                 float a = Mathf.Clamp01((up - 25f) / 55f);
                 a = a * a * (3f - 2f * a);

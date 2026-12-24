@@ -2,6 +2,10 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.15.0 (test build)
+
+- The fly-away map on the field can fill in the game's bare spots with painted ground, if the fill pictures are installed. They aren't part of the download yet.
+
 ## 0.14.2
 
 - Chest pictures on the minimap now stay one size on screen when you zoom the minimap in or out, the same as the town icons. **Minimap chest size** in the options still sets how big they are.
