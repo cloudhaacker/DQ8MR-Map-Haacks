@@ -7,7 +7,8 @@ namespace MapCamera
 {
     // Phase 9 test, no map yet: one key lifts a camera from where the game's camera is up over the hero until it looks straight
     // down (turned like the game's maps), narrowing the lens on the way so the view flattens like a map; the same key flies it back to exactly where it
-    // started and hands the screen back. The game holds still meanwhile, like photo mode. At the top: wheel or Z/X height, O fog.
+    // started and hands the screen back. The game holds still meanwhile, like photo mode. At the top: WASD, arrows or
+    // the left stick move over the land (0.7.3), wheel, Z/X or the triggers change the height, C goes back over the hero, O fog.
     public partial class MapCameraMod
     {
         private MelonPreferences_Entry<string> flyKey;
@@ -15,7 +16,7 @@ namespace MapCamera
         private MelonPreferences_Entry<bool> flyNorthUp;
         private int flyState;           // 0 off, 1 rising, 2 at the top, 3 coming back
         private float flyT, flyTopHeight, flyHeroH, flyStartFov, flySavedTimeScale = 1f;
-        private Vector3 flyStartPos, flyHero;
+        private Vector3 flyStartPos, flyHero, flyPan;        // flyPan: moved away from the hero at the top
         private Quaternion flyStartRot;
         private GameObject flyGo;
         private Camera flyCam;
@@ -41,9 +42,12 @@ namespace MapCamera
             }
             float dt = Time.unscaledDeltaTime;
             if (flyCam == null || MainCamera() == null) { FlyEnd(); return false; }
+            Pad.Update();
             if (flyState == 2)
             {
-                float wheel = Input.mouseScrollDelta.y + (Input.GetKey(KeyCode.Z) ? 5f * dt : 0f) - (Input.GetKey(KeyCode.X) ? 5f * dt : 0f);
+                float wheel = Input.mouseScrollDelta.y + (Input.GetKey(KeyCode.Z) ? 5f * dt : 0f) - (Input.GetKey(KeyCode.X) ? 5f * dt : 0f)
+                    + (Pad.Axis(5) - Pad.Axis(4)) * 5f * dt;
+                FlyMove(dt);
                 if (wheel != 0f) flyTopHeight = Mathf.Clamp(flyTopHeight * Mathf.Pow(0.9f, wheel), flyHeroH * 10f, flyHeroH * 2000f);
                 if (Input.GetKeyDown(KeyCode.O)) { flyFogOn = !flyFogOn; RenderSettings.fog = flyFogOn && flySavedFog; }
                 if (Pressed(flyKey.Value)) { flyState = 3; flyT = 1f; }
@@ -57,6 +61,23 @@ namespace MapCamera
             }
             FlyPose(flyT);
             return true;
+        }
+
+        // Moves over the land at the top: most of a screen a second at any height, Shift three times as fast.
+        private void FlyMove(float dt)
+        {
+            float x = Pad.Axis(0), y = Pad.Axis(1);
+            if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) x += 1f;
+            if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) x -= 1f;
+            if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) y += 1f;
+            if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) y -= 1f;
+            if (Input.GetKeyDown(KeyCode.C) || Pad.Pressed(Pad.R3)) flyPan = Vector3.zero;
+            Vector2 way = Vector2.ClampMagnitude(new Vector2(x, y), 1f);
+            if (way == Vector2.zero) return;
+            float speed = flyTopHeight * 0.8f * (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift) ? 3f : 1f);
+            Vector3 up = flyCam.transform.up, right = flyCam.transform.right;       // straight down: the screen's up lies on the ground
+            up.y = right.y = 0f;
+            flyPan = Vector3.ClampMagnitude(flyPan + (right.normalized * way.x + up.normalized * way.y) * speed * Mathf.Min(dt, 0.1f), 6000f);
         }
 
         private void FlyStart()
@@ -87,6 +108,7 @@ namespace MapCamera
             flyCam.depth = 90f;
             flyCam.targetTexture = null;
             flyCam.orthographic = false;
+            flyPan = Vector3.zero;
             flyT = 0f;
             flyLongest = 0f;
             flyState = 1;
@@ -106,7 +128,7 @@ namespace MapCamera
             float startYaw = flyStartRot.eulerAngles.y;
             float yaw = flyNorthUp.Value ? Mathf.LerpAngle(startYaw, 180f, e) : startYaw;
             Quaternion top = Quaternion.Euler(90f, yaw, 0f);
-            Vector3 topPos = flyHero + Vector3.up * height;
+            Vector3 topPos = flyHero + flyPan + Vector3.up * height;
             flyCam.transform.position = Vector3.Lerp(flyStartPos, topPos, e);
             flyCam.transform.rotation = Quaternion.Slerp(flyStartRot, top, Mathf.Clamp01(e * 1.4f));
             flyCam.fieldOfView = fov;
@@ -152,7 +174,7 @@ namespace MapCamera
         private void FlyGUI()
         {
             if (flyState != 2) return;
-            string text = "FLY TEST  " + flyKey.Value + " back down   wheel or Z/X height (" + (flyTopHeight / Mathf.Max(0.01f, flyHeroH)).ToString("0") + " hero heights)   O fog " + (flyFogOn ? "on" : "off");
+            string text = "FLY TEST  " + flyKey.Value + " back down   WASD / left stick move (Shift faster, C hero)   wheel or Z/X height (" + (flyTopHeight / Mathf.Max(0.01f, flyHeroH)).ToString("0") + " hero heights)   O fog " + (flyFogOn ? "on" : "off");
             float lineH = hudStyle.fontSize * 1.5f;
             float w = hudStyle.fontSize * 0.55f * text.Length + 24f;
             GUI.color = new Color(0f, 0f, 0f, 0.5f);
