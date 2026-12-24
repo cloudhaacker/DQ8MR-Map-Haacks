@@ -1248,3 +1248,11 @@ F8 with the field map open saved nothing: it only saved town map windows and nav
 
 cloudhaacker's F8 (0.6.2) art folder: 49 pictures + field_map_layout.txt. The field map = 6x7 atlases (a-f x 0-6), each one full 1024 sprite shown at 768x672. Assembled and lined up with the turned Field stitch: see tools/mapart/game_map_align.md (game px = 0.5579 * stitch px + (3246.2, -193.0) on the 1024-per-tile assembly). This also confirms the 180-degree turn is right. The fill marker page got a "Game map layer" input, an opacity slider and G to toggle; cloudhaacker got Field_game_map_layer.jpg (4096x3113) and the whole world map (DQ8MR_world_map.jpg, 7168x5376, in-game proportions).
 Noted: the game map shows a ring of mountains around the Farebury plateau's east side and neighbouring continents inside the loaded block that the survey never covered.
+
+
+## Fill tool, first try (2026-12-23)
+
+cloudhaacker's marks: Field_stitched_20261223_184953_8192x6226_marks.png (2048x1557; grass, coast, rock, a little water). He didn't mark the mountains (fine) and notes desert-like and hard-to-name spots have no label yet; trees should go in some grassy areas.
+
+tools/mapart/fill.py: fill.py stitch.png marks.png game_layer.jpg out.png [--preview p.jpg]. Builds each material (grass, forest, sand, rock, sea) from 128 px patches of the real survey photos outside the marks (found by HSV + detail at quarter res), laid every 88 px and blended with a Hann window. Grass spots get forest where the game map layer has trees (Lab a < 126, b > 160 blobs, blurred), plus gentle light and shade from the game map (high-pass, /320). Edges feathered (blur 7 px). ~15 s for 8192x6226. First result sent as Field_filled_first_try.jpg + Field_before_after.jpg.
+Ideas next: a desert/dirt label (brown), patch sources pinned per label, trees as single clumps not just dense forest, put the filled map into Map Haacks' HD map.
