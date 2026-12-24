@@ -169,7 +169,7 @@ namespace MapCamera
                 {
                     int x = back ? x1 - i : x0 + i;
                     SurveyCell have = book.Get(x, z);
-                    if (have != null && have.Quality >= 2 && have.Light >= book.DarkLimit()) { alreadyStood++; continue; }
+                    if (have != null && have.Quality >= 2 && have.Light >= book.DarkLimit() && File.Exists(book.MaskFile(x, z))) { alreadyStood++; continue; }
                     if (autoDone.Contains(SurveyBook.Id(x, z))) { alreadyDone++; continue; }
                     autoCells.Add(new SurveyWant { X = x, Z = z, Quality = 2 });
                 }

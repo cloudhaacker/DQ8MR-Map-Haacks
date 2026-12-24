@@ -1217,3 +1217,13 @@ Next: cloudhaacker runs the auto survey on the Field and sends the log + stitch.
 First auto survey (cloudhaacker): 1989 cells visited in 19 min, 1647 kept, stitched 8192x6226; it started from an empty survey folder (0 cells kept, cell 68). Pinning worked, no map change, 2 cells shot from beside event points. The whole continent came out, past the walls included: NW beach, the desert plateau, the east peninsula, the north tower, every mountain ridge (the tops ARE modelled: rough grey rock).
 
 Problem: square patches near Farebury. Flat, lighter green tiles with no shadows, cut along survey-cell or tile lines, some running out over the sea past the coast. Guess: low-detail stand-in terrain tiles drawn on top or instead of the detailed ground in some cells. 0.5.1 adds Ctrl + F6 "cell dump" (every renderer touching the hero's cell: path, layer, on/off, y range, size, verts, material, shader, LOD group; LOD group count in the scene; main camera position) so cloudhaacker can dump a patchy cell and a normal one to compare.
+
+
+## MapCamera 0.6.0 (2026-12-23): low-detail mask
+
+cloudhaacker's cell dumps (0.5.1): the flat squares are the game's low-detail WORLD model, Map/world01/w01aNN-m (w01a02-m 149x151 units, w01a03-m 815x658, only ~800-1250 verts, shaders FlagComb_n1 / FlagComb_s1_n1, materials f01g01_31 / f01g01_34), plus Map/world01/sea1 (the sea, 3400x2600). The detailed ground is Map/map/f01/<block>/p01_<block>-1/<block>_01-m1 (e_24, d_21, f_22, f_23, f_24...; material f01g01_01) with trees in p01_<block>tree-1. Where no detailed block exists the world01 model is all there is, hence the plain flat ground. Its collision is w01tile-a1 (layer 26). His screenshots confirm it is plain flat geometry in the game.
+
+0.6.0: SurveyShoot renders each cell a second time with the world01 pieces (parent name starts "world", not sea*) switched off; pixels that change by > 30 (sum of RGB) = low detail, saved as cells/m_X_Z.png (white = low detail). A better photo already kept only gets the mask added. Stitch also writes <name>_lowdetail.png. The auto survey's skip test now needs a mask file too, so the next Shift+F6 revisits every cell (~20 min).
+Note: the mask likely also flags the grey mountain ridges if they are world01 rock (to check on the stitched mask); the fill tool should treat ground and rock separately.
+
+Next: cloudhaacker runs Shift+F6 once, sends the stitch + _lowdetail.png. Then the offline fill tool (tools/mapart): paint the masked areas from nearby real ground, guided by the game's map art; preview with the flagged areas outlined so cloudhaacker can approve or mark changes.

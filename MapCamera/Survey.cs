@@ -150,6 +150,8 @@ namespace MapCamera
             go.transform.position = new Vector3((want.X + 0.5f) * cell, top + cam.nearClipPlane, (want.Z + 0.5f) * cell);
 
             var hidden = new List<Renderer>();
+            var lowDetail = new List<Renderer>();
+            byte[] mask = null;
             var shadows = new List<Projector>();
             bool fog = RenderSettings.fog;
             float lodBias = QualitySettings.lodBias, shadowDistance = QualitySettings.shadowDistance;
@@ -166,7 +168,8 @@ namespace MapCamera
                 {
                     if (!r.enabled) continue;
                     string n = r.name.ToLowerInvariant();
-                    if (n.StartsWith("back") || n.Contains("farthest") || n.Contains("sky")) { r.enabled = false; hidden.Add(r); }
+                    if (n.StartsWith("back") || n.Contains("farthest") || n.Contains("sky")) { r.enabled = false; hidden.Add(r); continue; }
+                    if (IsLowDetail(r)) lowDetail.Add(r);
                 }
                 if (hideCharacters.Value)
                 {
@@ -186,6 +189,35 @@ namespace MapCamera
                 byte[] raw = read.GetRawTextureData();
                 for (int row = 0; row < px; row++)
                     Buffer.BlockCopy(raw, (px - 1 - row) * px * 4, pixels, row * px * 4, px * 4);
+
+                // 0.6.0: the same shot again without the game's low-detail world model (Map/world01/w01..., the plain stand-in
+                // ground and rock the developers put where nobody was meant to look). Every pixel that changes is low-detail
+                // ground; that becomes the cell's mask (white = low detail), so the fill tool knows exactly what to paint over.
+                mask = new byte[px * px * 4];
+                if (lowDetail.Count > 0)
+                {
+                    foreach (Renderer r in lowDetail) r.enabled = false;
+                    try
+                    {
+                        cam.Render();
+                        RenderTexture.active = rt;
+                        read.ReadPixels(new Rect(0, 0, px, px), 0, 0);
+                        read.Apply();
+                    }
+                    finally { foreach (Renderer r in lowDetail) if (r != null) r.enabled = true; }
+                    byte[] raw2 = read.GetRawTextureData();
+                    for (int row = 0; row < px; row++)
+                    {
+                        int src = (px - 1 - row) * px * 4, dst = row * px * 4;
+                        for (int i = 0; i < px * 4; i += 4)
+                        {
+                            int d = Math.Abs(raw2[src + i] - pixels[dst + i]) + Math.Abs(raw2[src + i + 1] - pixels[dst + i + 1]) + Math.Abs(raw2[src + i + 2] - pixels[dst + i + 2]);
+                            byte v = d > 30 ? (byte)255 : (byte)0;
+                            mask[dst + i] = v; mask[dst + i + 1] = v; mask[dst + i + 2] = v;
+                        }
+                    }
+                }
+                for (int i = 3; i < mask.Length; i += 4) mask[i] = 255;
             }
             finally
             {
@@ -217,9 +249,16 @@ namespace MapCamera
             SurveyCell have = book.Get(want.X, want.Z);
             // Nothing there (a fade to black, empty space beside a room), or no better than the shot already kept.
             if (count == 0 || lit < count / 100 + 1) return;
-            if (have != null && have.Quality >= want.Quality && light <= have.Light * 1.05f) return;
+            string maskFile = book.MaskFile(want.X, want.Z);
+            if (have != null && have.Quality >= want.Quality && light <= have.Light * 1.05f)
+            {
+                // The kept photo stays; only give it a mask if it has none yet (the ground is the same from here).
+                if (mask != null && !File.Exists(maskFile)) WriteLater(maskFile, mask, px);
+                return;
+            }
 
             string file = book.CellFile(want.X, want.Z);
+            if (mask != null) WriteLater(maskFile, mask, px);
             book.Put(new SurveyCell { X = want.X, Z = want.Z, Quality = want.Quality, Light = light });
             book.SaveIndex();
             surveyNote = string.Format("survey: {0} cells in {1}", book.Count, book.Folder);
@@ -228,6 +267,25 @@ namespace MapCamera
             {
                 try { PngWriter.Write(file, pixels, px, px); }
                 catch (Exception e) { MelonLogger.Error("MapCamera: survey cell not saved: " + e.Message); }
+                finally { System.Threading.Interlocked.Decrement(ref surveyWriting); }
+            });
+        }
+
+        // The game's low-detail world model: children of Map/world01 (w01a02-m, w01a03-m, ...), not the sea.
+        internal static bool IsLowDetail(Renderer r)
+        {
+            Transform p = r.transform.parent;
+            if (p == null || !p.name.StartsWith("world")) return false;
+            return !r.name.ToLowerInvariant().StartsWith("sea");
+        }
+
+        private void WriteLater(string file, byte[] rgba, int px)
+        {
+            System.Threading.Interlocked.Increment(ref surveyWriting);
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { PngWriter.Write(file, rgba, px, px); }
+                catch (Exception e) { MelonLogger.Error("MapCamera: survey mask not saved: " + e.Message); }
                 finally { System.Threading.Interlocked.Decrement(ref surveyWriting); }
             });
         }
@@ -259,7 +317,8 @@ namespace MapCamera
             public List<SurveyCell> Cells;
             public int Next, MinX, MaxZ, Width, Height, CellPx;
             public float Scale;
-            public byte[] Canvas;
+            public byte[] Canvas, MaskCanvas;
+            public int Masks;
             public Texture2D Load;
         }
 
@@ -297,6 +356,7 @@ namespace MapCamera
             s.Height = Mathf.Max(1, Mathf.RoundToInt(fullH * s.Scale));
             s.MinX = minX; s.MaxZ = maxZ;
             s.Canvas = new byte[(long)s.Width * s.Height * 4];
+            s.MaskCanvas = new byte[(long)s.Width * s.Height * 4];
             s.Load = new Texture2D(2, 2, TextureFormat.RGBA32, false);
             stitching = s;
             MelonLogger.Msg(string.Format("MapCamera: stitching {0} cells of {1} into {2}x{3} ({4:0.###} px per unit)", s.Cells.Count, b.Folder, s.Width, s.Height, b.Ppu * s.Scale));
@@ -310,13 +370,27 @@ namespace MapCamera
                 SurveyCell c = s.Cells[s.Next];
                 string file = s.Book.CellFile(c.X, c.Z);
                 if (!File.Exists(file) || !ImageConversion.LoadImage(s.Load, File.ReadAllBytes(file))) continue;
-                Color32[] src = s.Load.GetPixels32();
-                int sw = s.Load.width, sh = s.Load.height;
+                StitchPaste(s, c, s.Load.GetPixels32(), s.Load.width, s.Load.height, s.Canvas);
+                string mf = s.Book.MaskFile(c.X, c.Z);
+                if (File.Exists(mf) && ImageConversion.LoadImage(s.Load, File.ReadAllBytes(mf)))
+                {
+                    StitchPaste(s, c, s.Load.GetPixels32(), s.Load.width, s.Load.height, s.MaskCanvas);
+                    s.Masks++;
+                }
+            }
+            surveyNote = string.Format("stitching {0}/{1} cells...", s.Next, s.Cells.Count);
+            if (s.Next < s.Cells.Count) return;
+            StitchSave(s);
+        }
+
+        private static void StitchPaste(Stitching s, SurveyCell c, Color32[] src, int sw, int sh, byte[] canvas)
+        {
+            {
                 // Where this cell lands in the picture (north up); edges rounded the same way for neighbours so no seams open.
                 int x0 = Mathf.RoundToInt((c.X - s.MinX) * s.CellPx * s.Scale), x1 = Mathf.RoundToInt((c.X - s.MinX + 1) * s.CellPx * s.Scale);
                 int y0 = Mathf.RoundToInt((s.MaxZ - c.Z) * s.CellPx * s.Scale), y1 = Mathf.RoundToInt((s.MaxZ - c.Z + 1) * s.CellPx * s.Scale);
                 int ow = x1 - x0, oh = y1 - y0;
-                if (ow <= 0 || oh <= 0) continue;
+                if (ow <= 0 || oh <= 0) return;
                 for (int oy = 0; oy < oh; oy++)
                 {
                     // Source rows covered by this output row (image rows run top down, Texture2D rows bottom up).
@@ -331,13 +405,14 @@ namespace MapCamera
                             for (int sx = c0; sx < c1; sx++) { Color32 p = src[baseIndex + sx]; r += p.r; g += p.g; b += p.b; k++; }
                         }
                         long at = ((long)(y0 + oy) * s.Width + x0 + ox) * 4;
-                        s.Canvas[at] = (byte)(r / k); s.Canvas[at + 1] = (byte)(g / k); s.Canvas[at + 2] = (byte)(b / k); s.Canvas[at + 3] = 255;
+                        canvas[at] = (byte)(r / k); canvas[at + 1] = (byte)(g / k); canvas[at + 2] = (byte)(b / k); canvas[at + 3] = 255;
                     }
                 }
             }
-            surveyNote = string.Format("stitching {0}/{1} cells...", s.Next, s.Cells.Count);
-            if (s.Next < s.Cells.Count) return;
+        }
 
+        private void StitchSave(Stitching s)
+        {
             stitching = null;
             UnityEngine.Object.Destroy(s.Load);
             SurveyBook bk = s.Book;
@@ -349,7 +424,8 @@ namespace MapCamera
                 "left edge at x = {6:0.###}, top edge at z = {7:0.###}; world x = left + px / ppu, world z = top - py / ppu\r\n" +
                 "empty (transparent) where nothing was surveyed\r\n",
                 bk.Folder, s.Cells.Count, bk.Cell, s.Width, s.Height, ppu, s.MinX * bk.Cell, (s.MaxZ + 1) * bk.Cell));
-            byte[] canvas = s.Canvas;
+            byte[] canvas = s.Canvas, maskCanvas = s.MaskCanvas;
+            int masks = s.Masks, cellCount = s.Cells.Count;
             int w = s.Width, h = s.Height;
             surveyNote = "saving " + name;
             System.Threading.Interlocked.Increment(ref surveyWriting);
@@ -358,6 +434,12 @@ namespace MapCamera
                 try
                 {
                     PngWriter.Write(file2, canvas, w, h);
+                    if (masks > 0)
+                    {
+                        string mfile = Path.Combine(Path.GetDirectoryName(file2), Path.GetFileNameWithoutExtension(file2) + "_lowdetail.png");
+                        PngWriter.Write(mfile, maskCanvas, w, h);
+                        MelonLogger.Msg("MapCamera: saved " + Path.GetFileName(mfile) + " (white = the game's low-detail stand-in ground; " + masks + " of " + cellCount + " cells have a mask)");
+                    }
                     MelonLogger.Msg("MapCamera: saved " + name + " (" + (new FileInfo(file2).Length / 1024) + " KB)");
                     surveyNote = "saved " + name;
                 }
@@ -406,6 +488,7 @@ namespace MapCamera
         public void Put(SurveyCell c) { cells[Id(c.X, c.Z)] = c; darkLimit = -1f; }
         public List<SurveyCell> All() { return new List<SurveyCell>(cells.Values); }
         public string CellFile(int x, int z) { return Path.Combine(Path.Combine(Dir, "cells"), "c_" + x + "_" + z + ".png"); }
+        public string MaskFile(int x, int z) { return Path.Combine(Path.Combine(Dir, "cells"), "m_" + x + "_" + z + ".png"); }
 
         // Cells much darker than this place's usual light were taken at night or in a fade.
         public float DarkLimit()
