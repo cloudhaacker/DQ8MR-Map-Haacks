@@ -8,7 +8,7 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-24): player-made field picture
 
 Newest work first. Read this block and the last section of this file ("MapCamera 0.7.2 result; Map Haacks 0.16.0"); go to older sections only when needed.
-- Versions: Map Haacks 0.16.2 (seabed order and brightness match fixed; built, untested in game; 0.16.1 tested), MapCamera 0.7.3 (F5 can move; built, untested).
+- Versions: Map Haacks 0.17.0 (map scene, whole-land test; built, untested in game; 0.16.2 tested, beach good), MapCamera 0.7.3 (F5 can move; tested).
 - Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Both halves now exist (photos + fill). Next: his test of 0.16.0, then the open points in the last section.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
 - He isn't a coder: he tests in game and sends the log. Test zips use the ModHaacks layout (`ModHaacks/Map Haacks/MapHaacks.dll`, `ModHaacks/Map Haacks Camera/MapCamera.dll`), or Mod Haacks' loader puts its old copy back. Check the version line in the log first.
@@ -1381,3 +1381,10 @@ Next, in Map Haacks (not MapCamera, players don't have that):
 - Fog fix confirmed by the numbers: loaded land was 19% darker than the picture, now 6 to 8% brighter in red and green. Average and median give the same, so trees and shadows are not the reason. 0.16.2 measures the light at 1 unit a pixel instead of 4 (the game's textures may come out darker that small; a guess, check with the next screenshot: ratio per side, see above).
 - cloudhaacker's idea for the photo run (not built): hide the jump to midday and the block loading behind a small scene, the camera moving in to the hero looking at a map while the photos are taken, then back.
 - MapCamera 0.7.3 (built, untested): cloudhaacker asked to move the F5 view. WASD / arrows / left stick move it, Shift faster, C or R3 back over the hero, triggers also change the height. The game's detailed land stays loaded round the hero only; further away the field picture shows.
+
+## 0.16.2 result; Map Haacks 0.17.0: map scene and whole-land test (2026-12-24, built, untested in game)
+
+- 0.16.2 / MapCamera 0.7.3 (cloudhaacker, log 16:39): the beach looks good, moving in F5 works. Sea: queue 3001, order 0, shader Anim/World01_a1_c0_n1_Sea. Moving shows where the real land ends and the flat picture begins (3D pieces such as the big vine tree and the southeast tower stand on the flat picture), and the filled spots stay flat behind 3D things. Day and night screenshots still to come (brightness match, fog).
+- FieldScene.cs (his idea): FieldPhoto steps are now Waiting > Cover > Photos > Painting. Camera moves in behind the hero (1.1 s), the painted map (the copy FieldPhoto already has) covers the screen and fills in square by square, then 0.35 s hold and 0.9 s back out. Keys held off meanwhile (KeyHold, same reads as MapCamera's InputBlock). Photos stop after 60 s at the latest so the screen can't stay covered.
+- FieldLand.cs (test): L in the F5 view asks for all 58 blocks (the game keeps 67 at view distance Far) through FieldBlocks. Log: "whole land: N of 58 blocks up after S s, ... ms a frame". Open question: does loading go on while the game is held still (time scale 0)? If it works: use it in the map flight, the picture then only fills in until the land is there, and for the marked spots. Lower view distances keep fewer blocks; the Thor needs its own check.
+- Next ideas: start the photo run by itself the first time; tell the player when the game version changed.

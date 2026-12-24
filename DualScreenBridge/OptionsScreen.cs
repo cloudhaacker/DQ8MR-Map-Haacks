@@ -250,7 +250,7 @@ namespace DualScreenBridge
                     return;
                 }
                 Open(Ask.Picture,
-                    (FieldPhoto.Made ? "Make the field picture again?" : "Make the field picture?") + "\n\nBack on the field, stand still for about 10 seconds while your game photographs its land in midday light. Then it is painted while you play. It uses about 40 MB.",
+                    (FieldPhoto.Made ? "Make the field picture again?" : "Make the field picture?") + "\n\nBack on the field a map fills the screen for about 10 seconds while your game photographs its land. Then it is painted while you play. It uses about 40 MB.",
                     new[] { "Yes, make it", "No" }, 0);
             }
             else if (row == ClearRow)

@@ -24,7 +24,7 @@ namespace DualScreenBridge
         private const int Px = 480, Over = 2;               // pixels per 200 unit block; photographed at twice that, then averaged
         private const float Size = 200f;
         private const int MapTile = 512, MapCols = 4, MapRows = 3;     // the painted map's tiles a3 .. c6 cover this continent
-        private enum Step { Off, Waiting, Photos, Painting }
+        private enum Step { Off, Waiting, Cover, Photos, Painting }
         private static Step step;
         private static int tries;
         private static string note = "";
@@ -53,7 +53,7 @@ namespace DualScreenBridge
         internal static string Dir { get { return Path.Combine(Path.Combine(Path.Combine(Directory.GetParent(Application.dataPath).FullName, "UserData"), "DualScreenBridge"), "fieldpic"); } }
         internal static bool Made { get { return File.Exists(Path.Combine(Dir, "fieldfill.txt")); } }
         // While photos are taken the map key waits.
-        internal static bool Running { get { return step == Step.Photos; } }
+        internal static bool Running { get { return step == Step.Cover || step == Step.Photos || FieldScene.On; } }
         internal static bool Working { get { return step != Step.Off; } }
 
         internal static string State()
@@ -61,6 +61,7 @@ namespace DualScreenBridge
             switch (step)
             {
                 case Step.Waiting: return "Waiting";
+                case Step.Cover:
                 case Step.Photos: return "Photos";
                 case Step.Painting: return "Painting " + (paint != null ? paint.Percent : 0) + "%";
                 default: return Made ? "Made" : "Not made";
@@ -76,15 +77,21 @@ namespace DualScreenBridge
         }
 
         private static void Log(string s) { MelonLogger.Msg("field picture: " + s); }
-        private static void Say(string s, float seconds) { note = s; noteUntil = Time.unscaledTime + seconds; }
+        internal static void Say(string s, float seconds) { note = s; noteUntil = Time.unscaledTime + seconds; }
 
         // From BridgeMod.OnUpdate, every frame.
         public static void Tick()
         {
+            FieldScene.Tick();
             if (step == Step.Off) return;
             try
             {
                 if (step == Step.Waiting) Wait();
+                else if (step == Step.Cover)
+                {
+                    if (GameApi.MapNo() != MapGeo.FieldMap || GameApi.InBattle()) { FieldScene.End(); step = Step.Waiting; }
+                    else if (FieldScene.Covered) Begin();
+                }
                 else if (step == Step.Photos) Photos();
                 else if (painted != null) Show();
                 else if (paint != null) Say("Map Haacks: painting the field picture, " + paint.Percent + "%  (you can play on)", 1f);
@@ -93,6 +100,7 @@ namespace DualScreenBridge
             {
                 MelonLogger.Error("field picture: " + (e.InnerException ?? e));
                 if (step == Step.Photos) Finish("stopped by an error");
+                FieldScene.End();
                 step = Step.Off;
                 Say("Map Haacks: the field picture could not be made (see the log)", 8f);
             }
@@ -100,6 +108,7 @@ namespace DualScreenBridge
 
         public static void OnGUI()
         {
+            FieldScene.OnGUI();
             if (Time.unscaledTime > noteUntil || note.Length == 0 || Event.current.type != EventType.Repaint) return;
             var style = new GUIStyle(GUI.skin.label) { fontSize = Mathf.Max(12, Screen.height / 40), alignment = TextAnchor.MiddleCenter };
             var r = new Rect(0f, Screen.height * 0.04f, Screen.width, Screen.height * 0.06f);
@@ -118,7 +127,7 @@ namespace DualScreenBridge
                 Log("the game's painted map copied");
             }
             string detail;
-            if (MapKey.Busy || BridgeMod.RealMapOpen || Time.timeScale == 0f || GameApi.InBattle() || GameApi.HeroTransform() == null || !GameApi.PlayerFree(out detail)) return;
+            if (FieldScene.On || MapKey.Busy || BridgeMod.RealMapOpen || Time.timeScale == 0f || GameApi.InBattle() || GameApi.HeroTransform() == null || !GameApi.PlayerFree(out detail)) return;
             Start();
         }
 
@@ -188,6 +197,14 @@ namespace DualScreenBridge
             if (why != null) { Log("can't start: " + why); step = Step.Off; Say("Map Haacks: no field picture: " + why, 10f); return; }
             for (int z = 0; z < rows; z++)
                 for (int i = 0; i < cols; i++) squares.Add((minZ + z + 1) * 100 + minX + ((z & 1) == 0 ? i : cols - 1 - i));
+            step = Step.Cover;
+            const float perUnit = MapTile / 800f;            // the squares' part of the painted map's copy (see Finish)
+            FieldScene.Begin(map, MapCols * MapTile, MapRows * MapTile, new Rect((2900f - (2900f - Size * minX)) * perUnit - 3 * MapTile, (2100f + Size * minZ - 2100f) * perUnit, cols * Size * perUnit, rows * Size * perUnit), cols, rows);
+        }
+
+        // The map covers the screen: now the light and the land may jump.
+        private static void Begin()
+        {
             canvas = new byte[cols * Px * rows * Px * 4];
             bed = new byte[cols * (Px / 2) * rows * (Px / 2) * 4];
             seaPic = null;
@@ -232,8 +249,8 @@ namespace DualScreenBridge
         {
             if (GameApi.MapNo() != MapGeo.FieldMap) { Finish("the map changed"); return; }
             if (GameApi.InBattle()) { Finish("a fight started"); return; }
+            if (clock.Elapsed.TotalSeconds > 60) { Finish("it took too long"); return; }       // the screen is covered: never stay stuck
             if (Time.timeScale == 0f) { turn = Time.unscaledTime; return; }
-            Say("Map Haacks: photographing the field, stand still... " + at * 100 / squares.Count + "%", 1f);
             FieldKeep.HoldMidday();
             FieldBlocks.KeepAllOn();
             if (++frames > 2) worst = Mathf.Max(worst, Time.unscaledDeltaTime);
@@ -272,6 +289,7 @@ namespace DualScreenBridge
             }
             var w = Stopwatch.StartNew();
             Shoot(squares[at]);
+            FieldScene.Drawn(squares[at] % 100 - minX, squares[at] / 100 - 1 - minZ);
             shootMs += w.Elapsed.TotalMilliseconds;
             shotFrame = frames; failRow = 0; at++;
             turn = now;
@@ -423,6 +441,7 @@ namespace DualScreenBridge
         private static void Finish(string problem)
         {
             clock.Stop();
+            FieldScene.End();
             FieldBlocks.On = false;
             FieldBlocks.PutSwitchBack();
             FieldBlocks.Want.Clear();
@@ -446,7 +465,7 @@ namespace DualScreenBridge
                 SeaPic = seaPic, SeaSize = Px, Bed = under, Log = Log
             };
             map = null; mapNext = 0; seaPic = null;
-            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.16.2";
+            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.17.0";
             paint = p; painted = null;
             step = Step.Painting;
             new Thread(delegate ()

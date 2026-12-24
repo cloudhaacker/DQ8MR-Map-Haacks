@@ -2,6 +2,11 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.17.0 (test build)
+
+- Making the field picture is now a small scene: the camera moves in on the hero and a map is drawn square by square while your game photographs its land, so the change of light and the land popping in can't be seen.
+- Test, only with MapCamera's F5 view: L loads the whole continent as real 3D land instead of the flat picture.
+
 ## 0.16.2 (test build)
 
 - The sand at the beaches now lies under the water, not on top of it. The field picture doesn't have to be made again.
