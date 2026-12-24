@@ -2,6 +2,10 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.16.0 (test build)
+
+- **Field picture** on the options page: your own game photographs its whole land and fills in the bare spots, so the fly-away on the field shows the full land. It takes under a minute, is made once and is kept on your computer. Nothing from the game is in the download. First continent only for now.
+
 ## 0.15.4 (test build)
 
 - The fly-away map on the field can show the whole land, also where the game hasn't loaded it, with its bare spots filled in, if the fill pictures are installed. They aren't part of the download yet.

@@ -5,7 +5,7 @@ using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "Map Haacks", "0.15.4", "cloudhaacker (ideas, design, testing) and Claude (code)")]
+[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "Map Haacks", "0.16.0", "cloudhaacker (ideas, design, testing) and Claude (code)")]
 
 namespace DualScreenBridge
 {
@@ -71,12 +71,13 @@ namespace DualScreenBridge
 
         public override void OnGUI()
         {
-            try { MapKey.OnGUI(); } catch (Exception) { }
+            try { MapKey.OnGUI(); FieldPhoto.OnGUI(); } catch (Exception) { }
         }
 
         public override void OnUpdate()
         {
             try { MapKey.Update(); } catch (Exception e) { MelonLogger.Msg("map key: " + e.Message); }
+            FieldPhoto.Tick();
         }
 
         public override void OnDeinitializeMelon()

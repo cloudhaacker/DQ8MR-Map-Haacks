@@ -320,10 +320,24 @@ namespace DualScreenBridge
             return string.Format(CultureInfo.InvariantCulture, "{0}/{1} at {2:0},{3:0} size {4:0}x{5:0} height {6:0.0}..{7:0.0}{8}", r.transform.parent != null ? r.transform.parent.name : "", r.name, b.center.x, b.center.z, b.size.x, b.size.z, b.min.y, b.max.y, mats);
         }
 
+        // A new picture was made: everything of the old one goes, the new tiles load one by one.
+        internal static void Reload()
+        {
+            Strays(false);
+            if (root != null) UnityEngine.Object.Destroy(root);
+            root = under = patch = cover = null;
+            foreach (Mesh m in meshes) if (m != null) UnityEngine.Object.Destroy(m);
+            foreach (Texture2D t in textures) if (t != null) UnityEngine.Object.Destroy(t);
+            meshes.Clear(); textures.Clear(); tiles.Clear();
+            land = null; next = 0; read = failed = queueSet = false;
+        }
+
+        private static readonly List<Mesh> meshes = new List<Mesh>();
         private static void Read()
         {
             read = true;
-            string dir = Path.Combine(Path.Combine(Path.Combine(Directory.GetParent(Application.dataPath).FullName, "UserData"), "DualScreenBridge"), "fieldfill");
+            // 0.16.0: the picture the player's own game made comes first; else a fieldfill folder (cloudhaacker's survey picture).
+            string dir = FieldPhoto.Made ? FieldPhoto.Dir : Path.Combine(Path.GetDirectoryName(FieldPhoto.Dir), "fieldfill");
             string list = Path.Combine(dir, "fieldfill.txt");
             if (!File.Exists(list)) return;
             CultureInfo c = CultureInfo.InvariantCulture;
@@ -348,7 +362,7 @@ namespace DualScreenBridge
                     if (File.Exists(t.File)) tiles.Add(t);
                 }
             }
-            MelonLogger.Msg("field fill: " + tiles.Count + " tiles, ground height " + height.ToString("0.0", c));
+            MelonLogger.Msg("field fill: " + tiles.Count + " tiles from " + Path.GetFileName(dir) + ", ground height " + height.ToString("0.0", c));
         }
 
         private static void LoadOne()
@@ -384,6 +398,7 @@ namespace DualScreenBridge
 
             float u0 = border / size, u1 = 1f - u0;
             var mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
+            meshes.Add(mesh);
             // picture top left, top right, bottom right, bottom left
             mesh.vertices = new[] { new Vector3(t.X0, 0, t.Z0), new Vector3(t.X1, 0, t.Z0), new Vector3(t.X1, 0, t.Z1), new Vector3(t.X0, 0, t.Z1) };
             mesh.uv = new[] { new Vector2(u0, u1), new Vector2(u1, u1), new Vector2(u1, u0), new Vector2(u0, u0) };

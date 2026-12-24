@@ -19,6 +19,7 @@ namespace DualScreenBridge
     //   Chests on map            Off / Unopened / All (MapChests)
     //   Minimap chests           Game markers / Map Haacks (MiniChests: our pictures on MR's minimap chest markers)
     //   Town photos              On / Off (TownPhotos)
+    //   Field picture            Not made / Made; Confirm asks, then your own game makes it (FieldPhoto)
     //   Debug log                Off / On (DebugLog: extra log lines and test files, for bug reports)
     //   Save painted maps        Off / On; switching on asks first, with the space it may use
     //   Clear saved maps (X MB)  asks first
@@ -27,11 +28,11 @@ namespace DualScreenBridge
     // written to MelonPreferences.cfg straight away and takes effect on the next map press.
     internal class OptionsScreen : DQ8MR.Mods.Toolkit.ISubScreen
     {
-        private const int Rows = 13;
-        private const int ChestRow = 7, MiniChestRow = 8, TownRow = 9, DebugRow = 10, SaveRow = 11, ClearRow = 12;
+        private const int Rows = 14;
+        private const int ChestRow = 7, MiniChestRow = 8, TownRow = 9, PictureRow = 10, DebugRow = 11, SaveRow = 12, ClearRow = 13;
         private const int PopupClickBase = 100;
         private const float PanelX = 260f, PanelY = 43f, PanelW = 760f, PanelH = 634f;
-        private const float RowX = PanelX + 40f, RowW = 680f, RowH = 36f, RowStep = 40f, RowTop = PanelY + 66f;
+        private const float RowX = PanelX + 40f, RowW = 680f, RowH = 33f, RowStep = 37f, RowTop = PanelY + 66f;
         private const float PopW = 520f, PopItemH = 56f, PopItemStep = 64f;
         // What a whole playthrough of saved pictures may come to (about 1-2 MB per place).
         private const int SpaceEstimateMb = 300;
@@ -39,7 +40,7 @@ namespace DualScreenBridge
         private static readonly string[] Labels =
         {
             "Fly-away", "Map button", "Select also hides the UI", "Flight speed", "Map zoom speed",
-            "Map colour fade", "Cave fade", "Chests on map", "Minimap chests", "Town photos", "Debug log", "Save painted maps", "Clear saved maps",
+            "Map colour fade", "Cave fade", "Chests on map", "Minimap chests", "Town photos", "Field picture", "Debug log", "Save painted maps", "Clear saved maps",
         };
 
         private static readonly string[] Hints =
@@ -54,6 +55,7 @@ namespace DualScreenBridge
             "Chests on the full map: all (opened ones grey), unopened only, or none. Separate from the minimap's chests.",
             "How chests look on the minimap: Map Haacks chest pictures, or the game's own markers. Which chests show is the game's minimap chest option.",
             "Towns shown as a photo in place on the field during the fly-up (towns Map Haacks has placed), and the town fly-up without what lies outside the walls.",
+            "The land seen from high up during the field fly-up, made by your own game from its own land. Confirm to make it (about 20 seconds).",
             "Extra lines in the MelonLoader log and test pictures in UserData. Only needed for bug reports.",
             "Keep each place's painted map on disk, so the fly-away is smooth from the first press.",
             "Deletes the saved painted maps and remembered views. Each place is learned again.",
@@ -70,7 +72,7 @@ namespace DualScreenBridge
         private static readonly string[] MiniChestNames = { "Game markers", "Map Haacks" };
         private static readonly float[] Caves = { 0f, 0.5f, 1f };
 
-        private enum Ask { None, EnableSaving, Clear, Done }
+        private enum Ask { None, EnableSaving, Clear, Picture, Done }
 
         private object _nav, _clicks;
         private int _cursor;
@@ -119,7 +121,7 @@ namespace DualScreenBridge
                 }
                 if (click >= 0 && click < Rows)
                 {
-                    if (click == _cursor) { if (click >= SaveRow) confirm = true; else dx = 1; }
+                    if (click == _cursor) { if (click >= SaveRow || click == PictureRow) confirm = true; else dx = 1; }
                     _cursor = click;
                 }
                 if (dy != 0) _cursor = (_cursor + dy + Rows) % Rows;
@@ -191,6 +193,7 @@ namespace DualScreenBridge
                 case ChestRow: return ChestNames[Mathf.Clamp(MapKey.chestsPref.Value, 0, 2)];
                 case MiniChestRow: return MiniChestNames[MapKey.miniChestStylePref.Value != 0 ? 1 : 0];
                 case TownRow: return MapKey.townPhotosPref.Value ? "On" : "Off";
+                case PictureRow: return FieldPhoto.State();
                 case DebugRow: return MapKey.debugPref.Value ? "On" : "Off";
                 case SaveRow: return MapKey.savePicsPref.Value ? "On" : "Off";
                 default: return "";
@@ -217,6 +220,7 @@ namespace DualScreenBridge
                 case ChestRow: MapKey.chestsPref.Value = (Mathf.Clamp(MapKey.chestsPref.Value, 0, 2) + dx + 3) % 3; break;
                 case MiniChestRow: MapKey.miniChestStylePref.Value = MapKey.miniChestStylePref.Value != 0 ? 0 : 1; break;
                 case TownRow: MapKey.townPhotosPref.Value = !MapKey.townPhotosPref.Value; break;
+                case PictureRow: Press(row); return;
                 case DebugRow: MapKey.debugPref.Value = !MapKey.debugPref.Value; break;
                 case SaveRow: Press(row); return;
                 default: return;
@@ -236,6 +240,18 @@ namespace DualScreenBridge
                 Open(Ask.EnableSaving,
                     "Saving painted maps keeps a picture of each place where you open the map, so the fly-away is smooth from the very first press, even after restarting the game.\n\nThis may use up to about " + SpaceEstimateMb + " MB of space. Enable it?",
                     new[] { "Yes, save them", "No" }, 0);
+            }
+            else if (row == PictureRow)
+            {
+                if (FieldPhoto.Working)
+                {
+                    FieldPhoto.Cancel();
+                    if (FieldPhoto.Working) Open(Ask.Done, "The field picture is being painted. You can play on meanwhile.", new[] { "OK" }, 0);
+                    return;
+                }
+                Open(Ask.Picture,
+                    (FieldPhoto.Made ? "Make the field picture again?" : "Make the field picture?") + "\n\nBack on the field, stand still for about 10 seconds while your game photographs its land in midday light. Then it is painted while you play. It uses about 40 MB.",
+                    new[] { "Yes, make it", "No" }, 0);
             }
             else if (row == ClearRow)
             {
@@ -290,6 +306,7 @@ namespace DualScreenBridge
             {
                 SetSaving(true);
             }
+            else if (was == Ask.Picture) FieldPhoto.Request();
             else if (was == Ask.Clear)
             {
                 float before = _savedMb;
@@ -325,7 +342,7 @@ namespace DualScreenBridge
                 }
                 bool dim = !MapKey.flyPref.Value && i >= 3 && i <= 6; // the flight's own settings do nothing while it is off
                 GUI.Label(new Rect(r.x + 18f, r.y, r.width * 0.55f, r.height), Labels[i], dim ? _leftOff : focus ? _leftDark : _left);
-                GUI.Label(new Rect(r.x + r.width * 0.5f, r.y, r.width * 0.5f - 18f, r.height), "<   " + Value(i) + "   >", focus ? _rightDark : _right);
+                GUI.Label(new Rect(r.x + r.width * 0.5f, r.y, r.width * 0.5f - 18f, r.height), i == PictureRow ? Value(i) : "<   " + Value(i) + "   >", focus ? _rightDark : _right);
             }
             GUI.Label(new Rect(RowX, PanelY + PanelH - 50f, RowW, 40f), Hints[_cursor] + "     Back: done", _hint);
             if (popup) DrawPopup(skin);

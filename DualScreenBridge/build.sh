@@ -21,4 +21,5 @@ mcs -target:library -nostdlib -noconfig -nowarn:1701,1702 -out:"$out/MapHaacks.d
   -r:"$managed/UnityEngine.IMGUIModule.dll" -r:"$managed/UnityEngine.ParticleSystemModule.dll" -r:"$managed/UnityEngine.TextRenderingModule.dll" -r:"$managed/UnityEngine.PhysicsModule.dll" \
   -r:"$out/ref/Assembly-CSharp.dll" \
   -r:"$melon/MelonLoader.dll" -r:"$melon/0Harmony.dll" \
+  -resource:"$here/field_marks.bin",field_marks.bin \
   "$here"/*.cs

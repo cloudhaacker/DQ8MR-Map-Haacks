@@ -11,3 +11,6 @@ That is about 1.344 game-map px per world unit (stitch: 2.409 px per unit).
 
 Field_game_map_layer.jpg (4096x3113) = the game map warped into the turned stitch's frame; the fill marker page loads it
 as a see-through layer.
+
+**Corrected 2026-12-24:** this fit is about 5% too big and drifts toward the edges. The game's own formula matches the coast almost exactly:
+px = 3712 - 1.28 * world x, py = 2688 + 1.28 * world z on the 1024-per-tile assembly. Use that.

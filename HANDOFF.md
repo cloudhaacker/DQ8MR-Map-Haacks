@@ -7,9 +7,9 @@ Read this first when picking the project up in a new session.
 
 ## START HERE (2026-12-24): player-made field picture
 
-Newest work first. Read this block and the last section of this file ("MapCamera 0.7.1 result; next: the fill in C#"); go to older sections only when needed.
-- Versions: Map Haacks 0.15.4 (tested, fine), MapCamera 0.7.2 (built, untested: beach fix only).
-- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. The photo half works (5.7 s for the continent). Next is the fill half, in C#, inside Map Haacks.
+Newest work first. Read this block and the last section of this file ("MapCamera 0.7.2 result; Map Haacks 0.16.0"); go to older sections only when needed.
+- Versions: Map Haacks 0.16.0 (fill made in the game; built, checked offline on his real block picture, untested in game), MapCamera 0.7.2 (tested, beach is back).
+- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Both halves now exist (photos + fill). Next: his test of 0.16.0, then the open points in the last section.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
 - He isn't a coder: he tests in game and sends the log. Test zips use the ModHaacks layout (`ModHaacks/Map Haacks/MapHaacks.dll`, `ModHaacks/Map Haacks Camera/MapCamera.dll`), or Mod Haacks' loader puts its old copy back. Check the version line in the log first.
 
@@ -1357,3 +1357,13 @@ Next, in Map Haacks (not MapCamera, players don't have that):
 5. Feed FieldFill from the made picture instead of the fieldfill folder: under tiles, patch tiles, the still-sea cover (from the marks painted water), and land.png for MatchLight.
 6. Open: with Masterpiece Reborn's view distance on its lowest setting the near list is 26 long and is left alone, so no blocks can be asked for. Raise the setting for the run, or find another way in.
 7. Other continents: the block table has them, but they need the hero to be there, and marks of their own.
+
+## MapCamera 0.7.2 result; Map Haacks 0.16.0: the field picture made by the player's game (2026-12-24, built, untested in game)
+
+- 0.7.2 (cloudhaacker, log 13:00): 108 of 108 squares in 6.3 s, photo 24 ms on average (52 worst). The southeast beach is whole down to the waterline.
+- New files: FieldPhoto.cs (the block test's loading and photos, moved into the mod, plus clock and fight holds), FieldPaint.cs (fill.py + fill_tiles.py in C#, no Unity, background thread), field_marks.bin (his marks packed by tools/mapart/pack_marks.py, built into the DLL).
+- Use: options page > Field picture > Confirm. Waits for the field; if the painted map's textures (map_a3..c6Atlas) aren't in memory it asks on screen to open the map once; photos (hero stands still, midday, no fights), painting while playing, then FieldFill.Reload. Kept in UserData/DualScreenBridge/fieldpic (about 40 MB), which comes before the old fieldfill folder. Written to fieldpic.new first, swapped in when done.
+- Offline on his block picture (fieldpaint_test/run.sh): same 17 grass, 29 beach, 31 rock, 1 sea spot as fill.py; outside the spots the mean difference is 0.01 of 255, inside them 2.2 (patches are random). Against the survey's land.png: 99.8% of the land agrees, colour difference 4. About 10 s with mono here; the game's older Mono may be slower (the log gives fill and file seconds).
+- **Painted map alignment corrected:** the 1.344 px/unit fit in game_map_align.md is about 5% too big (edges off by up to 50 units). The game's own formula fits the coast almost exactly: on the 1024-per-tile assembly px = 3712 - 1.28 * x, py = 2688 + 1.28 * z (world units). FieldPaint uses it. cloudhaacker's marks were drawn over the old layer, so a few may sit slightly inward; they still look right.
+- Log lines: "field picture: photos done ...", "ground pieces found", "trees on the game's painted map: 8.4%" (offline value), "filled 17 grass ...", "N tiles written; fill .. s, files .. s", "field fill: N tiles from fieldpic".
+- Open: start it automatically the first time (now only from the options); view distance at its lowest (it stops with a message asking for Far); other continents (need marks; it stops with a message); remake after a game update (the version is only written in fieldfill.txt); Thor speed and memory (photo buffer 100 MB while it works); the dark jagged line along cliffs is a shoreline piece of the game that stays in the photo.

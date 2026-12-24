@@ -329,7 +329,7 @@ namespace DualScreenBridge
         private static bool CanOpen()
         {
             string detail;
-            if (BridgeMod.RealMapOpen || GameApi.InBattle() || !GameApi.PlayerFree(out detail)) return false;
+            if (FieldPhoto.Running || BridgeMod.RealMapOpen || GameApi.InBattle() || !GameApi.PlayerFree(out detail)) return false;
             return FieldGui() != null;
         }
 

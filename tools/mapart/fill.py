@@ -128,6 +128,7 @@ def main():
     ap.add_argument("--seed", type=int, default=8)
     ap.add_argument("--preview", default=None, help="also save a small JPEG preview here")
     ap.add_argument("--patches", default=None, help="also save only the painted spots here")
+    ap.add_argument("--live-sea", action="store_true", help="the picture has no colours stored under the sea (block picture)")
     a = ap.parse_args()
     rng = np.random.default_rng(a.seed)
 
@@ -136,7 +137,7 @@ def main():
     rgb = st[:, :, :3]
     alpha = st[:, :, 3]
     # "_land" stitch: the sea is see-through but its colours are still stored under the zero alpha (unsurveyed cells are black)
-    live_sea = bool(((alpha[::8, ::8] < 128) & (rgb[::8, ::8].sum(axis=2, dtype=np.int32) > 60)).mean() > 0.002)
+    live_sea = a.live_sea or bool(((alpha[::8, ::8] < 128) & (rgb[::8, ::8].sum(axis=2, dtype=np.int32) > 60)).mean() > 0.002)
     print("stitch", W, "x", H, "- sea is see-through" if live_sea else "- sea is in the picture")
 
     labels = label_maps(load_rgba(a.marks), W, H)
