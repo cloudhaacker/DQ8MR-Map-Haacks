@@ -38,6 +38,7 @@ namespace DualScreenBridge
         private enum State { Idle, Rising, Meeting, Blending, FadingIn, Open, Gathering, FadingOut, Falling }
         private static State state = State.Idle;
         internal static bool IsRising { get { return state == State.Rising; } }
+        internal static bool KeyPressed { get { return Pressed(); } }
         internal static bool Busy { get { return state != State.Idle; } }
         internal static Camera FlyCamera { get { return flyCam != null && flyGo != null && flyGo.activeInHierarchy ? flyCam : null; } }
         private static float t, k, alpha, stamp, openDeadline, savedTimeScale = 1f, heroH = 2.3f, mainNear = 0.3f, mainFar = 1000f;
@@ -46,6 +47,7 @@ namespace DualScreenBridge
         private static RenderTexture flyRt;
         private static bool hideShowPatched, closeOwn, paused;
         private const float FadeSeconds = 0.25f;
+        internal static MelonPreferences_Entry<bool> realLandPref;
         internal static MelonPreferences_Entry<float> settlePref, zoomSecondsPref, zoomInPref;
 
         // The flight: where it started (the game's camera), what it shows now, and where it meets the map.
@@ -100,6 +102,7 @@ namespace DualScreenBridge
                 feel.Value = 3;
                 MelonPreferences.Save();
             }
+            realLandPref = cat.CreateEntry("RealLand", true, null, "Load the whole continent as real 3D land for the field fly-away (a piece at a time while you walk, only with Masterpiece Reborn's view distance on Far). Off: the flat field picture shows further away", false, false, null);
             savePicsPref = cat.CreateEntry("SaveMapPictures", false, null, "Keep each place's painted map on disk (about 1-2 MB per place, up to a few hundred MB for the whole game) so the fly-away is ready from the first press, even after a restart. Off by default", false, false, null);
             viewZoomPref = cat.CreateEntry("ViewSwitchZoom", 1f, null, "1: switching between the town/dungeon map and the World view (A), and closing from the World view, zooms between them; 0: plain switch", false, false, null);
             townWorldPref = cat.CreateEntry("TownWorldScale", 48f, null, "How many times the World view's normal zoom a town's spot needs to look as big as the town map (48 fits Farebury)", false, false, null);
@@ -329,7 +332,7 @@ namespace DualScreenBridge
         private static bool CanOpen()
         {
             string detail;
-            if (FieldPhoto.Running || BridgeMod.RealMapOpen || GameApi.InBattle() || !GameApi.PlayerFree(out detail)) return false;
+            if (FieldPhoto.Running || TownOnField.FlyTestOn || BridgeMod.RealMapOpen || GameApi.InBattle() || !GameApi.PlayerFree(out detail)) return false;
             return FieldGui() != null;
         }
 

@@ -2,6 +2,13 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.18.0 (test build)
+
+- Making the field picture no longer asks you to open the map first.
+- The scene is now seen through the hero's eyes: he takes out his map, the camera looks down at it in his hands, and you stay there until it is done. At the end the squares turn from the painted map into the real land, and the camera pulls back out. The map button or Esc leaves early; the painting then finishes while you play.
+- The field fly-away shows real 3D land over the whole continent. It is loaded a piece at a time while you walk. This needs Masterpiece Reborn's view distance on Far; `RealLand` in MelonPreferences.cfg turns it off.
+- The filled-in spots no longer lie flat: they follow the height of the land around them, so the gaps in the north-east mountains and north of the big red tree should look like ground instead of holes. Make the field picture again to get this.
+
 ## 0.17.0 (test build)
 
 - Making the field picture is now a small scene: the camera moves in on the hero and a map is drawn square by square while your game photographs its land, so the change of light and the land popping in can't be seen.

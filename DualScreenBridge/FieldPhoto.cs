@@ -43,6 +43,7 @@ namespace DualScreenBridge
         private static int at, minX, minZ, cols, rows, frames, shotFrame, failRow;
         private static float turn, worst;
         private static double shootMs;
+        private static float[] tall;                       // how high the land is, a quarter of the photo's size
         private static byte[] canvas, bed, seaPic;        // bed: the ground without the sea over it, at half size
         private static readonly Stopwatch clock = new Stopwatch();
 
@@ -53,7 +54,8 @@ namespace DualScreenBridge
         internal static string Dir { get { return Path.Combine(Path.Combine(Path.Combine(Directory.GetParent(Application.dataPath).FullName, "UserData"), "DualScreenBridge"), "fieldpic"); } }
         internal static bool Made { get { return File.Exists(Path.Combine(Dir, "fieldfill.txt")); } }
         // While photos are taken the map key waits.
-        internal static bool Running { get { return step == Step.Cover || step == Step.Photos || FieldScene.On; } }
+        internal static bool Running { get { return UsingLand || FieldScene.On; } }
+        internal static bool UsingLand { get { return step == Step.Cover || step == Step.Photos; } }
         internal static bool Working { get { return step != Step.Off; } }
 
         internal static string State()
@@ -83,6 +85,7 @@ namespace DualScreenBridge
         public static void Tick()
         {
             FieldScene.Tick();
+            if (FieldKeep.NoFights && step != Step.Photos && !FieldScene.On) FieldKeep.NoFights = false;
             if (step == Step.Off) return;
             try
             {
@@ -93,6 +96,7 @@ namespace DualScreenBridge
                     else if (FieldScene.Covered) Begin();
                 }
                 else if (step == Step.Photos) Photos();
+                else if (FieldScene.On) Watch();
                 else if (painted != null) Show();
                 else if (paint != null) Say("Map Haacks: painting the field picture, " + paint.Percent + "%  (you can play on)", 1f);
             }
@@ -103,6 +107,26 @@ namespace DualScreenBridge
                 FieldScene.End();
                 step = Step.Off;
                 Say("Map Haacks: the field picture could not be made (see the log)", 8f);
+            }
+        }
+
+        // 0.18.0 (cloudhaacker): the player stays with the map until it is done. The painter has the land finished well before all its
+        // files are written; from then on the squares turn from the painted map into the real land.
+        private static float watchFrom;
+        private static bool turned;
+
+        private static void Watch()
+        {
+            if (!FieldScene.Covered) return;                                                   // already on its way out
+            FieldPaint p = paint;
+            if (painted != null && painted != "ok") { FieldScene.End(); return; }
+            if (!turned && p != null && p.SmallReady) { turned = true; FieldScene.Reveal(p.Small, p.SmallW, p.SmallH); p.Small = null; }
+            if (!turned && p != null) FieldScene.Note("Painting the land...  " + Mathf.Min(100, p.Percent * 100 / 60) + "%");
+            if (painted != null && FieldScene.Revealed) { Show(); FieldScene.End(); return; }
+            if (GameApi.InBattle() || GameApi.MapNo() != MapGeo.FieldMap || Time.unscaledTime - watchFrom > 90f || Input.GetKeyDown(KeyCode.Escape) || MapKey.KeyPressed)
+            {
+                Log("the scene ends early, painting goes on");
+                FieldScene.End();
             }
         }
 
@@ -123,12 +147,82 @@ namespace DualScreenBridge
             if (GameApi.MapNo() != MapGeo.FieldMap) { Say("Map Haacks: go out to the field to make the field picture", 1f); return; }
             if (map == null || mapNext < MapCols * MapRows)
             {
-                if (!CopyMap()) { Say("Map Haacks: open the map once, wait a moment and close it again", 1f); return; }
+                if (!CopyMap())
+                {
+                    if (map == null && Time.unscaledTime >= nextAsk) { nextAsk = Time.unscaledTime + 0.25f; AskForMap(); }
+                    return;
+                }
+                LetMapGo();
                 Log("the game's painted map copied");
             }
             string detail;
             if (FieldScene.On || MapKey.Busy || BridgeMod.RealMapOpen || Time.timeScale == 0f || GameApi.InBattle() || GameApi.HeroTransform() == null || !GameApi.PlayerFree(out detail)) return;
             Start();
+        }
+
+        // 0.18.0: the player doesn't have to open the map first. The game's map window (always in memory) names the file its painted
+        // field map is in; the game's own loader fetches it, as it does when the map opens, and it is given back once copied.
+        private static string mapFile;
+        private static float mapAsked = -1f, nextAsk;
+        private static bool mapOurs, mapFailed;
+
+        private static void AskForMap()
+        {
+            string why = null;
+            try
+            {
+                if (!mapFailed)
+                {
+                    Type resource = GameApi.Find("NGUIResource"), menus = GameApi.Find("SubMenuPrefabs");
+                    object res = GameApi.Invoke(null, resource, "get_Instance"), menu = GameApi.Invoke(null, menus, "get_Instance");
+                    if (mapFile == null)
+                    {
+                        string window = (string)GameApi.Invoke(null, resource, "ReplacePath", GameApi.GetField(menu, menus, "guiMapPrefabPath"));
+                        if (!(bool)GameApi.Invoke(res, resource, "IsLoaded", window))
+                        {
+                            if (mapAsked < 0f) { mapAsked = Time.unscaledTime; GameApi.Invoke(res, resource, "Load", window); }
+                            else if (Time.unscaledTime - mapAsked > 10f) why = "the map window did not load";
+                            if (why == null) { Say("Map Haacks: getting the map ready", 1f); return; }
+                        }
+                        else
+                        {
+                            var prefab = GameApi.Invoke(res, resource, "GetPrefabResource", window) as GameObject;
+                            Component part = prefab != null ? prefab.GetComponentInChildren(GameApi.Find("GUIMapWorldWindow"), true) : null;
+                            string file = part != null ? GameApi.GetField(part, null, "windowPrefabFilename") as string : null;
+                            if (string.IsNullOrEmpty(file)) why = "the map window names no field map";
+                            else { mapFile = (string)GameApi.Invoke(null, resource, "ReplacePath", file); mapAsked = -1f; }
+                        }
+                    }
+                    if (mapFile != null)
+                    {
+                        if ((bool)GameApi.Invoke(res, resource, "IsLoaded", mapFile))
+                        {
+                            if (mapAsked < 0f) mapAsked = Time.unscaledTime;
+                            else if (Time.unscaledTime - mapAsked > 10f) why = "loaded, but its pictures were not found";
+                        }
+                        else if (mapAsked < 0f)
+                        {
+                            mapAsked = Time.unscaledTime;
+                            mapOurs = true;
+                            GameApi.Invoke(res, resource, "Load", mapFile);
+                            Log("asked the game for its painted map (" + mapFile + ")");
+                        }
+                        else if (Time.unscaledTime - mapAsked > 15f) why = "it did not load in 15 s";
+                        if (why == null) { Say("Map Haacks: getting the map ready", 1f); return; }
+                    }
+                }
+            }
+            catch (Exception e) { why = (e.InnerException ?? e).Message; }
+            if (!mapFailed) { mapFailed = true; Log("could not fetch the painted map (" + why + "); the player has to open the map once"); }
+            Say("Map Haacks: open the map once, wait a moment and close it again", 1f);
+        }
+
+        private static void LetMapGo()
+        {
+            if (mapOurs && !BridgeMod.RealMapOpen)
+                try { Type t = GameApi.Find("NGUIResource"); GameApi.Invoke(GameApi.Invoke(null, t, "get_Instance"), t, "Unload", mapFile); }
+                catch (Exception e) { Log("painted map not given back: " + (e.InnerException ?? e).Message); }
+            mapOurs = false; mapAsked = -1f; mapFailed = false;
         }
 
         // One tile a frame, at half size. True when all are copied.
@@ -207,12 +301,14 @@ namespace DualScreenBridge
         {
             canvas = new byte[cols * Px * rows * Px * 4];
             bed = new byte[cols * (Px / 2) * rows * (Px / 2) * 4];
+            tall = new float[cols * Px / 4 * (rows * Px / 4)];
+            for (int i = 0; i < tall.Length; i++) tall[i] = FieldPaint.Unknown - 1f;
             seaPic = null;
             at = frames = shotFrame = failRow = 0; worst = 0f; shootMs = 0;
             turn = Time.unscaledTime;
             FieldKeep.NoFights = true;
             FieldKeep.BlockFights();
-            FieldBlocks.On = true;
+            FieldBlocks.On = FieldBlocks.Show = true;
             step = Step.Photos;
             Want();
             clock.Reset(); clock.Start();
@@ -368,6 +464,8 @@ namespace DualScreenBridge
                     shots[pass] = read.GetRawTextureData();
                 }
                 Paste(shots[0], shots[1], shots[2], x - minX, z - minZ);
+                foreach (Renderer r in sea) r.enabled = false;
+                Heights(cam, shots[0], shots[1], x - minX, z - minZ);
             }
             finally
             {
@@ -380,6 +478,77 @@ namespace DualScreenBridge
                 UnityEngine.Object.Destroy(read);
                 UnityEngine.Object.Destroy(go);
             }
+        }
+
+        // How high the land is, from the game's own fog: two small photos in a fog that runs from height 130 (none) to -5 (full), once
+        // black and once white. How far they differ is how deep in the fog a spot lies.
+        private const float FogTop = 130f, FogLow = -5f;
+        private static void Heights(Camera cam, byte[] black, byte[] white, int col, int row)
+        {
+            const int S = Px / 2, Q = Px / 4;
+            Color oldColor = RenderSettings.fogColor;
+            FogMode oldMode = RenderSettings.fogMode;
+            float oldStart = RenderSettings.fogStartDistance, oldEnd = RenderSettings.fogEndDistance;
+            RenderTexture was = cam.targetTexture, rt = RenderTexture.GetTemporary(S, S, 24, RenderTextureFormat.ARGB32);
+            var read = new Texture2D(S, S, TextureFormat.RGBA32, false);
+            var shot = new byte[2][];
+            try
+            {
+                cam.targetTexture = rt;
+                cam.backgroundColor = Color.black;
+                RenderSettings.fog = true;
+                RenderSettings.fogMode = FogMode.Linear;
+                RenderSettings.fogStartDistance = cam.transform.position.y - FogTop;
+                RenderSettings.fogEndDistance = cam.transform.position.y - FogLow;
+                for (int k = 0; k < 2; k++)
+                {
+                    RenderSettings.fogColor = k == 0 ? Color.black : Color.white;
+                    cam.Render();
+                    RenderTexture.active = rt;
+                    read.ReadPixels(new Rect(0, 0, S, S), 0, 0);
+                    shot[k] = read.GetRawTextureData();
+                }
+            }
+            finally
+            {
+                RenderSettings.fog = false;                      // the caller puts the game's own value back
+                RenderSettings.fogColor = oldColor; RenderSettings.fogMode = oldMode;
+                RenderSettings.fogStartDistance = oldStart; RenderSettings.fogEndDistance = oldEnd;
+                cam.targetTexture = was;
+                RenderTexture.active = null;
+                RenderTexture.ReleaseTemporary(rt);
+                UnityEngine.Object.Destroy(read);
+            }
+            const int Fine = Px * Over / S;
+            for (int y = 0; y < Q; y++)
+                for (int x = 0; x < Q; x++)
+                {
+                    float low = float.MaxValue;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        int sx = x * 2 + (k & 1), sy = S - 1 - y * 2 - (k >> 1), i = (sy * S + sx) * 4, f = ((sy * Fine + Fine / 2) * Px * Over + sx * Fine + Fine / 2) * 4;
+                        if (white[f] - black[f] + white[f + 1] - black[f + 1] + white[f + 2] - black[f + 2] > 60) continue;      // see-through
+                        int d = shot[1][i] - shot[0][i] + shot[1][i + 1] - shot[0][i + 1] + shot[1][i + 2] - shot[0][i + 2];
+                        if (d < 6) continue;                                                                               // takes no fog
+                        low = Mathf.Min(low, FogTop + (FogLow - FogTop) * d / 765f);
+                    }
+                    if (low < float.MaxValue) tall[(row * Q + y) * cols * Q + col * Q + x] = low;
+                }
+        }
+
+        // The field's flat ground lies at 20: if the measured heights don't show that, they are not used.
+        private static bool HeightsRight()
+        {
+            var count = new int[140];
+            int n = 0;
+            float high = 0f;
+            foreach (float h in tall) if (h > FieldPaint.Unknown) { n++; high = Mathf.Max(high, h); count[Mathf.Clamp((int)(h - FogLow), 0, 139)]++; }
+            int most = 0;
+            for (int i = 0; i < count.Length; i++) if (count[i] > count[most]) most = i;
+            float flat = most + FogLow + 0.5f;
+            bool good = n > tall.Length / 20 && Mathf.Abs(flat - FieldPaint.Plain) < 3f;
+            Log(string.Format(CultureInfo.InvariantCulture, "land heights: {0}% of the picture measured, most of it at {1:0}, highest {2:0}: {3}", n * 100L / tall.Length, flat, high, good ? "used" : "not used, the filled spots stay flat"));
+            return good;
         }
 
         private static void Paste(byte[] black, byte[] white, byte[] withSea, int col, int row)
@@ -441,12 +610,11 @@ namespace DualScreenBridge
         private static void Finish(string problem)
         {
             clock.Stop();
-            FieldScene.End();
-            FieldBlocks.On = false;
+            if (problem != null) FieldScene.End();
+            FieldBlocks.On = FieldBlocks.Show = false;
             FieldBlocks.PutSwitchBack();
             FieldBlocks.Want.Clear();
             FieldKeep.ReleaseClock();
-            FieldKeep.NoFights = false;
             byte[] photo = canvas, under = bed;
             canvas = bed = null;
             Log(string.Format(CultureInfo.InvariantCulture, "photos {0}: {1} of {2} squares in {3:0.0} s, {4:0} ms each, worst frame {5:0} ms, {6} blocks left out, sea sample {7}",
@@ -457,15 +625,18 @@ namespace DualScreenBridge
                 Say("Map Haacks: field picture stopped (" + problem + ")" + (step == Step.Waiting ? "; it tries again" : ""), 6f);
                 return;
             }
+            bool high = HeightsRight();
             var p = new FieldPaint
             {
+                Tall = high ? tall : null,
                 Photo = photo, W = cols * Px, H = rows * Px, Left = 2900.0 - 200 * minX, Top = 200.0 * minZ - 2100, Ppu = Px / (double)Size,
                 // GUIMapWorld's own rule: 800 units a tile, x from 2900 to the left, z from -2100 down; ours starts at tile a3.
                 Map = map, MapW = MapCols * MapTile, MapH = MapRows * MapTile, MapPpu = MapTile / 800.0, MapLeft = 2900 * MapTile / 800.0 - 3 * MapTile, MapTop = 2100 * MapTile / 800.0,
                 SeaPic = seaPic, SeaSize = Px, Bed = under, Log = Log
             };
-            map = null; mapNext = 0; seaPic = null;
-            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.17.0";
+            map = null; mapNext = 0; seaPic = null; tall = null;
+            turned = false; watchFrom = Time.unscaledTime;
+            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.18.0";
             paint = p; painted = null;
             step = Step.Painting;
             new Thread(delegate ()
@@ -498,7 +669,7 @@ namespace DualScreenBridge
     // The game's own block loading (MapCamera's BlockWorld): three small patches that do nothing unless photos are being taken.
     internal static class FieldBlocks
     {
-        public static bool On;
+        public static bool On, Show;                        // On: the land in Want is loaded. Show: it is also drawn, wherever the game's camera looks
         public static readonly List<int> Want = new List<int>();
         private const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
         private static bool patched;
@@ -545,8 +716,8 @@ namespace DualScreenBridge
             for (int i = 0; i < free.Count; i++) __1[free[free.Count - 1 - i]] = need[i];
         }
 
-        private static void BeforeDist(ref float __0) { if (On && __0 > 1000f) __0 = 1000f; }     // every tree in its near version
-        private static void AfterView(ref bool __result) { if (On) __result = true; }
+        private static void BeforeDist(ref float __0) { if (Show && __0 > 1000f) __0 = 1000f; }     // every tree in its near version
+        private static void AfterView(ref bool __result) { if (Show) __result = true; }
 
         // The game switches off blocks well behind its camera; held off while photos are taken.
         public static void KeepAllOn()

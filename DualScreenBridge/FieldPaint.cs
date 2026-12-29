@@ -38,8 +38,21 @@ namespace DualScreenBridge
         public int MarksW, MarksH;
         public double MarksLeft = 272, MarksTop = -2176, MarksPpu = 2.4094118 / 4;
 
+        // 0.18.0: how high the land is, a quarter of the photo's size, below Unknown where nothing was seen; or null (then all stays flat).
+        public float[] Tall;
+        public const float Unknown = -500f, Plain = 20f;
+
         public Action<string> Log = delegate { };
         public volatile int Percent;
+        // The finished land small and with the sea, RGB rows from the top (SmallW x SmallH), once SmallReady is true.
+        public byte[] Small;
+        public int SmallW, SmallH;
+        public volatile bool SmallReady;
+
+        // The filled spots' height: one value every Mesh quarter-pixels, a row more than needed each way.
+        internal const int Mesh = 4;
+        internal float[] Drape;
+        internal int DrapeW, DrapeH;
 
         private int qw, qh;                                 // a quarter of the photo's size: masks and rules work at this size
         private byte[] label;
@@ -95,6 +108,8 @@ namespace DualScreenBridge
             Percent = 60;
             Cover();
             TrimBed();
+            Shrink();
+            try { Raise(); } catch (Exception e) { Drape = null; Log("the filled spots stay flat: " + e.Message); }
             double fillSeconds = clock.Elapsed.TotalSeconds;
             int tiles = Write(dir, note);
             Percent = 100;
@@ -510,6 +525,131 @@ namespace DualScreenBridge
             Log("seabed: " + n + " spots under the sea");
         }
 
+        private void Shrink()
+        {
+            double sr = 40, sg = 90, sb = 130;
+            if (SeaPic != null)
+            {
+                sr = sg = sb = 0;
+                for (int i = 0; i + 2 < SeaPic.Length; i += 3) { sr += SeaPic[i]; sg += SeaPic[i + 1]; sb += SeaPic[i + 2]; }
+                int n = SeaPic.Length / 3; sr /= n; sg /= n; sb /= n;
+            }
+            var sea = new[] { sr, sg, sb };
+            var pic = new byte[qw * qh * 3];
+            for (int y = 0; y < qh; y++)
+                for (int x = 0; x < qw; x++)
+                {
+                    int d = (y * qw + x) * 3, a = 0;
+                    var c = new int[3];
+                    for (int k = 0; k < 4; k++)
+                    {
+                        int i = ((y * 4 + 1 + (k >> 1) * 2) * W + x * 4 + 1 + (k & 1) * 2) * 4, o = Photo[i + 3];
+                        a += o;
+                        for (int m = 0; m < 3; m++) c[m] += Photo[i + m] * o;
+                    }
+                    for (int m = 0; m < 3; m++) pic[d + m] = Byte((float)((c[m] + sea[m] * (1020 - a)) / 1020));
+                }
+            Small = pic; SmallW = qw; SmallH = qh;
+            SmallReady = true;
+        }
+
+        // 0.18.0 (cloudhaacker): the filled spots used to lie flat at the plain's height, which among mountains looks like a hole. Now
+        // each is a sheet hung between the ground round it: the land's height at its edges, evenly in between, down to the water at a
+        // shore. Never lower than the game's own flat filler, which it has to hide.
+        private void Raise()
+        {
+            if (Tall == null) return;
+            const int M = Mesh, Near = 5;
+            const float Shore = 3f;
+            int gw = qw / M + 1, gh = qh / M + 1;
+            var h = new float[gw * gh];
+            var floor = new float[gw * gh];
+            var kind = new byte[gw * gh];                      // 0 nothing here, 1 known, 2 to work out
+            var marked = new bool[gw * gh];
+            var some = new List<float>();
+            for (int y = 0; y < gh; y++)
+                for (int x = 0; x < gw; x++)
+                {
+                    int g = y * gw + x, mark = 0, wet = 0;
+                    some.Clear();
+                    floor[g] = Unknown;
+                    for (int j = Math.Max(0, y * M - Near); j <= Math.Min(qh - 1, y * M + Near); j++)
+                        for (int i = Math.Max(0, x * M - Near); i <= Math.Min(qw - 1, x * M + Near); i++)
+                        {
+                            int q = j * qw + i;
+                            float t = Tall[q];
+                            bool inside = label[q] != 0 && label[q] != Sea;
+                            if (Math.Abs(j - y * M) <= M / 2 && Math.Abs(i - x * M) <= M / 2)
+                            {
+                                if (inside) mark++;
+                                if (label[q] == Sea) wet++;
+                            }
+                            if (t <= Unknown) continue;
+                            if (inside) { if (Math.Abs(t - Plain) < 2.5f) floor[g] = Math.Max(floor[g], t + 0.5f); }
+                            else if (label[q] != Sea) some.Add(t);
+                        }
+                    if (mark > 0) { kind[g] = 2; marked[g] = true; }
+                    else if (some.Count >= 12)
+                    {
+                        some.Sort();
+                        h[g] = Math.Max(Shore, some[some.Count / 4] + 0.5f);       // low in the range: the ground, not the trees on it
+                        kind[g] = 1;
+                    }
+                }
+            // Next to a spot with nothing there: the shore.
+            for (int y = 0; y < gh; y++)
+                for (int x = 0; x < gw; x++)
+                {
+                    int g = y * gw + x;
+                    if (kind[g] != 0) continue;
+                    bool by = x > 0 && marked[g - 1] || x < gw - 1 && marked[g + 1] || y > 0 && marked[g - gw] || y < gh - 1 && marked[g + gw];
+                    if (by) { kind[g] = 1; h[g] = Shore; }
+                }
+            var free = new List<int>();
+            for (int g = 0; g < kind.Length; g++) if (kind[g] == 2) { free.Add(g); h[g] = Math.Max(Plain + 0.5f, floor[g]); }
+            for (int turn = 0; turn < 1500; turn++)
+            {
+                float most = 0f;
+                foreach (int g in free)
+                {
+                    int x = g % gw, y = g / gw, n = 0;
+                    float sum = 0f;
+                    if (x > 0 && kind[g - 1] != 0) { sum += h[g - 1]; n++; }
+                    if (x < gw - 1 && kind[g + 1] != 0) { sum += h[g + 1]; n++; }
+                    if (y > 0 && kind[g - gw] != 0) { sum += h[g - gw]; n++; }
+                    if (y < gh - 1 && kind[g + gw] != 0) { sum += h[g + gw]; n++; }
+                    if (n == 0) continue;
+                    float v = Math.Max(floor[g], h[g] + 1.7f * (sum / n - h[g]));
+                    most = Math.Max(most, Math.Abs(v - h[g]));
+                    h[g] = v;
+                }
+                if (most < 0.02f) break;
+            }
+            // A sheet's soft edge reaches a little past its spot: the values next to it go on outward.
+            for (int ring = 0; ring < 3; ring++)
+            {
+                var more = new List<KeyValuePair<int, float>>();
+                for (int y = 0; y < gh; y++)
+                    for (int x = 0; x < gw; x++)
+                    {
+                        int g = y * gw + x, n = 0;
+                        if (kind[g] != 0) continue;
+                        float sum = 0f;
+                        for (int j = Math.Max(0, y - 1); j <= Math.Min(gh - 1, y + 1); j++)
+                            for (int i = Math.Max(0, x - 1); i <= Math.Min(gw - 1, x + 1); i++)
+                                if (kind[j * gw + i] != 0) { sum += h[j * gw + i]; n++; }
+                        if (n > 0) more.Add(new KeyValuePair<int, float>(g, sum / n));
+                    }
+                foreach (var p in more) { h[p.Key] = p.Value; kind[p.Key] = 1; }
+            }
+            float low = 999f, high = -999f;
+            int up = 0;
+            foreach (int g in free) { low = Math.Min(low, h[g]); high = Math.Max(high, h[g]); if (h[g] > Plain + 5f) up++; }
+            for (int g = 0; g < kind.Length; g++) if (kind[g] == 0) h[g] = Plain + 0.5f;
+            Drape = h; DrapeW = gw; DrapeH = gh;
+            Log(string.Format(CultureInfo.InvariantCulture, "filled spots raised to meet the land: heights {0:0} to {1:0}, {2}% of them above the plain", low, high, free.Count > 0 ? up * 100 / free.Count : 0));
+        }
+
         // ---- files ----
 
         private int Write(string dir, string note)
@@ -555,6 +695,13 @@ namespace DualScreenBridge
                 }
             WritePng(Path.Combine(dir, "land.png"), land, lw, lh);
             list.AppendFormat(inv, "land land.png {0:0.0000} {1:0.0000} 4\r\n", Left, Top);
+            if (Drape != null)
+            {
+                var raw = new byte[Drape.Length * 4];
+                Buffer.BlockCopy(Drape, 0, raw, 0, raw.Length);
+                File.WriteAllBytes(Path.Combine(dir, "drape.raw"), raw);
+                list.AppendFormat(inv, "drape drape.raw {0:0.0000} {1:0.0000} {2:0.000000} {3} {4}\r\n", Left, Top, Mesh * 4 / Ppu, DrapeW, DrapeH);
+            }
             File.WriteAllText(Path.Combine(dir, "fieldfill.txt"), list.ToString());     // last: no list, no picture
             return n;
         }

@@ -55,7 +55,7 @@ namespace DualScreenBridge
             "Chests on the full map: all (opened ones grey), unopened only, or none. Separate from the minimap's chests.",
             "How chests look on the minimap: Map Haacks chest pictures, or the game's own markers. Which chests show is the game's minimap chest option.",
             "Towns shown as a photo in place on the field during the fly-up (towns Map Haacks has placed), and the town fly-up without what lies outside the walls.",
-            "The land seen from high up during the field fly-up, made by your own game from its own land. Confirm to make it (about 20 seconds).",
+            "The land seen from high up during the field fly-up, made by your own game from its own land. Confirm to make it (about 20 seconds, once).",
             "Extra lines in the MelonLoader log and test pictures in UserData. Only needed for bug reports.",
             "Keep each place's painted map on disk, so the fly-away is smooth from the first press.",
             "Deletes the saved painted maps and remembered views. Each place is learned again.",
@@ -250,7 +250,7 @@ namespace DualScreenBridge
                     return;
                 }
                 Open(Ask.Picture,
-                    (FieldPhoto.Made ? "Make the field picture again?" : "Make the field picture?") + "\n\nBack on the field a map fills the screen for about 10 seconds while your game photographs its land. Then it is painted while you play. It uses about 40 MB.",
+                    (FieldPhoto.Made ? "Make the field picture again?" : "Make the field picture?") + "\n\nBack on the field the hero takes out his map and watches it being drawn from your game's own land, about 20 seconds. You only do this once. It uses about 40 MB.",
                     new[] { "Yes, make it", "No" }, 0);
             }
             else if (row == ClearRow)

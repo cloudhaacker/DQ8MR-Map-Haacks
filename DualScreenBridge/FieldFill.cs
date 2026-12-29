@@ -50,7 +50,12 @@ namespace DualScreenBridge
                     float up = seen.transform.position.y - height;
                     float a = Mathf.Clamp01((up - 25f) / 55f);
                     a = a * a * (3f - 2f * a);
-                    if (!queueSet) { SetQueue(); FindSea(); MatchLight(seen); }
+                    if (!queueSet)
+                    {
+                        var watch = System.Diagnostics.Stopwatch.StartNew();
+                        SetQueue(); FindSea(); MatchLight(seen);
+                        MelonLogger.Msg("field fill: got ready for the flight in " + watch.ElapsedMilliseconds + " ms");
+                    }
                     if (seen.name == "MapCameraFlyTest")
                     {
                         if (testCam != seen) { testCam = seen; testNear = seen.nearClipPlane; }   // the test's own value, for the way down
@@ -359,7 +364,7 @@ namespace DualScreenBridge
             foreach (Mesh m in meshes) if (m != null) UnityEngine.Object.Destroy(m);
             foreach (Texture2D t in textures) if (t != null) UnityEngine.Object.Destroy(t);
             meshes.Clear(); textures.Clear(); tiles.Clear();
-            land = null; next = 0; read = failed = queueSet = false;
+            land = null; drape = null; next = 0; read = failed = queueSet = false;
         }
 
         private static readonly List<Mesh> meshes = new List<Mesh>();
@@ -376,6 +381,12 @@ namespace DualScreenBridge
                 string[] p = line.Trim().Split(' ');
                 if (p[0] == "height" && p.Length > 1) height = float.Parse(p[1], c);
                 else if (p[0] == "border" && p.Length > 2) { border = float.Parse(p[1], c); size = float.Parse(p[2], c); }
+                else if (p[0] == "drape" && p.Length > 6 && File.Exists(Path.Combine(dir, p[1])))
+                {
+                    byte[] raw = File.ReadAllBytes(Path.Combine(dir, p[1]));
+                    drapeX = float.Parse(p[2], c); drapeZ = float.Parse(p[3], c); drapeCell = float.Parse(p[4], c); drapeW = int.Parse(p[5], c); drapeH = int.Parse(p[6], c);
+                    if (raw.Length == drapeW * drapeH * 4) { drape = new float[drapeW * drapeH]; Buffer.BlockCopy(raw, 0, drape, 0, raw.Length); }
+                }
                 else if (p[0] == "land" && p.Length > 4 && File.Exists(Path.Combine(dir, p[1])))
                 {
                     var t = new Texture2D(2, 2, TextureFormat.RGBA32, false);
@@ -392,7 +403,49 @@ namespace DualScreenBridge
                     if (File.Exists(t.File)) tiles.Add(t);
                 }
             }
-            MelonLogger.Msg("field fill: " + tiles.Count + " tiles from " + Path.GetFileName(dir) + ", ground height " + height.ToString("0.0", c));
+            MelonLogger.Msg("field fill: " + tiles.Count + " tiles from " + Path.GetFileName(dir) + ", ground height " + height.ToString("0.0", c) + (drape != null ? ", filled spots follow the land" : ", filled spots flat"));
+        }
+
+        // 0.18.0: the height the filled spots are laid at (FieldPaint.Raise), null for older pictures: flat.
+        private static float[] drape;
+        private static int drapeW, drapeH;
+        private static float drapeX, drapeZ, drapeCell;
+
+        private static float Drape(float x, float z)
+        {
+            float u = Mathf.Clamp((drapeX - x) / drapeCell, 0f, drapeW - 1.001f), v = Mathf.Clamp((z - drapeZ) / drapeCell, 0f, drapeH - 1.001f);
+            int i = (int)u, j = (int)v, at = j * drapeW + i;
+            return Mathf.Lerp(Mathf.Lerp(drape[at], drape[at + 1], u - i), Mathf.Lerp(drape[at + drapeW], drape[at + drapeW + 1], u - i), v - j);
+        }
+
+        // One tile as a sheet: flat, or for the filled spots a grid that follows the land.
+        private static Mesh Sheet(Tile t, float u0, float u1)
+        {
+            int n = drape != null && !t.Under && !t.Cover && !t.Bed ? 32 : 1;
+            var v = new Vector3[(n + 1) * (n + 1)];
+            var uv = new Vector2[v.Length];
+            var col = new Color[v.Length];
+            for (int j = 0; j <= n; j++)
+                for (int i = 0; i <= n; i++)
+                {
+                    float a = i / (float)n, b = j / (float)n, x = Mathf.Lerp(t.X0, t.X1, a), z = Mathf.Lerp(t.Z0, t.Z1, b);
+                    int k = j * (n + 1) + i;
+                    v[k] = new Vector3(x, n > 1 ? Drape(x, z) - height - 0.5f : 0f, z);     // the patches' parent lies at height + 0.5
+                    uv[k] = new Vector2(Mathf.Lerp(u0, u1, a), Mathf.Lerp(u1, u0, b));
+                    col[k] = Color.white;
+                }
+            var tri = new int[n * n * 6];
+            for (int j = 0, k = 0; j < n; j++)
+                for (int i = 0; i < n; i++)
+                {
+                    int a = j * (n + 1) + i, b = a + n + 1;
+                    tri[k++] = a; tri[k++] = a + 1; tri[k++] = b + 1;
+                    tri[k++] = a; tri[k++] = b + 1; tri[k++] = b;
+                }
+            var mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
+            mesh.vertices = v; mesh.uv = uv; mesh.colors = col; mesh.triangles = tri;
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         private static void LoadOne()
@@ -430,14 +483,8 @@ namespace DualScreenBridge
             textures.Add(tex);
 
             float u0 = border / size, u1 = 1f - u0;
-            var mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
+            Mesh mesh = Sheet(t, u0, u1);
             meshes.Add(mesh);
-            // picture top left, top right, bottom right, bottom left
-            mesh.vertices = new[] { new Vector3(t.X0, 0, t.Z0), new Vector3(t.X1, 0, t.Z0), new Vector3(t.X1, 0, t.Z1), new Vector3(t.X0, 0, t.Z1) };
-            mesh.uv = new[] { new Vector2(u0, u1), new Vector2(u1, u1), new Vector2(u1, u0), new Vector2(u0, u0) };
-            mesh.colors = new[] { Color.white, Color.white, Color.white, Color.white };
-            mesh.triangles = new[] { 0, 1, 2, 0, 2, 3 };
-            mesh.RecalculateBounds();
             var go = new GameObject("MapHaacksFill" + next);
             go.transform.SetParent((t.Under ? under : t.Cover ? cover : t.Bed ? bed : patch).transform, false);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
