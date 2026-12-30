@@ -5,11 +5,12 @@
 
 Read this first when picking the project up in a new session.
 
-## START HERE (2026-12-24): player-made field picture
+## START HERE (2026-12-30): first public test release
 
-Newest work first. Read this block and the last section of this file ("MapCamera 0.7.2 result; Map Haacks 0.16.0"); go to older sections only when needed.
+Newest work first. Read this block, then the last two sections of this file ("0.18.1" and "Next steps"); go to older sections only when needed.
 - Versions: Map Haacks 0.18.1 (first-person map scene reworked, real land in the flight, raised patches; built, untested in game; 0.16.2 tested, beach good), MapCamera 0.7.3 (F5 can move; tested).
-- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Both halves now exist (photos + fill). Next: his test of 0.16.0, then the open points in the last section.
+- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: his test of 0.18.1, then the order in "Next steps" at the end.
+- Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
 - He isn't a coder: he tests in game and sends the log. Test zips use the ModHaacks layout (`ModHaacks/Map Haacks/MapHaacks.dll`, `ModHaacks/Map Haacks Camera/MapCamera.dll`), or Mod Haacks' loader puts its old copy back. Check the version line in the log first.
 
@@ -1407,3 +1408,25 @@ Next, in Map Haacks (not MapCamera, players don't have that):
 - New file HeroLook.cs, apart from the photo scene on purpose: Begin, HoldStill, Show(seconds, picture, screen rect), WhiteAt, Drop, Done. Steps: glide 1.6 s, beat 0.45, down 0.95, white 0.6; out 2.7 s. The near plane is cut past his face close up, so the inside of the head doesn't show.
 - Plan (cloudhaacker): two separate choices. HOW the map opens: 1 standard (just opens), 2 the hero's map (HeroLook), 3 fly-up. WHICH map it shows: a separate set of map styles. Today's "Fly-away On/Off" row would become "Map opens with: Standard / Hero's map / Fly-up". HeroLook then needs a short version (about 1 to 1.5 s) for everyday use. Not started; first get the animation right.
 - Thor: 0.18.x needs nothing new from the app (the files that talk to it have not changed in this repo). cloudhaacker's controller did not work in our DroidDeck but did in the official one (2026-12-30). Our branch dual-screen-map is on 0.7.1; dual-screen-0.8 (0.8.0085, with later zoom and volume fixes) was waiting for his Thor test on 2026-12-17; upstream is at 0.9.0 since 2026-12-24. That work belongs to the DroidDeck DS chat.
+
+## Next steps (agreed direction with cloudhaacker, 2026-12-30; nothing below is built yet)
+
+Order he gave: finish the 0.18.1 test, then the land round Farebury, then times of day. The painted art styles come later. He hopes a first public test release is close. The split between "before" and "after" the release is Claude's suggestion, not decided.
+
+1. 0.18.1 test on Windows: the hero's-map animation from several facings, smoothness while walking with all land loaded, the two raised areas.
+2. Land round Farebury in the town fly-up, so it looks like continuous land.
+   - Have: the town's place on the field (TownOnField places: scale 1.0586, turn 37.27, -1590.14, -1308.86, height 30.3), the field picture on disk (fieldpic tiles), TownOnField's outline of the walls and its switching off of town pieces outside them.
+   - Plan: in the town flight, lay the FieldFill tiles near the town through the inverse of that placement, under the town, with the town's own spot cut out by the outline and a soft edge. Fade in with height like the town sheet. MatchLight against the town's own ground, FogLift as on the field.
+   - The land is not flat (Farebury sits at 30, the plain at 20): keep the measured heights (FieldPhoto `tall`) on disk for all land and bend the tiles by them as FieldFill.Sheet does for the filled spots. That needs the picture made once more.
+   - The real 3D field can't be loaded in a town (0.8.4 notes: separate maps), so trees and hills there are a picture. From above that is fine; low in the climb it will look flat, so test how early it may show.
+   - Problems to expect: the town's ground mesh reaches past the walls (116 x 176 m), the seam at the walls, gates and roads that must meet.
+   - Each further town needs its placement: 0.12.6's gate log measures it when he walks in and out of the gates. Without a placement or a field picture, the flight stays as it is today.
+3. Times of day (bands in xmap: morning 6, noon 9, evening 17, night 19, an hour of change between).
+   - Today: one midday photo set, tinted to the current light by MatchLight. First compare that at morning, evening and night, with screenshots at the same spot; if the tint is good enough for the field, no more sets are needed there.
+   - What a tint can't do: lamps, lit windows, long shadows. That matters most in towns, so take town photos per band first.
+   - If the field needs it: the photo run takes 7 s a band, so all four in one go is possible behind the map scene (about 30 s of photos plus painting each; about 40 MB each). The filled spots only need choosing once.
+   - Older plan with details: "Survey plan addition: time of day".
+4. How the map opens (Standard / Hero's map / Fly-up) and the map styles, as two separate settings: see 0.18.1.
+5. Later: painted art styles (a filter tool on Windows; look F2, watercolour with crisp edges), other continents (need his marks), HD and Live styles for towns and caves, the Thor.
+
+Before a first public test release: 1 and 2 done, a run on a second save, options texts and README checked, ModHaacks zip, merge into main. Field picture for the first continent only, said plainly. Release notes say that cloudhaacker designs and tests and Claude writes the code.
