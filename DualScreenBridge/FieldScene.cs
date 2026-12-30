@@ -1,10 +1,9 @@
 // The scene round FieldPhoto, and the real land for the field flight. Map Haacks 0.17.0 / 0.18.0.
 //
-// FieldScene: cloudhaacker's idea for the photo run. The jump to midday and the land popping in are hidden: the hero takes out his map
-// (the game's own pose for it), the camera goes over his head and looks down at the map in his hands as if through his eyes, and the
-// map is drawn square by square as the squares are photographed. The player stays there while the land is painted; then the squares
-// turn from the painted map into the real land, and the camera pulls back out. The map is the player's own game's painted map.
-// The game's keys are held off meanwhile; the map key or Esc leaves early while painting.
+// FieldScene: cloudhaacker's idea for the photo run. The jump to midday and the land popping in are hidden behind the map in the
+// hero's hands (HeroLook.cs has the camera). The map is drawn square by square as the squares are photographed. The player stays there
+// while the land is painted; then the squares turn from the painted map into the real land, and the camera goes back out. The map is
+// the player's own game's painted map. The game's keys are held off meanwhile; the map key or Esc leaves early while painting.
 //
 // FieldLand: the game keeps up to 67 land blocks, the first continent has 58. While the hero walks the field they are loaded one at a
 // time, so the fly-away shows real land everywhere, with the flat picture only under it. L in the F5 view switches it off and on.
@@ -19,8 +18,7 @@ namespace DualScreenBridge
 {
     internal static class FieldScene
     {
-        private const float In = 1.7f, Out = 1.5f, Hold = 0.9f, Turn = 2.4f, Flip = 0.45f;
-        private const float Body = 1.76f;                   // the hero without what he holds
+        private const float In = HeroLook.In, Out = HeroLook.Out, Hold = 0.9f, Turn = 2.4f, Flip = 0.45f;
         private enum Part { Off, In, Full, Out }
         private static Part part;
         private static float since;                         // unscaled time the part began
@@ -49,8 +47,7 @@ namespace DualScreenBridge
             map = Picture(picture, w, h);
             uv = new Rect(area.x / w, 1f - (area.y + area.height) / h, area.width / w, area.height / h);
             KeyHold.Set(true);
-            Motion(true);
-            haveAim = false;
+            try { HeroLook.Begin(); } catch (Exception e) { MelonLogger.Msg("hero's map: " + (e.InnerException ?? e).Message); }
             Go(Part.In);
         }
 
@@ -92,13 +89,6 @@ namespace DualScreenBridge
 
         private static void Drop(ref Texture2D t) { if (t != null) UnityEngine.Object.Destroy(t); t = null; }
 
-        // The game's own "looking at the map" pose (guidmap.SetMapMotion does nothing while riding or flying).
-        private static void Motion(bool on)
-        {
-            try { GameApi.Invoke(null, GameApi.Find("guidmap"), on ? "SetMapMotion" : "ResetMapMotion"); }
-            catch (Exception e) { MelonLogger.Msg("field picture: hero's map pose " + (on ? "not set: " : "not ended: ") + (e.InnerException ?? e).Message); }
-        }
-
         // Every frame.
         internal static void Tick()
         {
@@ -107,8 +97,7 @@ namespace DualScreenBridge
             if (part == Part.Out && t >= Out)
             {
                 part = Part.Off;
-                DropCamera();
-                Motion(false);
+                HeroLook.Done();
                 KeyHold.Set(false);
                 Drop(ref map); Drop(ref live);
                 if (paper != null) { paper.Release(); UnityEngine.Object.Destroy(paper); paper = null; }
@@ -117,116 +106,17 @@ namespace DualScreenBridge
             }
             try
             {
+                HeroLook.HoldStill();
                 DrawPaper();
-                if (part == Part.In) { Move(t / In); if (t >= In) { Go(Part.Full); DropCamera(); } }
-                else if (part == Part.Out) Move(1f - t / Out);
+                if (part == Part.In) { HeroLook.Show(t, paper, PaperRect()); if (t >= In) { Go(Part.Full); HeroLook.Drop(); } }
+                else if (part == Part.Out) HeroLook.Show(In * (1f - t / Out), paper, PaperRect());
             }
             catch (Exception e)
             {
                 MelonLogger.Msg("field picture: scene camera: " + (e.InnerException ?? e).Message);
-                DropCamera();
+                HeroLook.Drop();
                 if (part == Part.In) Go(Part.Full);          // the picture still gets made, just without the camera move
             }
-        }
-
-        // ---- the camera, and the map in the hero's hands ----
-
-        private static Camera cam;
-        private static GameObject held;                     // the map as a sheet in the world, where the screen's map will be
-        private static Material heldMat;
-        private static bool haveAim, bonesLogged;
-        private static Vector3 aim;                         // where the map is held, smoothed
-        private static Transform left, right;
-
-        private static void Move(float k)
-        {
-            Camera main = null;
-            foreach (Camera c in Camera.allCameras) if (c.name == "a main") main = c;
-            Transform hero = GameApi.HeroTransform();
-            if (main == null || hero == null) { DropCamera(); return; }
-            if (cam == null)
-            {
-                cam = new GameObject("MapHaacksScene").AddComponent<Camera>();
-                cam.CopyFrom(main);
-                cam.depth = main.depth + 0.1f;
-                FindHands(hero);
-            }
-            Vector3 pos, rot, face = hero.forward;
-            if (LivePosProbe.Read(out pos, out rot)) face = Quaternion.Euler(0f, rot.y * Mathf.Rad2Deg, 0f) * Vector3.forward;
-            face.y = 0f; face.Normalize();
-            Vector3 eyes = hero.position + Vector3.up * Body * 0.93f + face * Body * 0.13f;       // just in front of the forehead
-            Vector3 want = hero.position + Vector3.up * Body * 0.66f + face * Body * 0.34f;
-            if (left != null && right != null)
-            {
-                Vector3 mid = (left.position + right.position) / 2f + Vector3.up * 0.04f, off = mid - hero.position;
-                // Only when both hands really are up in front of him, as in the map pose.
-                if (Vector3.Dot(off, face) > Body * 0.1f && off.y > Body * 0.4f && off.y < Body * 0.85f && (left.position - right.position).magnitude < Body * 0.6f) want = mid;
-            }
-            aim = haveAim ? Vector3.Lerp(aim, want, 1f - Mathf.Exp(-Time.unscaledDeltaTime * 8f)) : want;
-            haveAim = true;
-            Vector3 look = aim - eyes;
-            if (look.sqrMagnitude < 0.04f) look = (face - Vector3.up).normalized * 0.5f;
-            Quaternion end = Quaternion.LookRotation(look, Vector3.up);
-
-            k = Mathf.Clamp01(k);
-            float e = k * k * (3f - 2f * k);
-            Vector3 from = main.transform.position, over = hero.position + Vector3.up * Body * 1.75f - face * Body * 0.35f;     // over his head, never through it
-            cam.transform.position = (1f - e) * (1f - e) * from + 2f * e * (1f - e) * over + e * e * eyes;
-            cam.transform.rotation = Quaternion.Slerp(main.transform.rotation, end, e);
-            cam.fieldOfView = Mathf.Lerp(main.fieldOfView, 50f, e);
-            cam.nearClipPlane = Mathf.Min(main.nearClipPlane, 0.05f);
-
-            // Placed so that at the end of the way in it fills exactly the spot where the screen's map takes over.
-            if (held == null)
-            {
-                held = GameObject.CreatePrimitive(PrimitiveType.Quad);
-                held.name = "MapHaacksHeldMap";
-                Collider touch = held.GetComponent<Collider>();
-                if (touch != null) UnityEngine.Object.Destroy(touch);
-                if (heldMat == null) heldMat = new Material(Shader.Find("Sprites/Default")) { hideFlags = HideFlags.HideAndDontSave };
-                heldMat.mainTexture = paper;
-                heldMat.renderQueue = 5000;
-                Renderer r = held.GetComponent<Renderer>();
-                r.sharedMaterial = heldMat;
-                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                r.receiveShadows = false;
-                r.sortingOrder = 50;
-            }
-            held.layer = hero.gameObject.layer;
-            Renderer skin = hero.GetComponentInChildren<SkinnedMeshRenderer>();
-            if (skin != null) held.layer = skin.gameObject.layer;       // a layer the game's camera draws
-            float tall = 2f * look.magnitude * Mathf.Tan(25f * Mathf.Deg2Rad);     // the screen's height at that distance
-            Rect p = PaperRect();
-            float sh = Screen.height, sw = Screen.width, grow = Mathf.Clamp01(e * 5f);
-            held.transform.rotation = end;
-            held.transform.position = eyes + look + end * new Vector3((p.center.x - sw / 2f) / sh * tall, (sh / 2f - p.center.y) / sh * tall, 0f);
-            held.transform.localScale = new Vector3(p.width / sh * tall, p.height / sh * tall, 1f) * Mathf.Max(0.01f, grow);
-        }
-
-        private static void FindHands(Transform hero)
-        {
-            left = right = null;
-            var names = new List<string>();
-            foreach (SkinnedMeshRenderer r in hero.GetComponentsInChildren<SkinnedMeshRenderer>())
-                foreach (Transform b in r.bones)
-                {
-                    if (b == null || names.Contains(b.name)) continue;
-                    names.Add(b.name);
-                    string n = b.name.ToLowerInvariant();
-                    if (!n.Contains("hand") && !n.Contains("wrist")) continue;
-                    bool l = n.Contains("left") || n.EndsWith("_l") || n.EndsWith("l") || n.StartsWith("l_") || n.Contains("_l_") || n.StartsWith("lhand");
-                    if (l) { if (left == null) left = b; } else if (right == null) right = b;
-                }
-            if (bonesLogged) return;
-            bonesLogged = true;
-            MelonLogger.Msg("field picture: hero's hands " + (left != null && right != null ? left.name + ", " + right.name : "not found by name") + "; bones: " + string.Join(" ", names.ToArray()));
-        }
-
-        private static void DropCamera()
-        {
-            if (cam != null) UnityEngine.Object.Destroy(cam.gameObject);
-            if (held != null) UnityEngine.Object.Destroy(held);
-            cam = null; held = null;
         }
 
         // ---- the map itself, drawn into a picture that both the sheet in his hands and the screen show ----
@@ -252,7 +142,6 @@ namespace DualScreenBridge
                 if (paper != null) UnityEngine.Object.Destroy(paper);
                 paper = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32) { hideFlags = HideFlags.HideAndDontSave };
                 paper.Create();
-                if (heldMat != null) heldMat.mainTexture = paper;
             }
             w = paper.width; h = paper.height;
             if (ink == null) ink = new Material(Shader.Find("Sprites/Default")) { hideFlags = HideFlags.HideAndDontSave };
@@ -303,19 +192,18 @@ namespace DualScreenBridge
         {
             if (part == Part.Off || paper == null || Event.current.type != EventType.Repaint) return;
             float t = Time.unscaledTime - since, a = 1f;
-            if (part == Part.In) a = Mathf.Clamp01((t / In - 0.82f) / 0.16f);
-            else if (part == Part.Out) a = Mathf.Clamp01(1f - t / Out / 0.18f);
+            if (part == Part.In) a = HeroLook.WhiteAt(t);
+            else if (part == Part.Out) a = HeroLook.WhiteAt(In * (1f - t / Out));
             if (a <= 0f) return;
             Color old = GUI.color;
             float sw = Screen.width, sh = Screen.height;
             Rect p = PaperRect();
-            GUI.color = new Color(0.13f, 0.09f, 0.06f, a);                                                   // the dark round it
+            GUI.color = new Color(1f, 1f, 1f, a);                                                              // white all round
             GUI.DrawTexture(new Rect(0, 0, sw, sh), Texture2D.whiteTexture);
-            GUI.color = new Color(1f, 1f, 1f, a);
             GUI.DrawTexture(p, paper, ScaleMode.StretchToFill, false);
             var style = new GUIStyle(GUI.skin.label) { fontSize = Mathf.Max(12, Screen.height / 36), alignment = TextAnchor.MiddleCenter };
             style.normal.textColor = Color.white;
-            GUI.color = new Color(0.95f, 0.88f, 0.72f, a);
+            GUI.color = new Color(0.36f, 0.25f, 0.14f, a);
             bool all = done >= cols * rows;
             GUI.Label(new Rect(0, p.yMax, sw, sh - p.yMax), all && note != null ? note : "Drawing the map...  " + done * 100 / Mathf.Max(1, cols * rows) + "%", style);
             GUI.color = old;

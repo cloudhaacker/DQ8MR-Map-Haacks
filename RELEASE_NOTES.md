@@ -2,6 +2,11 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.18.1 (test build)
+
+- The map scene again, step by step: the camera glides up into the hero's head whichever way he is facing, looks out of his eyes for a moment, looks down as the map comes up into his hands, and everything round the map fades to white. Leaving goes the same way back.
+- Fixed: the camera could swing to the wrong side, so the hero seemed to turn first.
+
 ## 0.18.0 (test build)
 
 - Making the field picture no longer asks you to open the map first.
