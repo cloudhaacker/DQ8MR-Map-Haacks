@@ -23,16 +23,15 @@ namespace DualScreenBridge
         private static Camera cam;
         private static GameObject held;                     // the map as a sheet in the world, where the screen's map will be
         private static Material heldMat;
-        private static bool ready, pose, bonesLogged, turnLogged, haveAim, looked, skyLogged;
-        private static Vector3 face, gameRot, aim;          // aim: where he holds the map, from his feet
-        private static float wide, poseAt;                  // how wide the map in his hands is; when the pose began
+        private static bool ready, pose, turnLogged, armsLogged;
+        private static Vector3 face, gameRot;
+        private static float lift;                          // how far his arms are up to the map, 0 to 1
         private static bool haveRot;
-        private static Transform left, right;
 
         internal static void Begin()
         {
-            ready = pose = haveAim = turnLogged = looked = false;
-            left = right = null;
+            ready = pose = turnLogged = false;
+            lift = 0f;
             Transform hero = GameApi.HeroTransform();
             if (hero == null) return;
             face = hero.forward;                            // the game stores his turn mirrored; the model itself is right
@@ -41,6 +40,7 @@ namespace DualScreenBridge
             face.Normalize();
             Vector3 pos;
             haveRot = LivePosProbe.Read(out pos, out gameRot);
+            FindArms(hero);
             ready = true;
         }
 
@@ -62,6 +62,7 @@ namespace DualScreenBridge
         internal static void Done()
         {
             Drop();
+            LowerArms();
             if (pose) Pose(false);
             ready = false;
         }
@@ -92,31 +93,19 @@ namespace DualScreenBridge
             cam.clearFlags = CameraClearFlags.SolidColor;
             Color haze = RenderSettings.fogColor; haze.a = 1f;
             cam.backgroundColor = haze;
-            LogSky(main, k);
 
             bool mapOut = k > Near * 0.45f;                 // he reaches for it as the camera comes up behind him
             if (mapOut != pose) Pose(mapOut);
             float near = Ease(k / Near), over = Ease((k - OverFrom) / Over), zoom = Ease((k - ZoomFrom) / Zoom), rise = Ease((k - Near * 0.6f) / (Near * 0.4f + Over * 0.6f));
             Vector3 feet = hero.position, head = feet + Vector3.up * Body * 0.92f;
 
-            // Where he holds the map, and how wide his hands are apart.
-            if (pose && !looked && Time.unscaledTime - poseAt > 0.45f) { looked = true; FindHands(hero, feet); }
-            Vector3 want = Vector3.up * Body * 0.66f + face * Body * 0.34f;
-            float span = 0.5f;
-            if (left != null && right != null)
-            {
-                want = (left.position + right.position) / 2f - feet;
-                span = Mathf.Clamp((left.position - right.position).magnitude + 0.04f, 0.4f, 0.62f);
-            }
-            float soft = haveAim ? 1f - Mathf.Exp(-Time.unscaledDeltaTime * 6f) : 1f;
-            aim = Vector3.Lerp(aim, want, soft); wide = Mathf.Lerp(wide, span, soft);
-            haveAim = true;
+            lift = rise;                                    // Arms() brings his hands to it
 
             // The last spot, over the map, where it fills just the part of the screen it has afterwards.
-            float sh = Screen.height, sw = Screen.width, tall = wide * sh / at.width, away = tall / 2f / Mathf.Tan(Lens / 2f * Mathf.Deg2Rad);
-            Vector3 dir = (face * 0.44f - Vector3.up * 0.9f).normalized;
+            float sh = Screen.height, sw = Screen.width, tall = Wide * sh / at.width, away = tall / 2f / Mathf.Tan(Lens / 2f * Mathf.Deg2Rad);
+            Vector3 dir = Look();
             Quaternion down = Quaternion.LookRotation(dir, Vector3.up);
-            Vector3 sheet = feet + aim + dir * 0.03f;       // a touch under his hands, so his fingers lie on it
+            Vector3 sheet = feet + Held();
             Vector3 last = sheet - dir * away - down * new Vector3((at.center.x - sw / 2f) / sh * tall, (sh / 2f - at.center.y) / sh * tall, 0f);
 
             // Up behind his head. From in front of him the way swings round his side.
@@ -125,7 +114,7 @@ namespace DualScreenBridge
             Vector3 bend = behind - face * ahead + side * (Vector3.Dot(off, side) >= 0f ? 1f : -1f) * ahead * Mathf.Max(3f, off.magnitude);
             Vector3 p = (1f - near) * (1f - near) * from + 2f * near * (1f - near) * bend + near * near * behind;
             // Over it, then down to the map.
-            Vector3 above = feet + Vector3.up * Body * 1.55f + face * 0.15f;
+            Vector3 above = feet + Vector3.up * Body * 1.55f + face * 0.25f;
             p = Vector3.Lerp(Vector3.Lerp(p, above, over), last, zoom);
             Quaternion atHead = Quaternion.LookRotation(head + face * 0.5f - p, Vector3.up), atMap = Quaternion.LookRotation(sheet - p, Vector3.up);
             Quaternion turn = Quaternion.Slerp(main.transform.rotation, atHead, Ease(k / Near / 0.65f));
@@ -143,23 +132,7 @@ namespace DualScreenBridge
             held.layer = skin != null ? skin.gameObject.layer : hero.gameObject.layer;       // a layer the game's camera draws
             held.transform.rotation = down;
             held.transform.position = sheet - Vector3.up * (1f - rise) * Body * 0.35f;
-            held.transform.localScale = new Vector3(wide, wide * at.height / at.width, 1f);
-        }
-
-        // Once, on the way out: what the sky is doing (0.18.1 showed it black there).
-        private static void LogSky(Camera main, float k)
-        {
-            if (skyLogged || k < 0.2f || FieldScene.Coming) return;
-            skyLogged = true;
-            string all = "";
-            foreach (Renderer r in Resources.FindObjectsOfTypeAll<Renderer>())
-            {
-                string n = r.name.ToLowerInvariant();
-                if (!r.gameObject.scene.IsValid() || !(n.Contains("sky") || n.Contains("farthest") || n.StartsWith("back"))) continue;
-                all += " " + r.name + (r.enabled ? "" : " (off)") + (r.gameObject.activeInHierarchy ? "" : " (inactive)");
-                if (all.Length > 400) break;
-            }
-            MelonLogger.Msg("hero's map: on the way out the game's camera clears with " + main.clearFlags + ", haze " + RenderSettings.fogColor + "; sky:" + all);
+            held.transform.localScale = new Vector3(Wide, Wide * at.height / at.width, 1f);
         }
 
         private static void MakeSheet()
@@ -181,33 +154,89 @@ namespace DualScreenBridge
         private static void Pose(bool on)
         {
             pose = on;
-            poseAt = Time.unscaledTime;
             try { GameApi.Invoke(null, GameApi.Find("guidmap"), on ? "SetMapMotion" : "ResetMapMotion"); }
             catch (Exception e) { MelonLogger.Msg("hero's map: pose " + (on ? "not set: " : "not ended: ") + (e.InnerException ?? e).Message); }
         }
 
-        // His bones only have numbers (L1__r, R1__r ...): the hands are the left-right pair furthest out in front of him.
-        private static void FindHands(Transform hero, Vector3 feet)
+        // ---- his arms ----
+        // The game's pose for this never shows on the field (0.18.2's log: both hands hanging at his sides), so his arms are moved
+        // here, after the game has animated him: shoulder and elbow are turned so that his hands reach the sides of the map.
+        private const float Wide = 0.44f;                   // the map in his hands
+        private const float Fore = 0.31f, High = 1.06f, Apart = 0.225f;      // his wrists: in front of him, above his feet, from the middle
+
+        private static Vector3 Look() { return (face * 0.25f - Vector3.up * 0.97f).normalized; }
+
+        // The middle of the map from his feet: a little past his wrists, along the map.
+        private static Vector3 Held()
         {
-            left = right = null;
-            var bones = new Dictionary<string, Transform>();
+            Vector3 along = Vector3.Cross(Look(), Vector3.Cross(Vector3.up, face)).normalized;
+            return face * Fore + Vector3.up * High + along * 0.1f;
+        }
+
+        private sealed class Arm { public Transform Upper, Lower, Hand; public Quaternion UpperWas, LowerWas; public float Side; }
+        private static readonly List<Arm> arms = new List<Arm>();
+        private static bool lifted;
+
+        // His bones only have numbers. By their places in 0.18.2's log: 2 shoulder, 3 elbow, 4 wrist, 5 to 7 fingers.
+        private static void FindArms(Transform hero)
+        {
+            arms.Clear();
+            lifted = false;
+            var seen = new List<Transform>();
+            string said = "";
             foreach (SkinnedMeshRenderer r in hero.GetComponentsInChildren<SkinnedMeshRenderer>())
-                foreach (Transform b in r.bones) if (b != null && !bones.ContainsKey(b.name)) bones[b.name] = b;
-            float best = Body * 0.12f;
-            string list = "", which = "none";
-            foreach (KeyValuePair<string, Transform> l in bones)
+                foreach (Transform b in r.bones)
+                {
+                    if (b == null || (b.name != "L4__r" && b.name != "R4__r") || seen.Contains(b)) continue;
+                    seen.Add(b);
+                    string s = b.name.Substring(0, 1);
+                    Transform low = b, up;
+                    while (low != null && low.name != s + "3__r") low = low.parent;
+                    up = low;
+                    while (up != null && up.name != s + "2__r") up = up.parent;
+                    if (up == null) { said += " " + b.name + " has no elbow and shoulder above it (parent " + (b.parent != null ? b.parent.name : "none") + ")"; continue; }
+                    Vector3 right = Vector3.Cross(Vector3.up, face);
+                    arms.Add(new Arm { Upper = up, Lower = low, Hand = b, Side = Mathf.Sign(Vector3.Dot(up.position - hero.position, right)) });
+                    said += string.Format(System.Globalization.CultureInfo.InvariantCulture, " {0} reach {1:0.00}+{2:0.00}", b.name, (up.position - low.position).magnitude, (low.position - b.position).magnitude);
+                }
+            if (!armsLogged) MelonLogger.Msg("hero's map: arms:" + (said.Length > 0 ? said : " no L4__r / R4__r bones"));
+        }
+
+        // From OnLateUpdate, after the game's animation of this frame.
+        internal static void Arms()
+        {
+            if (!ready || arms.Count == 0) return;
+            if (lift <= 0f) { LowerArms(); return; }
+            Transform hero = GameApi.HeroTransform();
+            if (hero == null) return;
+            if (!lifted) foreach (Arm a in arms) if (a.Upper != null && a.Lower != null) { a.UpperWas = a.Upper.localRotation; a.LowerWas = a.Lower.localRotation; }
+            lifted = true;
+            Vector3 right = Vector3.Cross(Vector3.up, face);
+            float miss = 0f;
+            foreach (Arm a in arms)
             {
-                Transform o;
-                if (!l.Key.StartsWith("L") || !bones.TryGetValue("R" + l.Key.Substring(1), out o)) continue;
-                Vector3 mid = (l.Value.position + o.position) / 2f - feet;
-                float front = Vector3.Dot(mid, face), apart = (l.Value.position - o.position).magnitude;
-                list += string.Format(System.Globalization.CultureInfo.InvariantCulture, " {0} {1:0.00}/{2:0.00}/{3:0.00}", l.Key, front, mid.y, apart);
-                if (front <= best || mid.y < Body * 0.35f || mid.y > Body * 0.9f || apart > Body * 0.6f) continue;
-                best = front; left = l.Value; right = o; which = l.Key;
+                if (a.Upper == null || a.Lower == null || a.Hand == null) continue;
+                Vector3 s = a.Upper.position, e = a.Lower.position, h = a.Hand.position;
+                Vector3 goal = Vector3.Lerp(h, hero.position + face * Fore + Vector3.up * High + right * a.Side * Apart, lift);
+                float up = (e - s).magnitude, low = (h - e).magnitude, far = Mathf.Clamp((goal - s).magnitude, Mathf.Abs(up - low) + 0.01f, up + low - 0.002f);
+                Vector3 to = (goal - s).normalized, bend = -Vector3.up * 0.8f + right * a.Side * 0.5f - face * 0.3f;      // the elbow: down and out
+                bend = (bend - to * Vector3.Dot(bend, to)).normalized;
+                float cos = Mathf.Clamp((up * up + far * far - low * low) / (2f * up * far), -1f, 1f);
+                Vector3 elbow = s + (to * cos + bend * Mathf.Sqrt(1f - cos * cos)) * up;
+                Vector3 way = Vector3.Slerp((e - s).normalized, (elbow - s).normalized, lift);
+                a.Upper.rotation = Quaternion.FromToRotation(e - s, way) * a.Upper.rotation;
+                a.Lower.rotation = Quaternion.FromToRotation(a.Hand.position - a.Lower.position, goal - a.Lower.position) * a.Lower.rotation;
+                miss = Mathf.Max(miss, (a.Hand.position - goal).magnitude);
             }
-            if (bonesLogged) return;
-            bonesLogged = true;
-            MelonLogger.Msg("hero's map: hands " + which + "; pairs (in front/height/apart):" + list);
+            if (lift >= 1f && !armsLogged) { armsLogged = true; MelonLogger.Msg("hero's map: hands at the map, off by " + miss.ToString("0.00")); }
+        }
+
+        private static void LowerArms()
+        {
+            if (!lifted) return;
+            lifted = false;
+            foreach (Arm a in arms)
+                if (a.Upper != null && a.Lower != null) { a.Upper.localRotation = a.UpperWas; a.Lower.localRotation = a.LowerWas; }
         }
     }
 }

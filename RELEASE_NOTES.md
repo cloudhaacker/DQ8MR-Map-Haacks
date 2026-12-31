@@ -2,6 +2,12 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.18.3 (test build)
+
+- The hero now lifts both hands to the map in the map scene.
+- The height of the land is measured a new way, so the filled spots should finally follow the ground round them. Make the field picture again to get this.
+- Filled-in rock takes the tone of the real mountains next to it, so it no longer stands out pale.
+
 ## 0.18.2 (test build)
 
 - The map scene's camera now goes up behind the hero's head and over it, looks down from just above him, and zooms to the map in his hands. It no longer goes through his head.

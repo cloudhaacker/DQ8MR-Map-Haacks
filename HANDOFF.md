@@ -8,8 +8,8 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-30): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("0.18.1" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.18.2 (scene over the hero's head, heights on OpenGL, 4 land pieces; built, untested in game; 0.16.2 tested, beach good), MapCamera 0.7.3 (F5 can move; tested).
-- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: his test of 0.18.2, then the order in "Next steps" at the end.
+- Versions: Map Haacks 0.18.3 (hero's arms, heights by slices, rock tone; built, untested in game; 0.18.2's camera path had no complaints; 0.16.2 tested, beach good), MapCamera 0.7.3 (F5 can move; tested).
+- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: his test of 0.18.3, then the order in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
 - He isn't a coder: he tests in game and sends the log. Test zips use the ModHaacks layout (`ModHaacks/Map Haacks/MapHaacks.dll`, `ModHaacks/Map Haacks Camera/MapCamera.dll`), or Mod Haacks' loader puts its old copy back. Check the version line in the log first.
@@ -1419,11 +1419,18 @@ Next, in Map Haacks (not MapCamera, players don't have that):
 - Heights were 0% measured: the game runs on OpenGL here (zink), where Unity's fog for an orthographic camera counts in clip depth -1..1, not metres (from Unity's shader code as known, not tested here). Heights now tries both ways on the first land and logs which one worked ("fog counts in ...").
 - FieldFill.Strays knew ground only by names ending "_01-m1"; i18, i19, i20 and h17 end "_01-m" and were switched off as lone moving pieces (54 of 58 switched on). Now "_01-m" anywhere counts.
 
+## 0.18.2 result; Map Haacks 0.18.3 (2026-12-30, built, untested in game)
+
+- cloudhaacker (log 19:17, two F5 screenshots): minimap chests gone, no black sky noticed, no complaint about the camera path. No hands on the map, filled spots still flat.
+- Heights: 0% again with both fog ways, so the game's land takes none of Unity's fog in these renders (0.8.10's note already suspected it). Now sliced: 16 renders of 120 px a square in one 480 px target, far plane at height 6, 10 ... 66, on magenta; the highest slice a spot shows up in gives its height to within 4. The log lists the spread ("land heights: ... heights 4:..% 8:..% ... 20:..%"). The whole land is measured, which the land round Farebury needs too.
+- Hands: guidmap.SetMapMotion runs without an error but he keeps standing with his arms down. HeroLook.Arms (OnLateUpdate, after the animation) turns shoulder and elbow so the wrists reach the map (bones L2/L3/L4__r and R2/R3/R4__r; reach 0.44, needed 0.39). Log: "arms: L4__r reach ..", "hands at the map, off by ..". If it says 0.00 and the arms still hang, the animation runs after us.
+- Rock tone (FieldPaint.Tones): the filled rock looked pale beside darker mountains in his screenshots; it is now multiplied by the ratio of the real rock nearby to the pieces it is made of. Checked offline on the test photo.
+
 ## Next steps (agreed direction with cloudhaacker, 2026-12-30; nothing below is built yet)
 
 Order he gave: finish the 0.18.1 test, then the land round Farebury, then times of day. The painted art styles come later. He hopes a first public test release is close. The split between "before" and "after" the release is Claude's suggestion, not decided.
 
-1. 0.18.2 test on Windows: the over-the-head animation, the way out, and the two raised areas. (Walking with all land loaded: okay.)
+1. 0.18.3 test on Windows: his hands on the map, the raised areas, the rock's tone. (Walking with all land loaded: okay.)
 2. Land round Farebury in the town fly-up, so it looks like continuous land.
    - Have: the town's place on the field (TownOnField places: scale 1.0586, turn 37.27, -1590.14, -1308.86, height 30.3), the field picture on disk (fieldpic tiles), TownOnField's outline of the walls and its switching off of town pieces outside them.
    - Plan: in the town flight, lay the FieldFill tiles near the town through the inverse of that placement, under the town, with the town's own spot cut out by the outline and a soft edge. Fade in with height like the town sheet. MatchLight against the town's own ground, FogLift as on the field.

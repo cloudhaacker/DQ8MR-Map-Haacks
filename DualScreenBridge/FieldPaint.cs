@@ -262,6 +262,8 @@ namespace DualScreenBridge
         {
             List<int> main = kind == Sea ? null : ground[kind].Count > 0 ? ground[kind] : ground[Grass].Count > 0 ? ground[Grass] : ground[0];
             if (main != null && main.Count == 0) { Log("no ground of kind " + kind + " in the photo; its spots stay as they are"); return 0; }
+            tone = null;
+            if (kind == Rock) Tones(main);
             var seen = new bool[qw * qh];
             var stack = new Stack<int>();
             int spots = 0;
@@ -288,6 +290,52 @@ namespace DualScreenBridge
                 Lay(kind, spot, x0, y0, x1 - x0 + 1, y1 - y0 + 1, main, kind == Grass && trees != null ? ground[0] : null);
             }
             return spots;
+        }
+
+        // 0.18.3: rock pieces are taken from flat, light places, so beside a dark mountain side a filled spot stood out pale (seen by
+        // cloudhaacker). How much darker or lighter the real rock near each place is than those pieces, one value per colour every
+        // ToneStep quarter-pixels.
+        private const int ToneStep = 4;
+        private float[][] tone;
+        private int tw, th;
+
+        private void Tones(List<int> main)
+        {
+            tone = null;
+            if (main == null || main.Count == 0) return;
+            tw = qw / ToneStep; th = qh / ToneStep;
+            var from = new double[3];
+            int n = 0;
+            for (int m = 0; m < main.Count; m += Math.Max(1, main.Count / 200))
+                for (int v = 2; v < Patch; v += 8)
+                    for (int u = 2; u < Patch; u += 8, n++)
+                        for (int k = 0; k < 3; k++) from[k] += Photo[(main[m] + v * W + u) * 4 + k];
+            var sum = new float[3][];
+            for (int k = 0; k < 3; k++) { sum[k] = new float[tw * th]; from[k] = Math.Max(1.0, from[k] / n); }
+            var rock = new float[tw * th];
+            for (int y = 0; y < th; y++)
+                for (int x = 0; x < tw; x++)
+                    for (int j = 0; j < ToneStep; j++)
+                        for (int i = 0; i < ToneStep; i++)
+                        {
+                            int q = (y * ToneStep + j) * qw + x * ToneStep + i, p = ((y * ToneStep + j) * 4 * W + (x * ToneStep + i) * 4 + 2 * W + 2) * 4;
+                            if (label[q] != 0 || Photo[p + 3] < 250) continue;
+                            int r = Photo[p], g = Photo[p + 1], b = Photo[p + 2], most = Math.Max(r, Math.Max(g, b)), least = Math.Min(r, Math.Min(g, b));
+                            if (most - least > 30) continue;                 // grass, sand and wood have more colour than rock
+                            rock[y * tw + x]++;
+                            sum[0][y * tw + x] += r; sum[1][y * tw + x] += g; sum[2][y * tw + x] += b;
+                        }
+            rock = Blur(rock, 5f, tw, th);
+            for (int k = 0; k < 3; k++)
+            {
+                sum[k] = Blur(sum[k], 5f, tw, th);
+                for (int i = 0; i < rock.Length; i++)
+                {
+                    float sure = Math.Min(1f, rock[i] / 1.5f), ratio = rock[i] > 0.01f ? (float)(sum[k][i] / rock[i] / from[k]) : 1f;
+                    sum[k][i] = 1f + (Math.Max(0.5f, Math.Min(1.3f, ratio)) - 1f) * sure;
+                }
+            }
+            tone = sum;
         }
 
         private void Lay(int kind, List<int> spot, int qx, int qy, int bw, int bh, List<int> main, List<int> forest)
@@ -317,6 +365,17 @@ namespace DualScreenBridge
                     {
                         float t = Sample(trees, qw, qh, px, py);
                         if (t > 0.004f) { f.Colour(x, y, d); for (int k = 0; k < 3; k++) c[k] += (d[k] - c[k]) * t; }
+                    }
+                    if (tone != null)
+                    {
+                        float u = (px + 0.5f) / (4 * ToneStep) - 0.5f, v = (py + 0.5f) / (4 * ToneStep) - 0.5f;
+                        int tx = Math.Max(0, Math.Min(tw - 2, (int)u)), ty = Math.Max(0, Math.Min(th - 2, (int)v)), t0 = ty * tw + tx;
+                        u = Math.Max(0f, Math.Min(1f, u - tx)); v = Math.Max(0f, Math.Min(1f, v - ty));
+                        for (int k = 0; k < 3; k++)
+                        {
+                            float[] z = tone[k];
+                            c[k] *= (z[t0] * (1 - u) + z[t0 + 1] * u) * (1 - v) + (z[t0 + tw] * (1 - u) + z[t0 + tw + 1] * u) * v;
+                        }
                     }
                     if (relief != null) { float s = 1f + Sample(relief, qw, qh, px, py); for (int k = 0; k < 3; k++) c[k] *= s; }
                     // Laid over what is there; see-through ground adds no colour of its own to the edge.

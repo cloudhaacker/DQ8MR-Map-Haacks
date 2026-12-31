@@ -480,96 +480,78 @@ namespace DualScreenBridge
             }
         }
 
-        // How high the land is, from the game's own fog: two small photos in a fog that runs from height 130 (none) to -5 (full), once
-        // black and once white. How far they differ is how deep in the fog a spot lies. 0.18.2: for a camera without perspective Unity's
-        // fog counts in metres on Direct3D, but in the depth range's own -1..1 on OpenGL (which this game often runs on); the first
-        // photo with land in it shows which one is right.
-        private const float FogTop = 130f, FogLow = -5f;
-        private static int fogWay = -1;
+        // How high the land is. The game's land takes no fog here (0.18.0 to 0.18.2 measured nothing that way), so it is cut in slices
+        // instead: 16 small photos side by side, each seeing only what is higher than its level. The highest level a spot still shows
+        // up in is its height, to within 4.
+        private const int Levels = 16;
+        private const float Lowest = 6f, LevelStep = 4f;
+        private static float heightTime;
         private static void Heights(Camera cam, byte[] black, byte[] white, int col, int row)
         {
-            if (fogWay >= 0) { Heights(cam, black, white, col, row, fogWay); return; }
-            int first = SystemInfo.graphicsDeviceType.ToString().StartsWith("OpenGL") ? 1 : 0;
-            for (int k = 0; k < 2; k++)
-                if (Heights(cam, black, white, col, row, k == 0 ? first : 1 - first) > Px * Px / 16 / 20)
-                {
-                    fogWay = k == 0 ? first : 1 - first;
-                    Log("land heights: fog counts in " + (fogWay == 1 ? "depth range (OpenGL)" : "metres") + " with " + SystemInfo.graphicsDeviceType);
-                    return;
-                }
-        }
-
-        private static int Heights(Camera cam, byte[] black, byte[] white, int col, int row, int way)
-        {
-            const int S = Px / 2, Q = Px / 4;
-            Color oldColor = RenderSettings.fogColor;
-            FogMode oldMode = RenderSettings.fogMode;
-            float oldStart = RenderSettings.fogStartDistance, oldEnd = RenderSettings.fogEndDistance, oldFar = cam.farClipPlane;
+            const int Q = Px / 4, S = Q * 4, Fine = Px * Over / Q;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            float oldFar = cam.farClipPlane;
             RenderTexture was = cam.targetTexture, rt = RenderTexture.GetTemporary(S, S, 24, RenderTextureFormat.ARGB32);
             var read = new Texture2D(S, S, TextureFormat.RGBA32, false);
-            var shot = new byte[2][];
-            int found = 0;
+            byte[] shot;
             try
             {
                 cam.targetTexture = rt;
-                cam.backgroundColor = Color.black;
-                cam.farClipPlane = 1100f;
-                float start = cam.transform.position.y - FogTop, end = cam.transform.position.y - FogLow, near = cam.nearClipPlane, far = cam.farClipPlane;
-                if (way == 1) { start = -1f + 2f * (start - near) / (far - near); end = -1f + 2f * (end - near) / (far - near); }
-                RenderSettings.fog = true;
-                RenderSettings.fogMode = FogMode.Linear;
-                RenderSettings.fogStartDistance = start;
-                RenderSettings.fogEndDistance = end;
-                for (int k = 0; k < 2; k++)
+                cam.backgroundColor = new Color(1f, 0f, 1f, 1f);          // a colour no land has
+                for (int k = 0; k < Levels; k++)
                 {
-                    RenderSettings.fogColor = k == 0 ? Color.black : Color.white;
+                    cam.rect = new Rect((k & 3) / 4f, (k >> 2) / 4f, 0.25f, 0.25f);
+                    cam.aspect = 1f;
+                    cam.farClipPlane = cam.transform.position.y - (Lowest + LevelStep * k);
                     cam.Render();
-                    RenderTexture.active = rt;
-                    read.ReadPixels(new Rect(0, 0, S, S), 0, 0);
-                    shot[k] = read.GetRawTextureData();
                 }
+                RenderTexture.active = rt;
+                read.ReadPixels(new Rect(0, 0, S, S), 0, 0);
+                shot = read.GetRawTextureData();
             }
             finally
             {
-                RenderSettings.fog = false;                      // the caller puts the game's own value back
-                RenderSettings.fogColor = oldColor; RenderSettings.fogMode = oldMode;
-                RenderSettings.fogStartDistance = oldStart; RenderSettings.fogEndDistance = oldEnd;
+                cam.rect = new Rect(0, 0, 1, 1);
+                cam.aspect = 1f;
                 cam.farClipPlane = oldFar;
                 cam.targetTexture = was;
                 RenderTexture.active = null;
                 RenderTexture.ReleaseTemporary(rt);
                 UnityEngine.Object.Destroy(read);
             }
-            const int Fine = Px * Over / S;
             for (int y = 0; y < Q; y++)
                 for (int x = 0; x < Q; x++)
                 {
-                    float low = float.MaxValue;
-                    for (int k = 0; k < 4; k++)
+                    int f = (((Q - 1 - y) * Fine + Fine / 2) * Px * Over + x * Fine + Fine / 2) * 4;
+                    if (white[f] - black[f] + white[f + 1] - black[f + 1] + white[f + 2] - black[f + 2] > 60) continue;      // see-through
+                    int top = Levels - 1;
+                    for (; top >= 0; top--)
                     {
-                        int sx = x * 2 + (k & 1), sy = S - 1 - y * 2 - (k >> 1), i = (sy * S + sx) * 4, f = ((sy * Fine + Fine / 2) * Px * Over + sx * Fine + Fine / 2) * 4;
-                        if (white[f] - black[f] + white[f + 1] - black[f + 1] + white[f + 2] - black[f + 2] > 60) continue;      // see-through
-                        int d = shot[1][i] - shot[0][i] + shot[1][i + 1] - shot[0][i + 1] + shot[1][i + 2] - shot[0][i + 2];
-                        if (d < 6) continue;                                                                               // takes no fog
-                        low = Mathf.Min(low, FogTop + (FogLow - FogTop) * d / 765f);
+                        int i = (((top >> 2) * Q + Q - 1 - y) * S + (top & 3) * Q + x) * 4;
+                        if (shot[i] < 250 || shot[i + 1] > 5 || shot[i + 2] < 250) break;
                     }
-                    if (low < float.MaxValue) { tall[(row * Q + y) * cols * Q + col * Q + x] = low; found++; }
+                    tall[(row * Q + y) * cols * Q + col * Q + x] = Lowest + LevelStep * (top + 0.5f);
                 }
-            return found;
+            heightTime += watch.ElapsedMilliseconds;
         }
 
         // The field's flat ground lies at 20: if the measured heights don't show that, they are not used.
         private static bool HeightsRight()
         {
-            var count = new int[140];
+            var count = new int[Levels + 1];
             int n = 0;
-            float high = 0f;
-            foreach (float h in tall) if (h > FieldPaint.Unknown) { n++; high = Mathf.Max(high, h); count[Mathf.Clamp((int)(h - FogLow), 0, 139)]++; }
+            foreach (float h in tall) if (h > FieldPaint.Unknown) { n++; count[Mathf.Clamp(Mathf.RoundToInt((h - Lowest) / LevelStep + 0.5f), 0, Levels)]++; }
             int most = 0;
-            for (int i = 0; i < count.Length; i++) if (count[i] > count[most]) most = i;
-            float flat = most + FogLow + 0.5f;
-            bool good = n > tall.Length / 20 && Mathf.Abs(flat - FieldPaint.Plain) < 3f;
-            Log(string.Format(CultureInfo.InvariantCulture, "land heights: {0}% of the picture measured, most of it at {1:0}, highest {2:0}: {3}", n * 100L / tall.Length, flat, high, good ? "used" : "not used, the filled spots stay flat"));
+            string list = "";
+            for (int i = 0; i < count.Length; i++)
+            {
+                if (count[i] > count[most]) most = i;
+                list += " " + (Lowest + LevelStep * (i - 0.5f)).ToString("0", CultureInfo.InvariantCulture) + ":" + (n > 0 ? count[i] * 100L / n : 0) + "%";
+            }
+            float flat = Lowest + LevelStep * (most - 0.5f);
+            bool good = n > tall.Length / 20 && count[most] < n * 0.97f && Mathf.Abs(flat - FieldPaint.Plain) < 3f;
+            Log(string.Format(CultureInfo.InvariantCulture, "land heights: {0}% of the picture measured in {1:0.0} s, heights{2}: {3}", n * 100L / tall.Length, heightTime / 1000f, list, good ? "used" : "not used, the filled spots stay flat"));
+            heightTime = 0f;
             return good;
         }
 
@@ -658,7 +640,7 @@ namespace DualScreenBridge
             };
             map = null; mapNext = 0; seaPic = null; tall = null;
             turned = false; watchFrom = Time.unscaledTime;
-            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.18.2";
+            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.18.3";
             paint = p; painted = null;
             step = Step.Painting;
             new Thread(delegate ()
