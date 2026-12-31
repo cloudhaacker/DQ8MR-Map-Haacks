@@ -2,6 +2,12 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.19.0 (test build)
+
+- New: the land round a town in the town's own fly-away. The field picture your game made now lies round Farebury, following the height of the land and the light of the hour, where there used to be only the painted map. It needs a field picture made with 0.18.4 or later.
+- The map lies a little higher in the hero's hands and his hands are slightly further apart, so his thumbs should no longer come through it.
+- For testing, with Map Haacks Camera installed: Ctrl+F2 shows the hero holding his map, seen from just above with his hands and the ground in view. Keys there move the map and his hands; the result is kept.
+
 ## 0.18.5 (test build)
 
 - The castle's purple clouds are now a bank of fog in three soft layers that hides most of the castle in the fly-away, instead of flat streaks. The field picture doesn't have to be made again.

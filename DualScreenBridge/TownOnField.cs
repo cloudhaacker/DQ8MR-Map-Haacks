@@ -26,7 +26,7 @@ using UnityEngine;
 
 namespace DualScreenBridge
 {
-    internal static class TownOnField
+    internal static partial class TownOnField
     {
         private struct Place { public float S, R, Tx, Tz, Ty; }
         private sealed class Pic
@@ -117,6 +117,7 @@ namespace DualScreenBridge
                 if (MapKey.DevTools) Keys();
                 Sheets();
                 TownOutside();
+                Land.Tick();
                 if (!MapKey.IsRising) return;
                 int map = GameApi.MapNo();
                 if (map <= 0 || map == MapGeo.FieldMap || tried.Contains(map)) return;
@@ -1276,6 +1277,7 @@ namespace DualScreenBridge
                 foreach (Renderer r in townOff) if (r != null) r.enabled = true;
                 townOff.Clear();
                 townOffMap = int.MinValue;
+                Land.Free();
             }
             catch (Exception) { }
         }

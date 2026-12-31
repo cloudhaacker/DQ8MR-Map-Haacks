@@ -329,7 +329,7 @@ namespace DualScreenBridge
         private static bool closing;
 
         // Only while the hero could walk: not in a fight, a menu, a talk or a cutscene.
-        private static bool CanOpen()
+        internal static bool CanOpen()
         {
             string detail;
             if (FieldPhoto.Running || TownOnField.FlyTestOn || BridgeMod.RealMapOpen || GameApi.InBattle() || !GameApi.PlayerFree(out detail)) return false;

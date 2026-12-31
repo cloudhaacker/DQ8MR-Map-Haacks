@@ -93,7 +93,7 @@ namespace DualScreenBridge
 
         // The game's own switch for its on-screen display (minimap and all), the one Masterpiece Reborn's photo mode uses.
         private static bool hudOff;
-        private static void Hud(bool on)
+        internal static void Hud(bool on)
         {
             if (on != hudOff) return;
             try
@@ -314,7 +314,7 @@ namespace DualScreenBridge
                     if (!Start()) return;
                 }
                 float now = Time.unscaledTime;
-                bool show = view || MapKey.Busy || FieldScene.On;
+                bool show = view || MapKey.Busy || FieldScene.On || HeroMap.On;
                 if (!show && now >= recheck)                    // another continent by now?
                 {
                     recheck = now + 10f;

@@ -5,11 +5,11 @@
 
 Read this first when picking the project up in a new session.
 
-## START HERE (2026-12-30): first public test release
+## START HERE (2026-12-31): first public test release
 
-Newest work first. Read this block, then the last two sections of this file ("0.18.1" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.18.5 (castle fog; built, untested in game; 0.18.4 tested, heights work; 0.16.2 tested, beach good), MapCamera 0.7.3 (F5 can move; tested).
-- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: the land round Farebury (step 2), with his look at 0.18.5's castle fog on the side; the order is in "Next steps" at the end.
+Newest work first. Read this block, then the last two sections of this file ("0.18.5 result; 0.19.0" and "Next steps"); go to older sections only when needed.
+- Versions: Map Haacks 0.19.0 (land round Farebury in the town fly-up, hand tuning view; built, untested in game; 0.18.5 tested, castle fog good), MapCamera 0.7.3 (F5 can move; tested).
+- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: his test of 0.19.0 (land round Farebury, hands), then times of day; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
 - He isn't a coder: he tests in game and sends the log. Test zips use the ModHaacks layout (`ModHaacks/Map Haacks/MapHaacks.dll`, `ModHaacks/Map Haacks Camera/MapCamera.dll`), or Mod Haacks' loader puts its old copy back. Check the version line in the log first.
@@ -1442,7 +1442,21 @@ Next, in Map Haacks (not MapCamera, players don't have that):
 - The six sheets, all with the shader FlagComb/FlagComb_z0_a1_by_n1: kumo_00 to kumo_03 and obj28812, round -977,-1250, 39 to 109 wide, height 56 to 86, average colour about 115,70,186.
 - Now: MistPaint.cs paints three round fog layers (soft puffs, dark blue-violet folds, paler tops, ragged edge) in the sheets' own colour, on a thread, 320 px each; CastleMist lays them over the sheets' group (2.05 times its width, about 240, from height 92) and turns them slowly. Previewed over a frame of his video, not in the game. Knobs: Wide, the three thickness values in Ready, 6 + 7 per layer for the height. Log: "castle clouds: fog of 3 layers at ...".
 
-## Next steps (agreed direction with cloudhaacker, 2026-12-30; nothing below is built yet)
+## 0.18.5 result; Map Haacks 0.19.0: land round Farebury, his hands (2026-12-31, built, untested in game)
+
+- cloudhaacker (log 13:05, F5 screenshot): "the castle fog is great now". Photo run 8.4 s, heights 44% used, no errors. Hands: "almost looks perfect - the thumbs are going through the map".
+- His wish for later: when the hero's map becomes a way to open the ordinary map, go in a little further and keep his hands in the picture with the ground under them, "like you're really looking at the map with him". Only there; the photo scene stays as it is.
+- TownLand.cs (class Land inside TownOnField): in a town with a placement, a photo and a field picture with heights. Steps: Tiles (one "under" tile every other frame into a 2048 px picture, 800 field units across, round the town; open sea is the average colour of a cover tile), Cut (town's outline cut out), Measure (the town's own ground from above in 64 slices), Work (LandShape on a thread), Ready. Freed on the field, kept in the town's houses.
+- LandShape.cs: plain C#, no Unity; tools/mapart/landshape_test/run.sh tries it on made-up land (passes). Field heights = the lowest quarter within 5 units, filled spots from drape.raw. Within 9 m of the walls the measured heights are the field's own small town, so they are left out and worked out between the town's ground at the walls and the land further out. The two maps' heights differ: the offset is the median difference where both have ground (log: "field height = S x town height + Off (N spots compared)"). Where the town's ground is higher the land comes up over it.
+- Drawn with Sprites/Default after everything else, depth-tested, no depth written; so its triangles are sorted back to front by grid square (LandShape.Order) whenever the camera changes square.
+- Light: the town's grass past the walls now against the same spots of the midday picture, medians per colour. Fades in from 10 to 35 m above the hero. FogLift as on the field.
+- Keys with MapCamera, during a town flight: Ctrl+G land on/off, Ctrl+T / Ctrl+B half a metre up/down.
+- Not checked with real pictures: his computer's folder couldn't be reached from the chat. First things to look at in his screenshots: the seam at the walls and gates, roads meeting, steps where the town's ground ends, brightness, the river, chimney smoke cut off where it passes in front of the land.
+- Hands: HandPose (HeroLook.cs) holds seven numbers, kept in UserData/DualScreenBridge/handpose.txt. Standard now: map 2.5 cm higher off the hands, wrists at 25 cm instead of 24. A guess without seeing it: which bones the thumbs are isn't known.
+- HeroMap.cs: Ctrl+F2 (MapCamera installed) opens the hold view and his keys change the numbers live; closing logs "hand pose ...". Put his numbers into HandPose.standard. This view is also the start of "Hero's map" as a way to open the map; it shows the last painted map photo of the place, not the live map.
+- Seen in the log, not looked into: right after the photo run the light matched at x1.05 (midday), 38 s later at x0.64. The clock is put back after the photos; perhaps the game's light follows slowly.
+
+## Next steps (agreed direction with cloudhaacker, 2026-12-30; 1 is done, 2 is built in 0.19.0 and waits for his test)
 
 Order he gave: finish the 0.18.1 test, then the land round Farebury, then times of day. The painted art styles come later. He hopes a first public test release is close. The split between "before" and "after" the release is Claude's suggestion, not decided.
 

@@ -12,11 +12,56 @@ using UnityEngine;
 
 namespace DualScreenBridge
 {
+    // How he holds the map: small corrections on top of the built-in pose, tuned in HeroMap's view and kept in handpose.txt.
+    internal static class HandPose
+    {
+        // Metres: the map off his hands (toward the camera), each hand out from the middle, both hands along the map. Degrees: each hand
+        // about the way it points, tipped up, turned in; left and right mirrored. Then how much of the screen's height the map takes.
+        internal static readonly string[] Names = { "map above the hands", "hands apart", "hands up the map", "hands rolled", "hands tipped", "hands turned in", "map size on screen" };
+        // 0.19.0: his thumbs came through the map, so it lies 2.5 cm higher and his hands 1 cm further apart.
+        private static readonly float[] standard = { 0.025f, 0.25f, 0f, 0f, 0f, 0f, 0.88f };
+        private static float[] v;
+
+        private static string Where { get { return System.IO.Path.Combine(System.IO.Path.GetDirectoryName(FieldPhoto.Dir), "handpose.txt"); } }
+
+        internal static float[] V
+        {
+            get
+            {
+                if (v != null) return v;
+                v = (float[])standard.Clone();
+                try
+                {
+                    if (System.IO.File.Exists(Where))
+                    {
+                        string[] p = System.IO.File.ReadAllText(Where).Split(new[] { ' ', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                        if (p.Length == v.Length) for (int i = 0; i < v.Length; i++) v[i] = float.Parse(p[i], System.Globalization.CultureInfo.InvariantCulture);
+                    }
+                }
+                catch (Exception e) { v = (float[])standard.Clone(); MelonLogger.Msg("hero's map: handpose.txt: " + e.Message); }
+                return v;
+            }
+        }
+
+        internal static void Reset() { v = (float[])standard.Clone(); }
+        internal static string Text(string between)
+        {
+            var parts = new string[V.Length];
+            for (int i = 0; i < parts.Length; i++) parts[i] = V[i].ToString(i == 3 || i == 4 || i == 5 ? "0.0" : "0.000", System.Globalization.CultureInfo.InvariantCulture);
+            return string.Join(between, parts);
+        }
+        internal static void Save()
+        {
+            try { System.IO.File.WriteAllText(Where, Text(" ")); } catch (Exception e) { MelonLogger.Msg("hero's map: handpose.txt not saved: " + e.Message); }
+            MelonLogger.Msg("hero's map: hand pose " + Text(" ") + " (" + string.Join(", ", Names) + ")");
+        }
+    }
+
     internal static class HeroLook
     {
         // Seconds. The steps overlap a little, so the camera slows between them but never stands still.
         private const float Near = 1.35f, OverFrom = 1.2f, Over = 1.15f, ZoomFrom = 2.2f, Zoom = 1.05f, WhiteFrom = 2.95f, White = 0.6f;
-        internal const float In = WhiteFrom + White, Out = 2.9f;
+        internal const float In = WhiteFrom + White, Out = 2.9f, There = ZoomFrom + Zoom;       // There: over the map, before any white
         private const float Body = 1.76f;                   // the hero without what he holds
         private const float Lens = 50f;
 
@@ -105,7 +150,7 @@ namespace DualScreenBridge
             float sh = Screen.height, sw = Screen.width, tall = Wide * sh / at.width, away = tall / 2f / Mathf.Tan(Lens / 2f * Mathf.Deg2Rad);
             Vector3 dir = Look();
             Quaternion down = Quaternion.LookRotation(dir, Vector3.up);
-            Vector3 sheet = feet + Held();
+            Vector3 sheet = feet + Held() - dir * HandPose.V[0];
             Vector3 last = sheet - dir * away - down * new Vector3((at.center.x - sw / 2f) / sh * tall, (sh / 2f - at.center.y) / sh * tall, 0f);
 
             // Up behind his head. From in front of him the way swings round his side.
@@ -164,18 +209,17 @@ namespace DualScreenBridge
         // The game's pose for this never shows on the field (0.18.2's log: both hands hanging at his sides), so his arms are moved
         // here, after the game has animated him: shoulder and elbow are turned so that his hands reach the sides of the map.
         private const float Wide = 0.44f;                   // the map in his hands
-        private const float Fore = 0.31f, High = 1.06f, Apart = 0.24f;      // his wrists: in front of him, above his feet, from the middle
+        private const float Fore = 0.31f, High = 1.06f;      // his wrists: in front of him, above his feet
 
         private static Vector3 Look() { return (face * 0.25f - Vector3.up * 0.97f).normalized; }
 
         // The middle of the map from his feet: a little past his wrists, along the map.
-        private static Vector3 Held()
-        {
-            Vector3 along = Vector3.Cross(Look(), Vector3.Cross(Vector3.up, face)).normalized;
-            return face * Fore + Vector3.up * High + along * 0.1f;
-        }
+        private static Vector3 Held() { return face * Fore + Vector3.up * High + Along() * 0.1f; }
 
-        private sealed class Arm { public Transform Upper, Lower, Hand; public Quaternion UpperWas, LowerWas; public float Side; }
+        // Along the map, away from him.
+        private static Vector3 Along() { return Vector3.Cross(Look(), Vector3.Cross(Vector3.up, face)).normalized; }
+
+        private sealed class Arm { public Transform Upper, Lower, Hand; public Quaternion UpperWas, LowerWas, HandWas, UpperSet, LowerSet, HandSet; public float Side; }
         private static readonly List<Arm> arms = new List<Arm>();
         private static bool lifted;
 
@@ -211,15 +255,21 @@ namespace DualScreenBridge
             if (lift <= 0f) { LowerArms(); return; }
             Transform hero = GameApi.HeroTransform();
             if (hero == null) return;
-            if (!lifted) foreach (Arm a in arms) if (a.Upper != null && a.Lower != null) { a.UpperWas = a.Upper.localRotation; a.LowerWas = a.Lower.localRotation; }
+            // From the game's own pose every frame. If it didn't move him since (paused), ours is taken off first, so nothing adds up.
+            foreach (Arm a in arms)
+            {
+                if (a.Upper == null || a.Lower == null || a.Hand == null) continue;
+                a.UpperWas = Own(a.Upper, a.UpperWas, a.UpperSet); a.LowerWas = Own(a.Lower, a.LowerWas, a.LowerSet); a.HandWas = Own(a.Hand, a.HandWas, a.HandSet);
+            }
             lifted = true;
-            Vector3 right = Vector3.Cross(Vector3.up, face);
+            Vector3 right = Vector3.Cross(Vector3.up, face), along = Along(), up3 = -Look();
+            float[] pose = HandPose.V;
             float miss = 0f;
             foreach (Arm a in arms)
             {
                 if (a.Upper == null || a.Lower == null || a.Hand == null) continue;
                 Vector3 s = a.Upper.position, e = a.Lower.position, h = a.Hand.position;
-                Vector3 goal = Vector3.Lerp(h, hero.position + face * Fore + Vector3.up * High + right * a.Side * Apart, lift);
+                Vector3 goal = Vector3.Lerp(h, hero.position + face * Fore + Vector3.up * High + right * a.Side * pose[1] + along * pose[2], lift);
                 float up = (e - s).magnitude, low = (h - e).magnitude, far = Mathf.Clamp((goal - s).magnitude, Mathf.Abs(up - low) + 0.01f, up + low - 0.002f);
                 Vector3 to = (goal - s).normalized, bend = -Vector3.up * 0.8f + right * a.Side * 0.5f - face * 0.3f;      // the elbow: down and out
                 bend = (bend - to * Vector3.Dot(bend, to)).normalized;
@@ -228,9 +278,19 @@ namespace DualScreenBridge
                 Vector3 way = Vector3.Slerp((e - s).normalized, (elbow - s).normalized, lift);
                 a.Upper.rotation = Quaternion.FromToRotation(e - s, way) * a.Upper.rotation;
                 a.Lower.rotation = Quaternion.FromToRotation(a.Hand.position - a.Lower.position, goal - a.Lower.position) * a.Lower.rotation;
+                a.Hand.rotation = Quaternion.AngleAxis(-a.Side * pose[5] * lift, up3) * Quaternion.AngleAxis(-pose[4] * lift, right) * Quaternion.AngleAxis(a.Side * pose[3] * lift, along) * a.Hand.rotation;
+                a.UpperSet = a.Upper.localRotation; a.LowerSet = a.Lower.localRotation; a.HandSet = a.Hand.localRotation;
                 miss = Mathf.Max(miss, (a.Hand.position - goal).magnitude);
             }
             if (lift >= 1f && !armsLogged) { armsLogged = true; MelonLogger.Msg("hero's map: hands at the map, off by " + miss.ToString("0.00")); }
+        }
+
+        private static Quaternion Own(Transform bone, Quaternion was, Quaternion set)
+        {
+            Quaternion now = bone.localRotation;
+            if (!lifted || Mathf.Abs(now.x - set.x) + Mathf.Abs(now.y - set.y) + Mathf.Abs(now.z - set.z) + Mathf.Abs(now.w - set.w) > 1e-4f) return now;
+            bone.localRotation = was;
+            return was;
         }
 
         private static void LowerArms()
@@ -238,7 +298,7 @@ namespace DualScreenBridge
             if (!lifted) return;
             lifted = false;
             foreach (Arm a in arms)
-                if (a.Upper != null && a.Lower != null) { a.Upper.localRotation = a.UpperWas; a.Lower.localRotation = a.LowerWas; }
+                if (a.Upper != null && a.Lower != null && a.Hand != null) { a.Upper.localRotation = a.UpperWas; a.Lower.localRotation = a.LowerWas; a.Hand.localRotation = a.HandWas; }
         }
     }
 }

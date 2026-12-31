@@ -54,7 +54,7 @@ namespace DualScreenBridge
         internal static string Dir { get { return Path.Combine(Path.Combine(Path.Combine(Directory.GetParent(Application.dataPath).FullName, "UserData"), "DualScreenBridge"), "fieldpic"); } }
         internal static bool Made { get { return File.Exists(Path.Combine(Dir, "fieldfill.txt")); } }
         // While photos are taken the map key waits.
-        internal static bool Running { get { return UsingLand || FieldScene.On; } }
+        internal static bool Running { get { return UsingLand || FieldScene.On || HeroMap.On; } }
         internal static bool UsingLand { get { return step == Step.Cover || step == Step.Photos; } }
         internal static bool Working { get { return step != Step.Off; } }
 
@@ -85,7 +85,7 @@ namespace DualScreenBridge
         public static void Tick()
         {
             FieldScene.Tick();
-            if (FieldKeep.NoFights && step != Step.Photos && !FieldScene.On) FieldKeep.NoFights = false;
+            if (FieldKeep.NoFights && step != Step.Photos && !FieldScene.On && !HeroMap.On) FieldKeep.NoFights = false;
             if (step == Step.Off) return;
             try
             {
@@ -156,7 +156,7 @@ namespace DualScreenBridge
                 Log("the game's painted map copied");
             }
             string detail;
-            if (FieldScene.On || MapKey.Busy || BridgeMod.RealMapOpen || Time.timeScale == 0f || GameApi.InBattle() || GameApi.HeroTransform() == null || !GameApi.PlayerFree(out detail)) return;
+            if (FieldScene.On || HeroMap.On || MapKey.Busy || BridgeMod.RealMapOpen || Time.timeScale == 0f || GameApi.InBattle() || GameApi.HeroTransform() == null || !GameApi.PlayerFree(out detail)) return;
             Start();
         }
 
@@ -657,7 +657,7 @@ namespace DualScreenBridge
             };
             map = null; mapNext = 0; seaPic = null; tall = null;
             turned = false; watchFrom = Time.unscaledTime;
-            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.18.5";
+            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.19.0";
             paint = p; painted = null;
             step = Step.Painting;
             new Thread(delegate ()
