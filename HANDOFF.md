@@ -8,8 +8,8 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-31): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("Map Haacks 0.22.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.22.0 (gate walls, sky all round, free camera, trees, switch flash, smaller chests, a town photo per time of day; built, untested in game) on top of 0.21.0 (tested with a video 2026-12-31: it ran; his remarks are what 0.22.0 is), MapCamera 0.7.3.
-- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: his test of 0.22.0, times of day on the field, then the next town (he wants to see that it all works elsewhere); the order is in "Next steps" at the end.
+- Versions: Map Haacks 0.22.1 (town photo on the field drawn after the field's see-through pieces; gate recorder on with MapCamera; built, untested in game) on top of 0.22.0 (tested 2026-12-31: see its section), MapCamera 0.7.3.
+- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: he plays on to the next town (log + gates.txt from there); meanwhile the real outer walls in town, and all times of day in one go; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
 - He isn't a coder: he tests in game and sends the log. Test zips use the ModHaacks layout (`ModHaacks/Map Haacks/MapHaacks.dll`, `ModHaacks/Map Haacks Camera/MapCamera.dll`), or Mod Haacks' loader puts its old copy back. Check the version line in the log first.
@@ -1496,6 +1496,15 @@ He sent a video of 0.21.0 (2:10) with the log. What was wrong and what was done:
 - **Times of day, first part**: the town's photo for the field is kept per time of day (`town1.b0` to `b3`), taken the first time the map opens there in that time, and the field shows the one that fits (`TownOnField.Band`, `FollowTime`). The old photo stays in use until a new one exists. The field's picture is still one picture, tinted (`MatchLight`).
 
 Open question for him: the World view from a town with Live land. Warping the hero to the field and back would load twice and may set off the autosave, story scripts and the clock. Suggested instead: draw the live field in town from the field picture's own tiles and heights, no warp. Until then the painted World map stays.
+
+## 0.22.0 result; 0.22.1 (2026-12-31)
+
+His test of 0.22.0: the front gate looks better, a little wonky round the edges but better than nothing; the sky is right in town at each time of day; World map back to town works right. On the field the sea goes out so far that the sky hardly shows; he is fine with that. The free camera shows the field picture's flaws; he likes it but isn't sure about keeping it. He plays on to the next town now.
+- **0.22.1**: his remark that Farebury's photo on the field looks slightly see-through, with a light square in it. The photo is fully solid (checked in his files), but it was drawn at queue 3000 and the field's own see-through pieces come after that. Now queue 22990 (smoke at 23000 stays on top); glows after that are switched off with the field's town model. The log lists what lay over it ("over the town's photo").
+- **0.22.1**: the gate recorder (gates.txt) only ran with DebugLog on, and his was off; now it also runs with MapCamera installed.
+- His real ground heights (town1-ground.raw) confirm the cause at the gate: a rim one metre wide, 10.8 high, over ground at about 1 and 6.5.
+- **His idea: the field's own outer walls of Farebury round the town while in it.** The older note that the field can't be loaded in a town is about the game's own block system. Each block is a Unity scene in its own bundle: `UnityMap.LoadBlockMap` does `App.assetManager.LoadSceneAsync(path + _f + .unity3d)`, then `SceneManager.LoadScene(name, Additive)`, then `MapSource` hands over the children. Plan: load the block(s) with Farebury (centre about -1594,-1305, so the blocks meeting at z -1300) the same way, keep only the renderers of the town model's outside (no colliders, no scripts), and place them with the inverse of the town's placement (1/S, -R; the placement is measured, so a small mismatch at the gates is to be expected). Untested; first a trial behind a key.
+- **All times of day in one go** (his wish): fine for the field, where the clock is held already (`FieldKeep`). In a town the game swaps the townspeople when the band changes (`dq_main.ReplaceNPCVillagerEvent`, script program 600, ran 5.2 s in his log), so that has to be held off while the clock is moved for the photos, and the clock put back.
 
 ## Next steps (agreed direction with cloudhaacker, 2026-12-30; 1 is done, 2 works since 0.19.0, always on since 0.20.0; 4's Painted/Live choice is started)
 

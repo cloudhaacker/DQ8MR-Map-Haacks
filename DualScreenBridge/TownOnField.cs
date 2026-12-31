@@ -1330,6 +1330,7 @@ namespace DualScreenBridge
                 if (r.name.StartsWith("MapHaacks") || (r.transform.root != null && r.transform.root.name.StartsWith("MapHaacks"))) continue;
                 Bounds rb = r.bounds;
                 if (rb.size.x > 250f || rb.size.z > 250f) continue;
+                if (OverPhoto(r, rb, pic, p)) { r.enabled = false; list.Add(r); continue; }
                 // Wholly inside the town's outline: the walls, houses and smoke, never a ground tile or a bridge outside the walls.
                 if (Inside(outline, new Vector2(rb.center.x, rb.center.z)) < -10f) continue;
                 if (!InTown(pic, p, rb.min.x, rb.min.z) || !InTown(pic, p, rb.max.x, rb.min.z) || !InTown(pic, p, rb.max.x, rb.max.z) || !InTown(pic, p, rb.min.x, rb.max.z)) continue;
@@ -1339,7 +1340,20 @@ namespace DualScreenBridge
             hiddenField[map] = list;
             if (fieldLogs < 6) { fieldLogs++; Log("town " + map + ": the field's own town model switched off while the photo shows (" + list.Count + " pieces)"); }
         }
-        private static int fieldLogs;
+        private static int fieldLogs, overLogs;
+
+        // 0.22.1: glows and other see-through pieces of the field that would still be drawn over the town's photo. Smoke stays.
+        private static bool OverPhoto(Renderer r, Bounds b, Pic pic, Place p)
+        {
+            if (r is ParticleSystemRenderer || !InTown(pic, p, b.center.x, b.center.z)) return false;
+            int queue = 0;
+            string shader = "";
+            foreach (Material m in r.sharedMaterials) if (m != null && m.renderQueue > queue) { queue = m.renderQueue; shader = m.shader != null ? m.shader.name : ""; }
+            if (queue <= 3000 || shader.IndexOf("Kemuri", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            bool over = queue >= SheetQueue && b.size.x < 150f && b.size.z < 150f;
+            if (overLogs < 24) { overLogs++; Log(string.Format(CultureInfo.InvariantCulture, "over the town's photo: {0} ({1}) queue {2}, size {3:0}x{4:0}, height {5:0}..{6:0}{7}", r.name, shader, queue, b.size.x, b.size.z, b.min.y, b.max.y, over ? ", switched off" : ", now under it")); }
+            return over;
+        }
 
         private static readonly List<Renderer> townOff = new List<Renderer>();
         private static int townOffMap = int.MinValue, townOffLogs;
@@ -1406,6 +1420,8 @@ namespace DualScreenBridge
             return new Vector2(x * c - z * s, x * s + z * c);
         }
 
+        private const int SheetQueue = 22990;
+
         private static GameObject MakeSheet(int map, Place p, Pic pic)
         {
             if (sheetMat == null)
@@ -1417,7 +1433,9 @@ namespace DualScreenBridge
                 sheetMat = new Material(sh) { hideFlags = HideFlags.HideAndDontSave };
                 // Over the field whatever its height (UI/Default takes its depth test from this property).
                 if (ui) sheetMat.SetInt("unity_GUIZTestMode", (int)UnityEngine.Rendering.CompareFunction.Always);
-                sheetMat.renderQueue = 3000;
+                // 0.22.1: after the field's own see-through pieces (they lay over the photo as light and dark patches, so it looked
+                // see-through: cloudhaacker), but still before the smoke (23000).
+                sheetMat.renderQueue = SheetQueue;
                 Log("town sheet drawn with " + sh.name + (ui ? " (always on top)" : " (depth-tested, lifted 1 m)"));
             }
             Material m = new Material(sheetMat) { mainTexture = pic.Tex, hideFlags = HideFlags.HideAndDontSave };

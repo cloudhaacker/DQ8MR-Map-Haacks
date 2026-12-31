@@ -2,6 +2,11 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.22.1 (test build)
+
+- Farebury's picture on the field map should no longer look see-through or have a light square in it.
+- For testing, with Map Haacks Camera installed: walking in and out of towns is recorded again, for lining up new towns.
+
 ## 0.22.0 (test build)
 
 - Live land: look round freely. Right stick, Q/E and R/F, or the mouse with its right button held; R3 or C goes back to the first view. In a town the camera stays round the town.
