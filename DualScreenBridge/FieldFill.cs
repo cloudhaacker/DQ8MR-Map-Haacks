@@ -33,6 +33,9 @@ namespace DualScreenBridge
         private static int seaOrder;
         private static bool seaLogged;
 
+        // All of the field's picture is loaded and laid out.
+        internal static bool HasAll { get { return !failed && !hiddenByKey && root != null && tiles.Count > 0 && next >= tiles.Count; } }
+
         // From TownOnField.Tick, every frame. seen = the flight's camera while it runs.
         public static void Tick(bool want, Camera seen)
         {

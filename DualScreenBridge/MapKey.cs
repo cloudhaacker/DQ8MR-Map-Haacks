@@ -40,6 +40,7 @@ namespace DualScreenBridge
         internal static bool IsRising { get { return state == State.Rising || state == State.Mapping; } }
         internal static bool KeyPressed { get { return Pressed(); } }
         internal static bool Busy { get { return state != State.Idle; } }
+        internal static bool TownFlight { get { return state != State.Idle && geo != null && geo.Kind == "town"; } }
         internal static Camera FlyCamera { get { return flyCam != null && flyGo != null && flyGo.activeInHierarchy ? flyCam : null; } }
         private static float t, k, alpha, stamp, openDeadline, savedTimeScale = 1f, heroH = 2.3f, mainNear = 0.3f, mainFar = 1000f;
         private static GameObject flyGo;
@@ -400,12 +401,14 @@ namespace DualScreenBridge
                 groundFromMemory = LayGround(pic.Tex, pic.View, true);
             }
             MelonLogger.Msg("map key: flying up (" + geo.Kind + (PlaceMemory.Get(geo.Key) != null ? ", place known" : ", first visit") + (groundFromMemory ? ", painted map ready" : "") + ")");
+            if (geo.Kind != "dungeon") SkyAll.Take(MainCamera());
+            if (geo.Kind == "town") FieldBlocks.Prepare();       // so nothing of the town is left out behind the game's camera
             try { FindSkies(); } catch (Exception) { skies.Clear(); }
             try { FindWaters(); } catch (Exception e) { waters.Clear(); MelonLogger.Msg("map key: water search failed: " + e.Message); }
             if (live)
             {
                 // The game's map stays shut and the world goes on; only the hero stands still and no fight starts.
-                hoverPan = Vector3.zero; hoverZoom = hoverWant = geo.World ? 3f : 1f; hoverMap = GameApi.MapNo();
+                hoverPan = Vector3.zero; hoverTurn = hoverTurnWant = hoverTip = hoverTipWant = 0f; hoverZoom = hoverWant = geo.World ? 3f : 1f; hoverMap = GameApi.MapNo();
                 KeyHold.Set(true);
                 FieldKeep.BlockFights();
                 FieldKeep.NoFights = true;
@@ -516,7 +519,7 @@ namespace DualScreenBridge
         private static bool live;
         internal static bool Live { get { return live && state != State.Idle; } }
         private static Vector3 hoverPan;
-        private static float hoverZoom = 1f, hoverWant = 1f;
+        private static float hoverZoom = 1f, hoverWant = 1f, hoverTurn, hoverTurnWant, hoverTip, hoverTipWant;
         private static int hoverMap;
 
         // Something went wrong: the game gets its keys and its view back.
@@ -535,20 +538,44 @@ namespace DualScreenBridge
             Vector3 right = p.Rot * Vector3.right, up = p.Rot * Vector3.up;
             right.y = up.y = 0f;
             right.Normalize(); up.Normalize();
+            float down = Mathf.Asin(Mathf.Clamp(-way.normalized.y, 0f, 1f)) * Mathf.Rad2Deg;       // how steeply it looks down by itself
             if (dt > 0f)
             {
                 float x = Pad.Axis(0) + (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow) ? 1f : 0f);
                 float y = Pad.Axis(1) + (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow) ? 1f : 0f);
                 float closer = Pad.Axis(5) - Pad.Axis(4) + (Input.GetKey(KeyCode.X) || Input.GetKey(KeyCode.Equals) ? 1f : 0f) - (Input.GetKey(KeyCode.Z) || Input.GetKey(KeyCode.Minus) ? 1f : 0f) + Input.mouseScrollDelta.y * 0.12f / Mathf.Max(0.004f, dt);
-                hoverWant = Mathf.Clamp(hoverWant * Mathf.Exp(-closer * 1.1f * dt), 0.4f, geo.World ? 14f : 7f);
-                hoverZoom = Mathf.Exp(Mathf.Lerp(Mathf.Log(hoverZoom), Mathf.Log(hoverWant), 1f - Mathf.Exp(-dt * 9f)));
+                // Turning and tipping (0.22.0): right stick, Q/E and R/F, or the mouse with its right button held.
+                float turn = Pad.Axis(2) + (Input.GetKey(KeyCode.E) ? 1f : 0f) - (Input.GetKey(KeyCode.Q) ? 1f : 0f), tip = Pad.Axis(3) + (Input.GetKey(KeyCode.F) ? 1f : 0f) - (Input.GetKey(KeyCode.R) ? 1f : 0f);
+                hoverTurnWant += turn * 90f * dt; hoverTipWant -= tip * 60f * dt;
+                if (Input.GetMouseButton(1)) { hoverTurnWant += Input.GetAxisRaw("Mouse X") * 3f; hoverTipWant += -Input.GetAxisRaw("Mouse Y") * 2f; }
+                hoverTipWant = Mathf.Clamp(hoverTipWant, 18f - down, 89f - Mathf.Min(89f, down));
+                hoverWant = Mathf.Clamp(hoverWant * Mathf.Exp(-closer * 1.1f * dt), geo.World ? 0.3f : 0.35f, geo.World ? 14f : 1.7f);       // a town: no further out than its picture holds
+                if (Input.GetKeyDown(KeyCode.C) || Pad.Pressed(Pad.R3) && ButtonIndex() != Pad.R3)
+                {
+                    hoverPan = Vector3.zero; hoverWant = geo.World ? 3f : 1f; hoverTipWant = 0f;
+                    hoverTurnWant = Mathf.Round(hoverTurnWant / 360f) * 360f;
+                }
+                float ease = 1f - Mathf.Exp(-dt * 9f);
+                hoverZoom = Mathf.Exp(Mathf.Lerp(Mathf.Log(hoverZoom), Mathf.Log(hoverWant), ease));
+                hoverTurn = Mathf.Lerp(hoverTurn, hoverTurnWant, ease); hoverTip = Mathf.Lerp(hoverTip, hoverTipWant, ease);
                 // As fast as the picture is wide, whatever the zoom.
                 Vector2 move = Vector2.ClampMagnitude(new Vector2(x, y), 1f) * (along * hoverZoom / Mathf.Max(0.1f, p.M11)) * 1.1f * dt;
-                hoverPan += right * move.x + up * move.y;
-                if (Input.GetKeyDown(KeyCode.C)) hoverPan = Vector3.zero;
-                hoverPan = Vector3.ClampMagnitude(hoverPan, geo.World ? 2500f : 700f);
+                Quaternion round = Quaternion.AngleAxis(hoverTurn, Vector3.up);
+                hoverPan += round * (right * move.x + up * move.y);
+                Bounds town;
+                if (geo.World) hoverPan = Vector3.ClampMagnitude(hoverPan, 2500f);
+                else if (TownOnField.TownBounds(hoverMap, out town))
+                {
+                    Vector3 to = mid + hoverPan;
+                    to.x = Mathf.Clamp(to.x, town.min.x - 15f, town.max.x + 15f); to.z = Mathf.Clamp(to.z, town.min.z - 15f, town.max.z + 15f);
+                    hoverPan = new Vector3(to.x - mid.x, 0f, to.z - mid.z);
+                }
+                else hoverPan = Vector3.ClampMagnitude(hoverPan, 120f);
             }
-            p.Pos = mid + hoverPan - way * along * hoverZoom;
+            Quaternion all = Quaternion.AngleAxis(hoverTurn, Vector3.up) * Quaternion.AngleAxis(hoverTip, right);
+            p.Rot = all * p.Rot;
+            p.Pos = mid + hoverPan - all * way * along * hoverZoom;
+            p.Pos.y = Mathf.Max(p.Pos.y, geo.Hero.y + 8f);
             return p;
         }
 
@@ -845,6 +872,10 @@ namespace DualScreenBridge
         {
             if (backdropGo == null) return;
             if (groundAlpha < 1f) groundAlpha = Mathf.Clamp01((Time.unscaledTime - groundSince) / 0.3f);
+            // With land laid out all round there is nothing to fill: the painting's corners stuck out past the sea, and the board under
+            // it hid the sky (0.22.0).
+            bool land = SkyOn && (geo.Kind == "town" ? TownOnField.LandReady : geo.World && FieldFill.HasAll);
+            foreach (MeshRenderer r in backdropGo.GetComponentsInChildren<MeshRenderer>()) r.enabled = r.gameObject == backdropGo ? !land : !SkyOn;
             Color c = Color.white; c.a = groundAlpha;
             if (backdropMat != null) backdropMat.color = c;
             if (tableMat != null) { Color t = Table(); t.a = groundAlpha; tableMat.color = t; }
@@ -1097,14 +1128,19 @@ namespace DualScreenBridge
         }
 
         private static readonly Color CaveTable = new Color(0.78f, 0.66f, 0.46f, 1f);
-        private static readonly Color DeepSea = new Color(0.05f, 0.10f, 0.20f, 1f);      // past the land's own sea
+        internal static readonly Color DeepSea = new Color(0.05f, 0.10f, 0.20f, 1f);      // past the land's own sea
         private static Color Table() { return geo != null && geo.Kind == "dungeon" ? Color.black : TableColor; }
+
+        // Sky all round (SkyAll) instead of the game's piece of it; not in caves.
+        private static bool SkyOn { get { return SkyAll.Ready && geo != null && geo.Kind != "dungeon"; } }
 
         private static void RenderOurs(bool ground)
         {
             skiesOff.Clear();
+            bool sky = SkyOn;
+            if (sky) SkyAll.On(flyCam);
             ApplyGroundAlpha();
-            if (skies.Count > 0 && (ground && groundAlpha >= 0.99f || live && HorizonOutOfView()))
+            if (!sky && skies.Count > 0 && (ground && groundAlpha >= 0.99f || live && HorizonOutOfView()))
                 foreach (Renderer r in skies) if (r != null && r.enabled) { r.enabled = false; skiesOff.Add(r); }
             watersSwapped.Clear();
             bool cut = haveCaveCut && caveCutR != null && ground && geo != null && geo.Kind == "dungeon" && TintProgress() >= 0.4f;
@@ -1131,9 +1167,13 @@ namespace DualScreenBridge
                 RenderSettings.fogStartDistance = d * Mathf.Lerp(4f, 0.6f, k2);
                 RenderSettings.fogEndDistance = d * Mathf.Lerp(8f, 1.5f, k2);
             }
+            // The game leaves out trees that look small; from high up that is all of them (0.22.0).
+            float bias = QualitySettings.lodBias;
+            QualitySettings.lodBias = 1000f;
             try { flyCam.Render(); }
             finally
             {
+                QualitySettings.lodBias = bias;
                 if (fog)
                 {
                     RenderSettings.fog = oFog; RenderSettings.fogColor = oCol; RenderSettings.fogMode = oMode;
@@ -1361,7 +1401,7 @@ namespace DualScreenBridge
             if (state == State.Hover || state == State.Mapping)
             {
                 var style = new GUIStyle(GUI.skin.label) { fontSize = Mathf.Max(11, Screen.height / 55), alignment = TextAnchor.LowerCenter };
-                string say = state == State.Mapping ? "New area: mapping it for the first time. This happens once in each area.     " + keyPref.Value + " / " + buttonPref.Value + ": skip" : "Left stick / WASD: move     Triggers / wheel: zoom     C: back to the hero     " + keyPref.Value + " / " + buttonPref.Value + ": close";
+                string say = state == State.Mapping ? "New area: mapping it for the first time. This happens once in each area.     " + keyPref.Value + " / " + buttonPref.Value + ": skip" : "Left stick / WASD: move     Right stick / QE RF / right mouse: look round     Triggers / wheel: zoom     R3 / C: as at first     " + keyPref.Value + " / " + buttonPref.Value + ": close";
                 var line = new Rect(0f, 0f, Screen.width, Screen.height * 0.985f);
                 GUI.color = Color.white;
                 style.normal.textColor = new Color(0f, 0f, 0f, 0.8f);
@@ -1413,6 +1453,17 @@ namespace DualScreenBridge
             if (cam == null || !cam.orthographic) return;
             float h = cam.orthographicSize * 2f, w = h * cam.aspect;
             MrMap.Drive(mr, zoom, arrow - new Vector2((vp.x - 0.5f) * w, (vp.y - 0.5f) * h));
+        }
+
+        // The town map with its artwork's middle at a spot of the screen: where the zoom in from the World view ends.
+        private static void PlaceTown(object mr, float zoom, Vector2 vp)
+        {
+            Vector2 c = MrMap.ArtBounds(mr).center;
+            MrMap.Drive(mr, zoom, c);
+            Camera cam = MrMap.Cam(mr);
+            if (cam == null || !cam.orthographic) return;
+            float h = cam.orthographicSize * 2f, w = h * cam.aspect;
+            MrMap.Drive(mr, zoom, c - new Vector2((vp.x - 0.5f) * w, (vp.y - 0.5f) * h));
         }
 
         private static bool SwitchOn() { return viewZoomPref == null || viewZoomPref.Value > 0.5f; }
@@ -1615,7 +1666,7 @@ namespace DualScreenBridge
             try { MrMap.SelectView(mr, false); } finally { switchOwn = false; }
             object mr2; bool w2;
             if (!MrMap.Ready(out mr2, out w2) || w2) { snapOn = false; return; }
-            MrMap.Drive(mr2, MrMap.DefaultZoom(false), MarkerXY(mr2, false));
+            PlaceTown(mr2, MrMap.DefaultZoom(false), lastTownVp);
             if (fadedIn) { snapZ = townSnapZ / TownWorldScale(); snapOn = true; snapAlpha = 1f; snapFadeStart = Time.unscaledTime; }
             else if (snapped) { snapZ = shot / TownWorldScale(); snapOn = true; snapAlpha = 1f; snapFadeStart = Time.unscaledTime; }
             if (swCloseAfter) { swCloseAfter = false; nextGatherPace = 0.8f; BeginClose(); }
@@ -1791,7 +1842,9 @@ namespace DualScreenBridge
             if (!magnify && !snap && !dark) return;
             object mr; bool world;
             if (!MrMap.Ready(out mr, out world)) return;
-            Vector2 p = ArrowViewport(mr, world);
+            // The town's picture is held by the artwork's middle (0.13.2), so on the town map it goes there too. Pinned on the hero's arrow it
+            // jumped to a corner for a moment (0.22.0, cloudhaacker).
+            Vector2 p = world ? ArrowViewport(mr, true) : ArtCentreViewport(mr);
             float W = Screen.width, picH = Screen.height * Mathf.Clamp01(MrMap.PictureShare(mr));
             float ax = p.x * W, ay = (1f - p.y) * picH;
             float live = switching ? swEff : MrMap.Zoom(mr);
@@ -1984,7 +2037,7 @@ namespace DualScreenBridge
             get { try { return available != null && button != null && (bool)available.Invoke(null, null); } catch (Exception) { return false; } }
         }
 
-        // 0 left X, 1 left Y (up is +), 4 and 5 the triggers. Without SDL only the stick, through Unity's own axes.
+        // 0 left X, 1 left Y (up is +), 2 right X, 3 right Y (down is +), 4 and 5 the triggers. Without SDL only the stick, through Unity's own axes.
         public static float Axis(int i)
         {
             float v = 0f;

@@ -33,6 +33,7 @@ namespace DualScreenBridge
         {
             public Texture2D Tex; public float MinX, MinZ, MaxX, MaxZ; public Vector2[] Hull = new Vector2[0];
             // 0.13.4: the town's outline as a grid (alpha 0-255, cell metres, from MinX/MinZ).
+            public int Band = -1;                               // time of day it was taken (0 morning .. 3 night, -1 not known)
             public byte[] G; public int GW, GH, Dropped; public float Cell = 0.5f;
             public float A(float x, float z)
             {
@@ -114,23 +115,92 @@ namespace DualScreenBridge
                 FieldFill.Tick(GameApi.MapNo() == MapGeo.FieldMap && (MapKey.Busy || flyTestOn), Seen());
                 if (!MapKey.TownPhotos) { if (!photosOffDone) { photosOffDone = true; PhotosOff(); } return; }
                 photosOffDone = false;
+                FollowTime();
                 if (MapKey.DevTools) Keys();
                 Sheets();
                 TownOutside();
                 Land.Tick();
                 if (!MapKey.IsRising) return;
                 int map = GameApi.MapNo();
-                if (map <= 0 || map == MapGeo.FieldMap || tried.Contains(map)) return;
-                if (!OutdoorTown()) return;
-                tried.Add(map);
-                if (Load(map) != null) return;   // already photographed on an earlier visit
+                if (map <= 0 || map == MapGeo.FieldMap) return;
+                bool settled;
+                int band = Band(out settled), key = map * 8 + band + 1;
+                if (tried.Contains(key) || !OutdoorTown()) return;
+                // 0.22.0: a photo for every time of day, each taken the first time the map opens there at that time.
+                Pic have = Load(map);
+                if (have != null && (band < 0 || have.Band == band || !settled)) return;
+                tried.Add(key);
                 Capture(map);
+                Pic made;
+                if (pics.TryGetValue(map, out made) && made != null && made != have)
+                {
+                    DropSheet(map);
+                    if (have != null && have.Tex != null) UnityEngine.Object.Destroy(have.Tex);
+                    MelonLogger.Msg("town on field: town " + map + ": photo for the " + BandName(band) + (settled ? "" : " (the light is still changing)"));
+                }
             }
             catch (Exception e) { Log("capture: " + (e.InnerException ?? e).Message); }
         }
 
         // The town's photo from above, once it has been taken.
         internal static Texture PhotoOf(int map) { Pic p; return pics.TryGetValue(map, out p) && p != null ? p.Tex : null; }
+
+        internal static bool TownBounds(int map, out Bounds b)
+        {
+            Pic p;
+            b = new Bounds();
+            if (!pics.TryGetValue(map, out p) || p == null) return false;
+            b.SetMinMax(new Vector3(p.MinX, 0f, p.MinZ), new Vector3(p.MaxX, 0f, p.MaxZ));
+            return true;
+        }
+
+        // ---- time of day (0.22.0) ----
+        // The game's four: morning from 6, day from 9, evening from 17, night from 19; the light changes over during the first hour of each.
+        private static readonly float[] bandFrom = { 6f, 9f, 17f, 19f };
+        private static string BandName(int b) { return b == 0 ? "morning" : b == 1 ? "day" : b == 2 ? "evening" : b == 3 ? "night" : "time of day (not known)"; }
+
+        private static int Band(out bool settled)
+        {
+            settled = true;
+            float h;
+            try
+            {
+                object scene = GameApi.Invoke(null, GameApi.Find("mloop"), "GetMainScene");
+                h = Convert.ToSingle(scene.GetType().GetMethod("GetTime", Type.EmptyTypes).Invoke(scene, null));
+            }
+            catch (Exception) { return -1; }
+            h = Mathf.Repeat(h, 24f);
+            int b = 3;
+            for (int i = 0; i < 4; i++) if (h >= bandFrom[i]) b = i;
+            settled = Mathf.Repeat(h - bandFrom[b], 24f) >= 1f;
+            // During the hour of change the photo of the time before is still the closer one at first.
+            if (!settled && Mathf.Repeat(h - bandFrom[b], 24f) < 0.5f) b = (b + 3) % 4;
+            return b;
+        }
+
+        // On the field: the photo that fits the time, when there is one.
+        private static float nextTime;
+        private static int bandNow = -2;
+        private static void FollowTime()
+        {
+            if (Time.unscaledTime < nextTime || MapKey.Busy || flyTestOn) return;
+            nextTime = Time.unscaledTime + 2f;
+            bool settled;
+            int band = Band(out settled);
+            if (band == bandNow) return;
+            bandNow = band;
+            if (band < 0) return;
+            foreach (int map in new List<int>(pics.Keys))
+            {
+                Pic old = pics[map];
+                if (old == null || old.Band == band || !File.Exists(PicPath(map, band))) continue;
+                pics.Remove(map);
+                Pic now = Load(map);
+                if (now == null) { pics[map] = old; continue; }
+                DropSheet(map);
+                if (old.Tex != null) UnityEngine.Object.Destroy(old.Tex);
+            }
+        }
 
         private static bool OutdoorTown()
         {
@@ -308,6 +378,8 @@ namespace DualScreenBridge
             pics[map] = pic;
             Log(string.Format(CultureInfo.InvariantCulture, "town {0}: photographed from above, {1}x{2} px, x {3:0.0}..{4:0.0}, z {5:0.0}..{6:0.0}, {7} renderers left out, {8:0}% background, {9} ms",
                 map, pw, ph, minX, maxX, minZ, maxZ, wasOn.Count, 100f * keyed / px.Length, watch.ElapsedMilliseconds));
+            bool still;
+            pic.Band = Band(out still);
             Save(map, pic, px, pw, ph);
         }
 
@@ -916,13 +988,14 @@ namespace DualScreenBridge
             catch (Exception) { }
         }
 
+        private static string PicPath(int map, int band) { return band < 0 ? PicPath(map) : Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".b" + band + ".v10.raw.gz"); }
         private static string PicPath(int map) { return Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + ".v10.raw.gz"); }
 
         private static void Save(int map, Pic pic, Color32[] px, int w, int h)
         {
             byte[] raw = new byte[px.Length * 4];
             for (int i = 0; i < px.Length; i++) { raw[i * 4] = px[i].r; raw[i * 4 + 1] = px[i].g; raw[i * 4 + 2] = px[i].b; raw[i * 4 + 3] = px[i].a; }
-            string path = PicPath(map);
+            string path = PicPath(map, pic.Band);
             float a = pic.MinX, bz = pic.MinZ, c = pic.MaxX, dz = pic.MaxZ;
             Vector2[] hull = pic.Hull; byte[] grid = pic.G; int gw = pic.GW, gh = pic.GH;
             new Thread(delegate ()
@@ -949,7 +1022,11 @@ namespace DualScreenBridge
             Pic p;
             if (pics.TryGetValue(map, out p)) return p;
             CleanOld();
-            string path = PicPath(map);
+            bool settled;
+            int band = Band(out settled);
+            string path = PicPath(map, band);
+            // None for this time yet: day, evening, morning, night, then one from before 0.22.0.
+            foreach (int other in new[] { 1, 2, 0, 3, -1 }) { if (File.Exists(path)) break; band = other; path = PicPath(map, other); }
             pics[map] = null;
             if (!File.Exists(path)) return null;
             try
@@ -960,7 +1037,7 @@ namespace DualScreenBridge
                 {
                     if (br.ReadInt32() != 0x4D485434) return null;
                     int w = br.ReadInt32(), h = br.ReadInt32();
-                    p = new Pic { MinX = br.ReadSingle(), MinZ = br.ReadSingle(), MaxX = br.ReadSingle(), MaxZ = br.ReadSingle() };
+                    p = new Pic { Band = band, MinX = br.ReadSingle(), MinZ = br.ReadSingle(), MaxX = br.ReadSingle(), MaxZ = br.ReadSingle() };
                     int hn = br.ReadInt32();
                     p.Hull = new Vector2[Mathf.Clamp(hn, 0, 4096)];
                     for (int i = 0; i < p.Hull.Length; i++) p.Hull[i] = new Vector2(br.ReadSingle(), br.ReadSingle());
@@ -975,7 +1052,7 @@ namespace DualScreenBridge
                     p.Tex.filterMode = FilterMode.Bilinear;
                 }
                 pics[map] = p;
-                Log("town " + map + ": picture from an earlier visit loaded (" + p.Tex.width + "x" + p.Tex.height + ")");
+                Log("town " + map + ": " + BandName(p.Band) + " picture from an earlier visit loaded (" + p.Tex.width + "x" + p.Tex.height + ")");
                 return p;
             }
             catch (Exception e) { Log("town " + map + ": " + e.Message); return null; }

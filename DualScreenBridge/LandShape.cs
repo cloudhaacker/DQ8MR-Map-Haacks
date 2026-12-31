@@ -53,6 +53,8 @@ namespace DualScreenBridge
             return Out[(int)(cv + 0.5f) * GW + (int)(cu + 0.5f)] + past;
         }
 
+        private bool[] walled;
+
         // The town's own ground: the highest (or lowest) within reach, outside the walls only.
         private float GroundNear(float x, float z, float reach, bool lowest)
         {
@@ -63,7 +65,7 @@ namespace DualScreenBridge
                 for (int i = Math.Max(0, i0); i <= Math.Min(GW - 1, i1); i++)
                     {
                         float g = Ground[j * GW + i];
-                        if (Out[j * GW + i] > 0f && g > None && (best <= None || (lowest ? g < best : g > best))) best = g;
+                        if (Out[j * GW + i] > 0f && g > None && (walled == null || !walled[j * GW + i]) && (best <= None || (lowest ? g < best : g > best))) best = g;
                     }
             return best;
         }
@@ -142,11 +144,12 @@ namespace DualScreenBridge
 
         public void Run()
         {
-            Clear((int)(14f / TopCell + 0.5f));
+            walled = null;
             int n = N + 1;
             float step = Size / N;
             var h = new float[n * n];
             var away = new float[n * n];
+            var plain = new float[n * n];                       // the field as measured, trees and all, for comparing the two maps
             var own = new float[n * n];                         // the town's ground there, still in its own height
             var deep = new float[n * n];                        // and its lowest nearby
             var some = new List<int>();
@@ -156,8 +159,8 @@ namespace DualScreenBridge
                     int k = j * n + i;
                     float fx = X0 + i * step, fz = Z0 + j * step, x, z;
                     ToTown(fx, fz, out x, out z);
-                    h[k] = Field(fx, fz, some);
                     away[k] = Outside(x, z);
+                    plain[k] = away[k] < 40f ? Field(fx, fz, some) : 0f;
                     own[k] = away[k] < 80f ? GroundNear(x, z, 0.6f * step / S + 1f, false) : None;
                     deep[k] = own[k] > None ? GroundNear(x, z, step / S + 1f, true) : None;
                 }
@@ -165,17 +168,31 @@ namespace DualScreenBridge
             // The two maps don't share a height: the usual difference where both have ground, clear of the walls.
             var diffs = new List<float>();
             for (int k = 0; k < h.Length; k++)
-                if (own[k] > None && away[k] > Free && away[k] < 40f && h[k] > SeaY + 1f) diffs.Add(h[k] - S * own[k]);
+                if (own[k] > None && away[k] > Free && away[k] < 40f && plain[k] > SeaY + 1f) diffs.Add(plain[k] - S * own[k]);
             Compared = diffs.Count;
             diffs.Sort();
             Off = diffs.Count >= 12 ? diffs[diffs.Count / 2] : OffIfUnknown;
 
+            // The trees go only now: without them the comparison above came out 3 too low, and all the land 3 too high (0.21.0).
+            Clear((int)(14f / TopCell + 0.5f));
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++) h[j * n + i] = Field(X0 + i * step, Z0 + j * step, some);
+
             // Close to the walls: at the rim the town's ground, further out the field's, evenly in between and never under the town's ground.
+            bool[] shut = Shut(some);
+            walled = shut;                                      // from here on without the walls' tops and what they shut in
+            var closed = new bool[n * n];
             var floor = new float[n * n];
             var free = new List<int>();
             for (int k = 0; k < h.Length; k++)
             {
+                float tx, tz;
+                ToTown(X0 + k % n * step, Z0 + k / n * step, out tx, out tz);
+                int gi = (int)Math.Floor((tx - MinX) / Cell), gj = (int)Math.Floor((tz - MinZ) / Cell);
+                closed[k] = away[k] <= 0f || gi >= 0 && gj >= 0 && gi < GW && gj < GH && shut[gj * GW + gi];
+                if (own[k] > None && !closed[k]) own[k] = GroundNear(tx, tz, 0.6f * step / S + 1f, false);
                 floor[k] = own[k] > None ? S * own[k] + Off + Over : None;
+                if (closed[k]) floor[k] = None;
                 if (away[k] >= Free) continue;
                 if (away[k] > 0f && away[k] < Rim && floor[k] > None) { h[k] = floor[k]; continue; }
                 free.Add(k);
@@ -217,9 +234,72 @@ namespace DualScreenBridge
             {
                 float v = h[k] + up[k];
                 if (away[k] > 0f) { Low = Math.Min(Low, v); High = Math.Max(High, v); }
+                if (closed[k] && deep[k] > None) v = Math.Min(v, S * deep[k] + Off - 1.5f);      // under the paving inside the walls
                 Y[k] = (v - Off) / S;
                 Under[k] = (h[k] - down[k] - Off) / S;
             }
+        }
+
+        // Which of the town's ground, metre by metre, is a wall's top or shut in behind one (0.22.0). By Farebury's front gate the ramparts are
+        // part of the ground's model and stand outside the outline of the streets: the land climbed over them. A top is ground
+        // that steps up sheer, or lies far above the field's land; the shut-in part is what can't be reached from outside through gaps wider than a gate.
+        private const float High2 = 6.5f;
+        private bool[] Shut(List<int> some)
+        {
+            const int Gate = 5;
+            var top = new bool[GW * GH];
+            var near = new bool[GW * GH];
+            for (int j = 0; j < GH; j++)
+                for (int i = 0; i < GW; i++)
+                {
+                    int k = j * GW + i;
+                    if (Out[k] <= 0f) { near[k] = true; continue; }
+                    if (Out[k] > 25f || Ground[k] <= None) continue;
+                    double r = R * Math.PI / 180, c = Math.Cos(r), s = Math.Sin(r), x = MinX + (i + 0.5) * Cell, z = MinZ + (j + 0.5) * Cell;
+                    float fx = (float)(S * (x * c - z * s) + Tx), fz = (float)(S * (x * s + z * c) + Tz);
+                    if (S * Ground[k] + Off <= SeaY + 2.5f) continue;
+                    float low = Ground[k];
+                    for (int b = Math.Max(0, j - 3); b <= Math.Min(GH - 1, j + 3); b++)
+                        for (int a = Math.Max(0, i - 3); a <= Math.Min(GW - 1, i + 3); a++)
+                            if (Ground[b * GW + a] > None && (a - i) * (a - i) + (b - j) * (b - j) <= 10) low = Math.Min(low, Ground[b * GW + a]);
+                    // The highest close by: on a slope the numbers are the low side's.
+                    float land = Math.Max(Math.Max(Field(fx - 5f, fz, some), Field(fx + 5f, fz, some)), Math.Max(Field(fx, fz - 5f, some), Field(fx, fz + 5f, some)));
+                    if (S * Ground[k] + Off <= land + (Ground[k] - low > 4.5f ? -1f : High2)) continue;      // a sheer step up, or just far above
+                    top[k] = true;
+                    for (int b = Math.Max(0, j - Gate); b <= Math.Min(GH - 1, j + Gate); b++)
+                        for (int a = Math.Max(0, i - Gate); a <= Math.Min(GW - 1, i + Gate); a++)
+                            if ((a - i) * (a - i) + (b - j) * (b - j) <= Gate * Gate) near[b * GW + a] = true;
+                }
+            // From outside as far as it goes, then the last steps up to the walls.
+            var steps = new int[GW * GH];
+            var queue = new Queue<int>();
+            for (int k = 0; k < near.Length; k++) if (!near[k] && Out[k] > 14f) { steps[k] = 1; queue.Enqueue(k); }
+            while (queue.Count > 0)
+            {
+                int k = queue.Dequeue(), i = k % GW, j = k / GW;
+                for (int q = 0; q < 4; q++)
+                {
+                    int a = i + (q == 0 ? 1 : q == 1 ? -1 : 0), b = j + (q == 2 ? 1 : q == 3 ? -1 : 0), t = b * GW + a;
+                    if (a < 0 || b < 0 || a >= GW || b >= GH || steps[t] > 0 || near[t]) continue;
+                    steps[t] = 1; queue.Enqueue(t);
+                }
+            }
+            for (int k = 0; k < steps.Length; k++) if (steps[k] == 1) queue.Enqueue(k);
+            while (queue.Count > 0)
+            {
+                int k = queue.Dequeue(), i = k % GW, j = k / GW;
+                if (steps[k] > Gate + 1) continue;
+                for (int q = 0; q < 4; q++)
+                {
+                    int a = i + (q == 0 ? 1 : q == 1 ? -1 : 0), b = j + (q == 2 ? 1 : q == 3 ? -1 : 0), t = b * GW + a;
+                    if (a < 0 || b < 0 || a >= GW || b >= GH || steps[t] > 0 || top[t] || Out[t] <= 0f) continue;
+                    steps[t] = steps[k] + 1; queue.Enqueue(t);
+                }
+            }
+            // Only by walls: nothing is shut in where there are none.
+            var shut = new bool[GW * GH];
+            for (int k = 0; k < shut.Length; k++) shut[k] = Out[k] <= 0f || top[k] || near[k] && steps[k] == 0;
+            return shut;
         }
 
         // Each value reaches its neighbours, less by fall for every step away.

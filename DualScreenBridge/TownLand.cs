@@ -457,6 +457,15 @@ namespace DualScreenBridge
                             if (top >= 0) seen++;
                         }
                 });
+                if (MapKey.DevTools)
+                    try
+                    {
+                        // For looking at the seam outside the game: the ground, metre by metre from MinX, MinZ.
+                        var raw = new byte[shape.Ground.Length * 4];
+                        Buffer.BlockCopy(shape.Ground, 0, raw, 0, raw.Length);
+                        File.WriteAllBytes(Path.Combine(Path.Combine(Dir(), "towns"), "town" + map + "-ground.raw"), raw);
+                    }
+                    catch (Exception) { }
                 // Without enough ground to compare: the hero stands on the town's ground, and the field's gates lie at the built-in height.
                 Transform hero = GameApi.HeroTransform();
                 shape.OffIfUnknown = 30.3f - place.S * (hero != null ? hero.position.y : 0f);

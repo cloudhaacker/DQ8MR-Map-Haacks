@@ -7,9 +7,9 @@ Read this first when picking the project up in a new session.
 
 ## START HERE (2026-12-31): first public test release
 
-Newest work first. Read this block, then the last two sections of this file ("0.19.0 result; 0.20.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.21.0 (mapping an area the first time, chests follow the zoom; built, untested in game) on top of 0.20.0 (land round Farebury always on, live map, options split up; he was testing it on 2026-12-31, no result yet); 0.19.0 tested, MapCamera 0.7.3 (F5 can move; tested).
-- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: his tests of 0.20.0 and 0.21.0, then markers on the live map or times of day (ask); the order is in "Next steps" at the end.
+Newest work first. Read this block, then the last two sections of this file ("Map Haacks 0.22.0" and "Next steps"); go to older sections only when needed.
+- Versions: Map Haacks 0.22.0 (gate walls, sky all round, free camera, trees, switch flash, smaller chests, a town photo per time of day; built, untested in game) on top of 0.21.0 (tested with a video 2026-12-31: it ran; his remarks are what 0.22.0 is), MapCamera 0.7.3.
+- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: his test of 0.22.0, times of day on the field, then the next town (he wants to see that it all works elsewhere); the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
 - He isn't a coder: he tests in game and sends the log. Test zips use the ModHaacks layout (`ModHaacks/Map Haacks/MapHaacks.dll`, `ModHaacks/Map Haacks Camera/MapCamera.dll`), or Mod Haacks' loader puts its old copy back. Check the version line in the log first.
@@ -1483,6 +1483,19 @@ Next, in Map Haacks (not MapCamera, players don't have that):
 - Emblem: our own art, not the game's sprites (their atlas is small and is game art; HD icons as our own drawings). A quad would do for facing the camera; for thickness a few copies behind each other or a small bevelled mesh, plus a soft dark blob on the ground for the shadow. Size by distance to the camera with a smallest and largest size; drawn through the flight's camera.
 - Suggested order: chests on the live map (flat, facing the camera), then shop icons at doors, then the emblem look for both.
 - Spoilers: unvisited places stay hidden as on the painted map.
+
+## Map Haacks 0.22.0: his remarks on 0.21.0 (2026-12-31, built, untested in game)
+
+He sent a video of 0.21.0 (2:10) with the log. What was wrong and what was done:
+- **Front gate of Farebury buried by the land.** Farebury's outline (from the streets) leaves the gate walls outside; the likely cause, reproduced offline with made-up walls on his real field heights, is that the walls' tops are part of the ground's model, so the land was pulled up onto them. `LandShape.Shut`: ground that steps up sheer (over 4.5 within 3 m) or lies 6.5 above the field is a wall's top; what can't be reached from outside past them is shut in. The land ignores the tops and goes under the shut-in paving. Also, the offset between the two maps is measured before the trees are taken off (it came out 3 lower, so the land lay 3 higher than in 0.19.0). With DevTools the town's ground is saved as `towns/townN-ground.raw` (float32, 1 m cells): ask for it if the seam is still wrong.
+- **Sky** (`SkyAll.cs`): the sky alone is photographed at the start of a flight or scene and laid mirrored round a ball that goes with our camera; below the horizon it goes over into `DeepSea`. The game's sky pieces are off in our pictures only. The board under the map is off where there is a sky; the painting on the ground is off where the land is complete (its corner stuck out past the sea). Not in caves.
+- **Live camera**: turns and tips (right stick, Q/E, R/F, right mouse button), R3 or C goes back to the first view. The flight up still ends on the painted map's view, and the flight down starts wherever the camera is. In a town: no further out than 1.7 times, and no further than 15 m past the town.
+- **Trees gone when far out**: `QualitySettings.lodBias` is raised for our picture and the game's own distance checks are off during a town flight.
+- **Flash of the town map in the corner** after World view to town: the town map opened centred on the hero while the picture over it was centred on the artwork. Both use the artwork now (`PlaceTown`).
+- **Chests** 0.7 of the shop icons' size, at most 11% of the screen's height.
+- **Times of day, first part**: the town's photo for the field is kept per time of day (`town1.b0` to `b3`), taken the first time the map opens there in that time, and the field shows the one that fits (`TownOnField.Band`, `FollowTime`). The old photo stays in use until a new one exists. The field's picture is still one picture, tinted (`MatchLight`).
+
+Open question for him: the World view from a town with Live land. Warping the hero to the field and back would load twice and may set off the autosave, story scripts and the clock. Suggested instead: draw the live field in town from the field picture's own tiles and heights, no warp. Until then the painted World map stays.
 
 ## Next steps (agreed direction with cloudhaacker, 2026-12-30; 1 is done, 2 works since 0.19.0, always on since 0.20.0; 4's Painted/Live choice is started)
 

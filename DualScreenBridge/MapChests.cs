@@ -319,7 +319,7 @@ namespace DualScreenBridge
 
         // How big the game draws a town's place icons (map units), read from a town's map when one is up.
         private const float FieldShare = 2.4f;              // the field's map has 2.4 times the units across at its normal zoom
-        private static float iconUnits = 19f, nextIcons;
+        private static float iconUnits = 45.6f, nextIcons;
         private static bool iconsRead;
         private static float IconUnits(object mr, bool world)
         {
@@ -362,8 +362,8 @@ namespace DualScreenBridge
             float W = Screen.width, H = Screen.height, picH = H * v.G;
             // 0.21.0 (cloudhaacker): as big as the town's own shop icons, and growing and shrinking with the map as they do. In map units,
             // so the zoom does the rest; kept big enough to make out on a far view and from filling the screen close up.
-            float units = IconUnits(mr, world) * (world ? FieldShare : 1f);
-            float size = Mathf.Round(Mathf.Clamp(units * W / (2f * v.HalfW), H * 0.016f, H * 0.16f));
+            float units = IconUnits(mr, world) * 0.7f * (world ? FieldShare : 1f);      // 0.22.0: about a third smaller than those, his wish
+            float size = Mathf.Round(Mathf.Clamp(units * W / (2f * v.HalfW), H * 0.016f, H * 0.11f));
             Color was = GUI.color;
             GUI.color = Color.white;
             GUI.BeginGroup(new Rect(0f, 0f, W, picH));   // never over MR's hint bar

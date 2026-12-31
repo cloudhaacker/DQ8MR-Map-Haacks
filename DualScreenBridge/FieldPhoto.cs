@@ -678,7 +678,7 @@ namespace DualScreenBridge
             };
             map = null; mapNext = 0; seaPic = null; tall = null;
             turned = false; watchFrom = Time.unscaledTime;
-            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.21.0";
+            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.22.0";
             paint = p; painted = null;
             step = Step.Painting;
             new Thread(delegate ()
@@ -758,8 +758,9 @@ namespace DualScreenBridge
             for (int i = 0; i < free.Count; i++) __1[free[free.Count - 1 - i]] = need[i];
         }
 
-        private static void BeforeDist(ref float __0) { if (Show && __0 > 1000f) __0 = 1000f; }     // every tree in its near version
-        private static void AfterView(ref bool __result) { if (Show) __result = true; }
+        private static void BeforeDist(ref float __0) { if ((Show || InTown) && __0 > 1000f) __0 = 1000f; }     // every tree in its near version
+        private static void AfterView(ref bool __result) { if (Show || InTown) __result = true; }
+        private static bool InTown { get { return MapKey.TownFlight; } }
 
         // The game switches off blocks well behind its camera; held off while photos are taken.
         public static void KeepAllOn()

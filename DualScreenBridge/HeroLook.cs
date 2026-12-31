@@ -86,6 +86,7 @@ namespace DualScreenBridge
             Vector3 pos;
             haveRot = LivePosProbe.Read(out pos, out gameRot);
             FindArms(hero);
+            if (!MapKey.Busy) foreach (Camera c in Camera.allCameras) if (c.name == "a main") SkyAll.Take(c);
             ready = true;
         }
 
@@ -140,6 +141,7 @@ namespace DualScreenBridge
                 cam = new GameObject("MapHaacksScene").AddComponent<Camera>();
                 cam.CopyFrom(main);
                 cam.depth = main.depth + 0.1f;
+                SkyAll.On(cam);
             }
             Camera eye = use != null ? use : cam;
             // Never black: where the game draws no sky (it only draws what its own camera sees) the haze's colour shows.

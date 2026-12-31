@@ -9,6 +9,8 @@ namespace DualScreenBridge
         private static int bad;
         private static void Check(bool ok, string what) { Console.WriteLine((ok ? "ok    " : "WRONG ") + what); if (!ok) bad++; }
 
+        private static bool Rampart(float x, float z, float r) { return r > 54 && r < 57 && x < 20 && z < 0 && Math.Abs(x + 20) > 3; }       // with a gate
+
         private static float Real(float x, float z)             // the made-up field, field units
         {
             float d = (float)Math.Sqrt((x + 1400) * (x + 1400) + (z + 1200) * (z + 1200));
@@ -43,14 +45,15 @@ namespace DualScreenBridge
                     s.Out[j * s.GW + i] = Math.Max(0f, r - 50f);
                     double c = Math.Cos(s.R * Math.PI / 180), n = Math.Sin(s.R * Math.PI / 180);
                     float fx = (float)(s.S * (x * c - z * n)) + s.Tx, fz = (float)(s.S * (x * n + z * c)) + s.Tz;
-                    s.Ground[j * s.GW + i] = (Real(fx, fz) - off) / s.S + (x > 60 ? 4f : 0f);      // one side of the town's ground lies higher
+                    s.Ground[j * s.GW + i] = (Real(fx, fz) - off) / s.S + Math.Max(0f, Math.Min(4f, (x - 60) * 0.6f));
+                    if (Rampart(x, z, r)) s.Ground[j * s.GW + i] += 10f;      // on one side the town's walls belong to its ground and stand outside the streets      // one side of the town's ground lies higher
                 }
             s.X0 = s.Tx - 400; s.Z0 = s.Tz - 400;
             var watch = System.Diagnostics.Stopwatch.StartNew();
             s.Run();
             Console.WriteLine("took " + watch.ElapsedMilliseconds + " ms, offset " + s.Off + " from " + s.Compared + " spots, heights " + s.Low + " to " + s.High);
             Check(Math.Abs(s.Off - off) < 1f, "offset between the two maps found");
-            float worst = 0, under = -999, bump = 0, poke = -999, far = 0; int m = s.N + 1;
+            float worst = 0, under = -999, bump = 0, poke = -999, far = 0, climb = -999, court = -999; int m = s.N + 1;
             for (int j = 0; j < m; j++)
                 for (int i = 0; i < m; i++)
                 {
@@ -60,14 +63,19 @@ namespace DualScreenBridge
                     bool tip = Math.Sqrt((fx + 1400) * (fx + 1400) + (fz + 1200) * (fz + 1200)) < 30;       // its sharp top goes with the trees
                     if (r > 130 && real > 0 && !tip) worst = Math.Max(worst, Math.Abs(y - real));
                     int gi = (int)Math.Floor(x - s.MinX), gj = (int)Math.Floor(z - s.MinZ);
-                    if (r > 51 && gi >= 0 && gj >= 0 && gi < s.GW && gj < s.GH) { under = Math.Max(under, s.Ground[gj * s.GW + gi] - s.Y[j * m + i]); poke = Math.Max(poke, s.Under[j * m + i] - s.Ground[gj * s.GW + gi]); }
+                    bool walls = x < 26 && z < 6 && r < 63;
+                    if (walls && r > 57.5f) climb = Math.Max(climb, y - real);
+                    if (walls && r > 50.5f && r < 53.5f && x < 14 && z < -6 && Math.Abs(x + 20) > 9) court = Math.Max(court, y - real);
+                    if (r > 51 && !walls && gi >= 0 && gj >= 0 && gi < s.GW && gj < s.GH) { under = Math.Max(under, s.Ground[gj * s.GW + gi] - s.Y[j * m + i]); poke = Math.Max(poke, s.Under[j * m + i] - s.Ground[gj * s.GW + gi]); }
                     if (r > 130 && real > 0 && !tip) far = Math.Max(far, Math.Abs(s.Under[j * m + i] * s.S + s.Off - real));
-                    if (r > 51 && r < 58 && x < 50) bump = Math.Max(bump, y - real);
+                    if (r > 51 && r < 58 && x < 50 && !walls) bump = Math.Max(bump, y - real);
                 }
             Check(worst < 6f, "far land keeps its height (off by at most " + worst + ")");
             Check(under < 0f, "never under the town's own ground (by " + under + ")");
             Check(poke < 0f, "while walking never over the town's own ground (by " + poke + ")");
             Check(far < 6f, "while walking the far land keeps its height (off by at most " + far + ")");
+            Check(climb < 3.5f, "the land stays at the feet of walls that are part of the ground (up to " + climb + ")");
+            Check(court < 0f, "and under the paving inside them (by " + court + ")");
             s.LandX = -1000; s.LandZ = -1800; s.LandCell = 4; s.LandW = 300; s.LandH = 250; s.Land = new byte[75000]; s.LandRgb = new byte[225000];
             for (int j = 0; j < 250; j++) for (int i = 0; i < 300; i++) { int k = j * 300 + i; s.Land[k] = (byte)(i < 200 ? 255 : 0); s.LandRgb[k * 3] = (byte)j; s.LandRgb[k * 3 + 1] = 99; }
             byte[] w = s.WidePicture(-2400, -2000, 1600, 400, 10, 20, 30);

@@ -2,6 +2,16 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.22.0 (test build)
+
+- Live land: look round freely. Right stick, Q/E and R/F, or the mouse with its right button held; R3 or C goes back to the first view. In a town the camera stays round the town.
+- The sky is now all round in every flight and map scene, except in caves.
+- The land round Farebury should no longer climb over the walls by the front gate.
+- Trees should stay when you zoom out.
+- The town map should no longer flash in the corner when you go back from the world map.
+- Chests on the full map are about a third smaller.
+- Towns seen from the field match the time of day. Each time's photo is taken the first time you open the map in the town at that time.
+
 ## 0.21.0 (test build)
 
 - New: each area is mapped the first time you open the map there. In a town or a cave the hero takes out his map, it draws itself, and the camera flies up from it, about 3 seconds, once per town and once per cave. On the field (first continent) he makes the field picture, about 20 seconds, once; it no longer has to be started from the options. The map button or Esc skips it.
