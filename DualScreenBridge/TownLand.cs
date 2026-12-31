@@ -1,10 +1,12 @@
-// The land round a town in the town's own fly-up. Map Haacks 0.19.0. Design: cloudhaacker; code: Claude (AI).
+// The land round a town, in its fly-up and while walking about in it. Map Haacks 0.19.0 / 0.20.0. Design: cloudhaacker; code: Claude (AI).
 //
 // A town is a map of its own: past its walls the game has a strip of ground and then nothing, so the fly-up showed the painted map or the
 // table there. Now the field picture the player's own game made (FieldPhoto) lies round the town, 400 units each way:
 // - after arriving in the town, one tile every other frame is drawn into one picture; the town's own spot is cut out along its outline;
 // - the town's own ground past the walls is measured by slices (as FieldPhoto.Heights does) and LandShape works out how the land lies;
-// - in the flight it fades in with the camera's height, tinted to the light the town's ground has at that hour, and is drawn after the
+// - 0.20.0 (cloudhaacker: the camera can look over the walls): it always shows while the town is loaded. Three sheets: "walk" close by, just
+//   under the town's own strip of ground so that stays as it was; "wide", the whole continent, coarse, out to the horizon; and "fly";
+// - in the flight "fly", which lies over the town's strip of ground, fades in with the camera's height, tinted to the light the town's ground has at that hour, and is drawn after the
 //   town but behind anything that stands in front of it (walls, houses).
 // It needs the town's photo (made on its first fly-up), its place on the field and a field picture with heights; without them the flight
 // stays as it was.
@@ -20,8 +22,11 @@ namespace DualScreenBridge
 {
     internal static partial class TownOnField
     {
+        internal static bool LandReady { get { return Land.IsReady; } }
+
         private static class Land
         {
+            internal static bool IsReady { get { return step == Step.Ready && GameApi.MapNo() == map; } }
             private const float Across = 800f, Fade = 90f;      // field units: how far it reaches in all, and its soft outer edge
             private const int Px = 2048, Grid = 160;
             private const float FadeFrom = 10f, FadeOver = 25f; // camera above the hero
@@ -38,13 +43,23 @@ namespace DualScreenBridge
             private static Texture2D picture;
             private static LandShape shape;
             private static volatile string worked;              // null while the thread runs, "" when done, else what went wrong
-            private static GameObject go;
-            private static Mesh mesh;
-            private static Material mat, ink;
-            private static int[] tri;
-            private static bool inFlight, hidden;
-            private static Color light = Color.white;
-            private static float lift;
+            private sealed class Sheet
+            {
+                public GameObject Go; public Mesh Mesh; public Material Mat; public int[] Tri;
+                public int Cells, OrderI = int.MinValue, OrderJ; public float X0, Z0, Size;
+            }
+            private const int WideCells = 140, WidePx = 1024;
+            private static Sheet walk, wide, fly;
+            private static Texture2D widePicture;
+            private static float[] wideY; private static byte[] wideRgb;
+            private static float wideX, wideZ, wideSize, wideReach = -1f;
+            private static Material ink;
+            private static bool inFlight, hidden, queued, census;
+            private static int walkQueue, flyQueue;
+            private static Color light = Color.white, lightNow = Color.white;
+            private static float lift, nextLight, nextCamera;
+            private static Camera eyes;
+            private static int lightLogs;
             private static readonly List<int> ringAt = new List<int>();
             private static readonly List<Color32> ringColour = new List<Color32>();
 
@@ -74,12 +89,13 @@ namespace DualScreenBridge
             {
                 int here = GameApi.MapNo();
                 Place p;
-                bool town = here > 0 && here != MapGeo.FieldMap && Places().TryGetValue(here, out p);
+                bool town = here > 0 && here != MapGeo.FieldMap && MapKey.townLandPref.Value && Places().TryGetValue(here, out p);
                 if (!town)
                 {
                     Show(false);
                     // Kept while he is in one of the town's houses; on the field it isn't needed and the field picture may be made again.
-                    if (here == MapGeo.FieldMap && step != Step.Off) Free();
+                    if ((here == MapGeo.FieldMap || !MapKey.townLandPref.Value) && step != Step.Off) Free();
+                    queued = false;
                     return;
                 }
                 if (here != map)
@@ -112,7 +128,7 @@ namespace DualScreenBridge
                         Measure(Load(map));
                         worked = null;
                         LandShape s = shape;
-                        new Thread(delegate () { try { s.Run(); worked = ""; } catch (Exception e) { worked = e.Message; } }) { IsBackground = true }.Start();
+                        new Thread(delegate () { try { s.Run(); wideY = s.Wide(wideX, wideZ, wideSize, WideCells); wideRgb = s.WidePicture(wideX, wideZ, wideSize, WidePx, seaColour.r, seaColour.g, seaColour.b); worked = ""; } catch (Exception e) { worked = e.Message; } }) { IsBackground = true }.Start();
                         step = Step.Work;
                         break;
                     case Step.Work:
@@ -122,7 +138,7 @@ namespace DualScreenBridge
                         step = Step.Ready;
                         break;
                     case Step.Ready:
-                        Fly();
+                        Draw();
                         break;
                 }
             }
@@ -167,8 +183,14 @@ namespace DualScreenBridge
                         {
                             Color32[] px = t.GetPixels32();
                             int w = t.width, h = t.height;
-                            shape.Land = new byte[w * h]; shape.LandW = w; shape.LandH = h;
-                            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) shape.Land[y * w + x] = px[(h - 1 - y) * w + x].a;
+                            shape.Land = new byte[w * h]; shape.LandRgb = new byte[w * h * 3]; shape.LandW = w; shape.LandH = h;
+                            for (int y = 0; y < h; y++)
+                                for (int x = 0; x < w; x++)
+                                {
+                                    Color32 q = px[(h - 1 - y) * w + x];
+                                    int k = y * w + x;
+                                    shape.Land[k] = q.a; shape.LandRgb[k * 3] = q.r; shape.LandRgb[k * 3 + 1] = q.g; shape.LandRgb[k * 3 + 2] = q.b;
+                                }
                             shape.LandX = float.Parse(p[2], c); shape.LandZ = float.Parse(p[3], c); shape.LandCell = float.Parse(p[4], c);
                         }
                         UnityEngine.Object.Destroy(t);
@@ -176,6 +198,9 @@ namespace DualScreenBridge
                 }
                 if (shape.Tops == null) { Say("the field picture has no land heights; make it again to see the land round town " + map); return false; }
                 if (tiles.Count == 0) { Say("the field picture doesn't reach town " + map); return false; }
+                if (shape.Land == null) { Say("the field picture is not complete; make it again"); return false; }
+                wideSize = Mathf.Max(shape.LandW, shape.LandH) * shape.LandCell + 600f;
+                wideX = shape.LandX - shape.LandW * shape.LandCell / 2f - wideSize / 2f; wideZ = shape.LandZ + shape.LandH * shape.LandCell / 2f - wideSize / 2f;
                 seaColour = SeaColour(sea);
                 StartPaper();
                 return true;
@@ -465,14 +490,14 @@ namespace DualScreenBridge
                     for (int i = 0; i < 3; i++) { now[i].Sort(); then[i].Sort(); f[i] = Mathf.Clamp(now[i][n / 2] / Mathf.Max(1f, then[i][n / 2]), 0.1f, 1.4f); }
                     light = new Color(f[0], f[1], f[2]);
                 }
-                Say(string.Format(CultureInfo.InvariantCulture, "light matched to the town's grass: red x{0:0.00}, green x{1:0.00}, blue x{2:0.00} ({3} spots compared)", light.r, light.g, light.b, n));
+                if (inFlight || nextLight == 0f || lightLogs++ < 4) Say(string.Format(CultureInfo.InvariantCulture, "light matched to the town's grass: red x{0:0.00}, green x{1:0.00}, blue x{2:0.00} ({3} spots compared)", light.r, light.g, light.b, n));
             }
 
-            // ---- the sheet ----
+            // ---- the sheets ----
 
-            private static void Build()
+            private static Sheet Make(string name, Texture2D tex, float[] y, int cells, float fromX, float fromZ, float size, bool round)
             {
-                const int n = Grid + 1;
+                int n = cells + 1;
                 var v = new Vector3[n * n];
                 var uv = new Vector2[v.Length];
                 var col = new Color[v.Length];
@@ -480,81 +505,163 @@ namespace DualScreenBridge
                     for (int i = 0; i < n; i++)
                     {
                         int k = j * n + i;
-                        float u = i / (float)Grid, w = j / (float)Grid, x, z;
-                        shape.ToTown(x0 + u * Across, z0 + w * Across, out x, out z);
-                        v[k] = new Vector3(x, shape.Y[k], z);
+                        float u = i / (float)cells, w = j / (float)cells, x, z;
+                        shape.ToTown(fromX + u * size, fromZ + w * size, out x, out z);
+                        v[k] = new Vector3(x, y[k], z);
                         uv[k] = new Vector2(u, w);
-                        // A round soft edge, so no corners show from above.
-                        float a = Mathf.Clamp01((0.5f - new Vector2(u - 0.5f, w - 0.5f).magnitude) * Across / Fade);
-                        col[k] = new Color(1f, 1f, 1f, a * a * (3f - 2f * a));
+                        // A round soft edge, so no corners show from above. The wide sheet's is set in WideAlpha.
+                        float a = round ? Soft((0.5f - new Vector2(u - 0.5f, w - 0.5f).magnitude) * size / Fade) : 1f;
+                        col[k] = new Color(1f, 1f, 1f, a);
                     }
-                tri = new int[Grid * Grid * 6];
-                LandShape.Order(tri, Grid, Grid / 2, Grid / 2);
-                mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
-                mesh.MarkDynamic();
-                mesh.vertices = v; mesh.uv = uv; mesh.colors = col; mesh.triangles = tri;
-                mesh.RecalculateBounds();
-                if (mat == null) mat = new Material(Shader.Find("Sprites/Default")) { hideFlags = HideFlags.HideAndDontSave };
-                mat.mainTexture = picture;
-                go = new GameObject("MapHaacksTownLand");
-                UnityEngine.Object.DontDestroyOnLoad(go);
-                go.SetActive(false);
-                go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                var r = go.AddComponent<MeshRenderer>();
-                r.sharedMaterial = mat;
+                var s = new Sheet { Cells = cells, X0 = fromX, Z0 = fromZ, Size = size, Tri = new int[cells * cells * 6] };
+                LandShape.Order(s.Tri, cells, cells / 2, cells / 2);
+                s.Mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
+                s.Mesh.MarkDynamic();
+                s.Mesh.vertices = v; s.Mesh.uv = uv; s.Mesh.colors = col; s.Mesh.triangles = s.Tri;
+                s.Mesh.RecalculateBounds();
+                s.Mat = new Material(Shader.Find("Sprites/Default")) { mainTexture = tex, hideFlags = HideFlags.HideAndDontSave };
+                s.Go = new GameObject(name);
+                UnityEngine.Object.DontDestroyOnLoad(s.Go);
+                s.Go.SetActive(false);
+                s.Go.AddComponent<MeshFilter>().sharedMesh = s.Mesh;
+                var r = s.Go.AddComponent<MeshRenderer>();
+                r.sharedMaterial = s.Mat;
                 r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 r.receiveShadows = false;
-                orderI = int.MinValue;
+                return s;
+            }
+
+            private static float Soft(float t) { t = Mathf.Clamp01(t); return t * t * (3f - 2f * t); }
+
+            private static void Build()
+            {
+                widePicture = new Texture2D(WidePx, WidePx, TextureFormat.RGBA32, true) { hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear };
+                var px = new Color32[WidePx * WidePx];
+                for (int i = 0; i < px.Length; i++) px[i] = new Color32(wideRgb[i * 3], wideRgb[i * 3 + 1], wideRgb[i * 3 + 2], 255);
+                widePicture.SetPixels32(px);
+                widePicture.Apply(true, true);
+                wide = Make("MapHaacksTownWide", widePicture, wideY, WideCells, wideX, wideZ, wideSize, false);
+                walk = Make("MapHaacksTownWalk", picture, shape.Under, Grid, x0, z0, Across, true);
+                fly = Make("MapHaacksTownFly", picture, shape.Y, Grid, x0, z0, Across, true);
+                wideY = null; wideRgb = null; shape.LandRgb = null; shape.Tops = null; shape.Drape = null;
+                wideReach = -1f; nextLight = 0f; queued = false;
                 Say(string.Format(CultureInfo.InvariantCulture, "town {0}: ready; field height = {1:0.00} x town height + {2:0.0} ({3} spots compared{4}), land heights {5:0} to {6:0}", map, shape.S, shape.Off, shape.Compared, shape.Compared < 12 ? ", too few: built-in height" : "", shape.Low, shape.High));
             }
 
-            private static void Fly()
+            // The wide sheet starts under the close one's soft edge and fades out before it ends, or before the camera stops drawing.
+            private static void WideAlpha(float reach)
             {
-                Camera cam = MapKey.Busy ? MapKey.FlyCamera : null;
-                if (!MapKey.Busy) inFlight = false;
-                if (MapKey.DevTools && MapKey.Busy) Tune();
-                if (cam == null || hidden) { Show(false); return; }
-                if (!inFlight)
-                {
-                    inFlight = true;
-                    var watch = System.Diagnostics.Stopwatch.StartNew();
-                    SetQueue();
-                    MatchLight();
-                    Say("got ready for the flight in " + watch.ElapsedMilliseconds + " ms");
-                }
-                Transform hero = GameApi.HeroTransform();
-                Vector3 at = cam.transform.position;
-                float a = Mathf.Clamp01((at.y - (hero != null ? hero.position.y : 0f) - FadeFrom) / FadeOver);
-                a = a * a * (3f - 2f * a);
-                if (a <= 0f) { Show(false); return; }
-                mat.color = new Color(light.r, light.g, light.b, a);
-                FogLift.On(cam, a);
-                go.transform.position = new Vector3(0f, lift, 0f);
-                Vector2 f = ToField(place, at.x, at.z);
-                int ci = Mathf.Clamp(Mathf.RoundToInt((f.x - x0) / Across * Grid), 0, Grid), cj = Mathf.Clamp(Mathf.RoundToInt((f.y - z0) / Across * Grid), 0, Grid);
-                if (ci != orderI || cj != orderJ)
-                {
-                    orderI = ci; orderJ = cj;
-                    LandShape.Order(tri, Grid, ci, cj);
-                    mesh.triangles = tri;
-                }
-                Show(true);
+                if (Mathf.Abs(reach - wideReach) < 1f) return;
+                wideReach = reach;
+                int n = WideCells + 1;
+                var col = new Color[n * n];
+                for (int j = 0; j < n; j++)
+                    for (int i = 0; i < n; i++)
+                    {
+                        float fx = i / (float)WideCells * wideSize, fz = j / (float)WideCells * wideSize;
+                        float d = new Vector2(wideX + fx - x0 - Across / 2f, wideZ + fz - z0 - Across / 2f).magnitude;
+                        float edge = Mathf.Min(Mathf.Min(fx, wideSize - fx), Mathf.Min(fz, wideSize - fz));
+                        col[j * n + i] = new Color(1f, 1f, 1f, Mathf.Min(Soft((d - 190f) / 80f), Mathf.Min(Soft(edge / 200f), Soft((reach - d) / (reach * 0.35f)))));
+                    }
+                wide.Mesh.colors = col;
             }
 
-            // After everything else in the town: it writes no depth, so whatever came later would paint over it.
-            private static void SetQueue()
+            // Every frame in the town.
+            private static void Draw()
             {
-                int top = 3000;
+                bool flight = MapKey.Busy && MapKey.FlyCamera != null;
+                if (!flight) inFlight = false;
+                if (MapKey.DevTools) Tune();
+                Camera cam = flight ? MapKey.FlyCamera : Eyes();
+                if (cam == null || hidden) { Show(false); return; }
+                if (!queued) { FindQueues(); queued = true; }
+                if (flight && !inFlight)
+                {
+                    inFlight = true;
+                    FindQueues();
+                    MatchLight();
+                    lightNow = light;
+                    nextLight = Time.unscaledTime + 20f;
+                }
+                else if (Time.unscaledTime >= nextLight && !MapKey.Busy && Settled())      // the hour goes on: look again now and then
+                {
+                    bool first = nextLight == 0f;
+                    nextLight = Time.unscaledTime + 20f;
+                    MatchLight();
+                    if (first) lightNow = light;
+                }
+                lightNow = Color.Lerp(lightNow, light, Mathf.Clamp01(Time.unscaledDeltaTime * 0.7f));
+
+                Vector3 at = cam.transform.position;
+                Transform hero = GameApi.HeroTransform();
+                float a = flight ? Soft((at.y - (hero != null ? hero.position.y : 0f) - FadeFrom) / FadeOver) : 0f;
+                WideAlpha(flight ? 100000f : Mathf.Max(300f, cam.farClipPlane * 0.95f * shape.S));
+                // Walking: after the ground, before smoke and the like, so those still show over the land. In the flight after everything.
+                int q = flight ? flyQueue : walkQueue;
+                wide.Mat.renderQueue = q; walk.Mat.renderQueue = q + 1; fly.Mat.renderQueue = q + 2;
+                wide.Mat.color = walk.Mat.color = lightNow;
+                fly.Mat.color = new Color(lightNow.r, lightNow.g, lightNow.b, a);
+                if (flight) FogLift.On(cam, a);
+                Vector2 f = ToField(place, at.x, at.z);
+                foreach (Sheet s in new[] { wide, walk, fly })
+                {
+                    bool on = s != fly || a > 0f;
+                    if (on)
+                    {
+                        s.Go.transform.position = new Vector3(0f, lift, 0f);
+                        int ci = Mathf.Clamp(Mathf.RoundToInt((f.x - s.X0) / s.Size * s.Cells), 0, s.Cells), cj = Mathf.Clamp(Mathf.RoundToInt((f.y - s.Z0) / s.Size * s.Cells), 0, s.Cells);
+                        if (ci != s.OrderI || cj != s.OrderJ)
+                        {
+                            s.OrderI = ci; s.OrderJ = cj;
+                            LandShape.Order(s.Tri, s.Cells, ci, cj);
+                            s.Mesh.triangles = s.Tri;
+                        }
+                    }
+                    if (s.Go.activeSelf != on) s.Go.SetActive(on);
+                }
+            }
+
+            private static Camera Eyes()
+            {
+                if (eyes == null || Time.unscaledTime >= nextCamera) { nextCamera = Time.unscaledTime + 3f; eyes = MainCamera(); }
+                return eyes;
+            }
+
+            // The land writes no depth, so whatever is drawn later paints over it. See-through things (smoke, fire, water, glare) are told by
+            // their shaders' names; the game draws them after the solid ones.
+            private static readonly string[] thin = { "_z0", "_app", "smoke", "kemuri", "fire", "glare", "lightring", "shadow", "water", "sea", "sprites/", "unlit/", "ui/", "touch/", "particle" };
+            private static void FindQueues()
+            {
+                int solid = 2000, top = 3000;
+                Camera main = Eyes();
+                var seen = new SortedDictionary<string, int>();
                 foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
                 {
                     if (r == null || !r.enabled || r is ParticleSystemRenderer || r.gameObject.layer == 5 || r.gameObject.layer >= 30) continue;
                     if (r.name.StartsWith("MapHaacks") || r.name.StartsWith("_UIDrawCall")) continue;
-                    foreach (Material m in r.sharedMaterials) if (m != null) top = Mathf.Max(top, m.renderQueue);
+                    foreach (Material m in r.sharedMaterials)
+                    {
+                        if (m == null || m.shader == null) continue;
+                        top = Mathf.Max(top, m.renderQueue);
+                        if (r is SkinnedMeshRenderer || main != null && (main.cullingMask & (1 << r.gameObject.layer)) == 0) continue;
+                        string name = m.shader.name.ToLowerInvariant();
+                        bool see = false;
+                        foreach (string t in thin) if (name.Contains(t)) { see = true; break; }
+                        if (!see) solid = Mathf.Max(solid, m.renderQueue);
+                        string key = m.renderQueue.ToString("00000") + (see ? " see-through " : " solid ") + m.shader.name;
+                        int c; seen.TryGetValue(key, out c); seen[key] = c + 1;
+                    }
                 }
-                mat.renderQueue = top + 1;
+                walkQueue = solid + 1; flyQueue = top + 1;
+                if (walkQueue < 2501) walkQueue = 2501;                                     // below that Unity would not sort it as see-through
+                if (census) return;
+                census = true;
+                Say("drawn at queue " + walkQueue + " while walking, " + flyQueue + " in the flight; the camera sees " + (main != null ? main.farClipPlane.ToString("0") : "?") + " m");
+                int n = 0;
+                foreach (var kv in seen) if (n++ < 45) Say("  queue " + kv.Key + " x" + kv.Value);
             }
 
-            // Only with MapCamera installed, during a town's flight: Ctrl+G land on/off, Ctrl+T / Ctrl+B up / down 0.5 m (Shift 5 m).
+            // Only with MapCamera installed, in the town: Ctrl+G land on/off, Ctrl+T / Ctrl+B up / down 0.5 m (Shift 5 m).
             private static void Tune()
             {
                 if (!Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl)) return;
@@ -566,17 +673,27 @@ namespace DualScreenBridge
                 Say("raised by " + lift.ToString("0.0", CultureInfo.InvariantCulture));
             }
 
-            private static void Show(bool on) { if (go != null && go.activeSelf != on) go.SetActive(on); }
+            private static void Show(bool on)
+            {
+                foreach (Sheet s in new[] { wide, walk, fly }) if (s != null && s.Go != null && s.Go.activeSelf != on) s.Go.SetActive(on);
+            }
 
             internal static void Free()
             {
                 DropPaper();
-                if (go != null) UnityEngine.Object.Destroy(go);
-                if (mesh != null) UnityEngine.Object.Destroy(mesh);
+                foreach (Sheet s in new[] { wide, walk, fly })
+                {
+                    if (s == null) continue;
+                    if (s.Go != null) UnityEngine.Object.Destroy(s.Go);
+                    if (s.Mesh != null) UnityEngine.Object.Destroy(s.Mesh);
+                    if (s.Mat != null) UnityEngine.Object.Destroy(s.Mat);
+                }
+                wide = walk = fly = null;
                 if (picture != null) UnityEngine.Object.Destroy(picture);
-                go = null; mesh = null; picture = null; shape = null; tri = null;
+                if (widePicture != null) UnityEngine.Object.Destroy(widePicture);
+                picture = widePicture = null; shape = null; wideY = null; wideRgb = null;
                 tiles.Clear(); ringAt.Clear(); ringColour.Clear();
-                inFlight = false;
+                inFlight = queued = false;
                 map = int.MinValue; step = Step.Off;
             }
         }

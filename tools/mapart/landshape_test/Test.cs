@@ -29,6 +29,7 @@ namespace DualScreenBridge
                     s.ToTown(x, z, out tx, out tz);
                     float r = (float)Math.Sqrt(tx * tx + tz * tz);
                     if (r < 53) h = 60;                              // the field's own model of the town: walls and roofs
+                    if (Math.Abs(x + 1250) < 8 && Math.Abs(z + 1450) < 8) h += 18;      // a tree
                     int v = (int)((h + 500) * 10 + 0.5f), k = (j * s.TopW + i) * 2;
                     s.Tops[k] = (byte)v; s.Tops[k + 1] = (byte)(v >> 8);
                 }
@@ -49,20 +50,31 @@ namespace DualScreenBridge
             s.Run();
             Console.WriteLine("took " + watch.ElapsedMilliseconds + " ms, offset " + s.Off + " from " + s.Compared + " spots, heights " + s.Low + " to " + s.High);
             Check(Math.Abs(s.Off - off) < 1f, "offset between the two maps found");
-            float worst = 0, under = -999, bump = 0; int m = s.N + 1;
+            float worst = 0, under = -999, bump = 0, poke = -999, far = 0; int m = s.N + 1;
             for (int j = 0; j < m; j++)
                 for (int i = 0; i < m; i++)
                 {
                     float fx = s.X0 + i * 5f, fz = s.Z0 + j * 5f, x, z;
                     s.ToTown(fx, fz, out x, out z);
                     float r = (float)Math.Sqrt(x * x + z * z), y = s.Y[j * m + i] * s.S + s.Off, real = Real(fx, fz);
-                    if (r > 130 && real > 0) worst = Math.Max(worst, Math.Abs(y - real));
+                    bool tip = Math.Sqrt((fx + 1400) * (fx + 1400) + (fz + 1200) * (fz + 1200)) < 30;       // its sharp top goes with the trees
+                    if (r > 130 && real > 0 && !tip) worst = Math.Max(worst, Math.Abs(y - real));
                     int gi = (int)Math.Floor(x - s.MinX), gj = (int)Math.Floor(z - s.MinZ);
-                    if (r > 51 && gi >= 0 && gj >= 0 && gi < s.GW && gj < s.GH) under = Math.Max(under, s.Ground[gj * s.GW + gi] - s.Y[j * m + i]);
+                    if (r > 51 && gi >= 0 && gj >= 0 && gi < s.GW && gj < s.GH) { under = Math.Max(under, s.Ground[gj * s.GW + gi] - s.Y[j * m + i]); poke = Math.Max(poke, s.Under[j * m + i] - s.Ground[gj * s.GW + gi]); }
+                    if (r > 130 && real > 0 && !tip) far = Math.Max(far, Math.Abs(s.Under[j * m + i] * s.S + s.Off - real));
                     if (r > 51 && r < 58 && x < 50) bump = Math.Max(bump, y - real);
                 }
             Check(worst < 6f, "far land keeps its height (off by at most " + worst + ")");
             Check(under < 0f, "never under the town's own ground (by " + under + ")");
+            Check(poke < 0f, "while walking never over the town's own ground (by " + poke + ")");
+            Check(far < 6f, "while walking the far land keeps its height (off by at most " + far + ")");
+            s.LandX = -1000; s.LandZ = -1800; s.LandCell = 4; s.LandW = 300; s.LandH = 250; s.Land = new byte[75000]; s.LandRgb = new byte[225000];
+            for (int j = 0; j < 250; j++) for (int i = 0; i < 300; i++) { int k = j * 300 + i; s.Land[k] = (byte)(i < 200 ? 255 : 0); s.LandRgb[k * 3] = (byte)j; s.LandRgb[k * 3 + 1] = 99; }
+            byte[] w = s.WidePicture(-2400, -2000, 1600, 400, 10, 20, 30);
+            int at = ((int)((-1300f + 2000) / 4) * 400 + (int)((-1500f + 2400) / 4)) * 3, sea = ((int)((-1300f + 2000) / 4) * 400 + (int)((-2000f + 2400) / 4)) * 3;
+            Check(Math.Abs(w[at] - 125) <= 1 && w[at + 1] == 99 && w[sea + 2] == 30, "the wide picture lies right (row " + w[at] + ", want 125)");
+            float[] wy = s.Wide(-2400, -2000, 1600, 80);
+            Check(Math.Abs(wy[40 * 81 + 54] * s.S + s.Off - Real(-1320, -1200)) < 6f, "the wide heights lie right");
             Check(bump < 8f, "the small model's walls left no bump (at most " + bump + ")");
             foreach (int[] c in new[] { new[] { 5, 3 }, new[] { -4, 200 }, new[] { 0, 12 }, new[] { 200, -7 } })
             {

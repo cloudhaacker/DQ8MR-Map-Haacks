@@ -24,7 +24,7 @@ namespace DualScreenBridge
         private static readonly KeyCode[] less = { KeyCode.DownArrow, KeyCode.LeftArrow, KeyCode.S, KeyCode.Q, KeyCode.G, KeyCode.H, KeyCode.Z };
         private static readonly string[] keys = { "Up / Down", "Right / Left", "W / S", "E / Q", "T / G", "Y / H", "X / Z" };
         private static readonly float[] pace = { 0.02f, 0.03f, 0.03f, 30f, 30f, 30f, 0.15f };      // a second, while the key is down
-        private static readonly float[] least = { -0.05f, 0.15f, -0.15f, -180f, -90f, -90f, 0.4f }, most = { 0.12f, 0.36f, 0.2f, 180f, 90f, 90f, 1.2f };
+        private static readonly float[] least = { -0.12f, 0.15f, -0.15f, -180f, -90f, -90f, 0.4f }, most = { 0.12f, 0.36f, 0.2f, 180f, 90f, 90f, 1.2f };
 
         internal static void Tick()
         {

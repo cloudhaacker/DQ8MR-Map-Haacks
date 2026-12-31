@@ -18,8 +18,8 @@ namespace DualScreenBridge
         // Metres: the map off his hands (toward the camera), each hand out from the middle, both hands along the map. Degrees: each hand
         // about the way it points, tipped up, turned in; left and right mirrored. Then how much of the screen's height the map takes.
         internal static readonly string[] Names = { "map above the hands", "hands apart", "hands up the map", "hands rolled", "hands tipped", "hands turned in", "map size on screen" };
-        // 0.19.0: his thumbs came through the map, so it lies 2.5 cm higher and his hands 1 cm further apart.
-        private static readonly float[] standard = { 0.025f, 0.25f, 0f, 0f, 0f, 0f, 0.88f };
+        // cloudhaacker's own setting, by eye in HeroMap's view (0.19.0, 2026-12-31): the map lies under his thumbs.
+        private static readonly float[] standard = { -0.046f, 0.249f, 0f, -1.4f, -2.6f, -2.1f, 0.969f };
         private static float[] v;
 
         private static string Where { get { return System.IO.Path.Combine(System.IO.Path.GetDirectoryName(FieldPhoto.Dir), "handpose.txt"); } }

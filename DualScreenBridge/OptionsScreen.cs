@@ -9,38 +9,47 @@ namespace DualScreenBridge
 {
     // The Map Haacks options page: a row on the Mod Haacks "Mods" screen (or the Misc menu without Mod Haacks).
     //
-    //   Fly-away                 On / Off
-    //   Map button               Select / L3 / R3 / None
-    //   Select also hides the UI Off / On      (Masterpiece Reborn's Hide/Show UI on the same button)
-    //   Flight speed             Slow ... Fast (FlySeconds)
-    //   Map zoom speed           Slow ... Fast (MapZoomSeconds)
-    //   Map colour fade          Off / Light / Normal / Strong (MapTint)
-    //   Cave fade                Off / Light / Normal (CaveFog)
-    //   Chests on map            Off / Unopened / All (MapChests)
-    //   Minimap chests           Game markers / Map Haacks (MiniChests: our pictures on MR's minimap chest markers)
-    //   Town photos              On / Off (TownPhotos)
-    //   Field picture            Not made / Made; Confirm asks, then your own game makes it (FieldPhoto)
-    //   Debug log                Off / On (DebugLog: extra log lines and test files, for bug reports)
-    //   Save painted maps        Off / On; switching on asks first, with the space it may use
-    //   Clear saved maps (X MB)  asks first
+    // 0.20.0 (cloudhaacker: it was getting very full): a short front page, the rest on four pages of its own.
+    //   Map shows                Painted map / Live land (MapShows)
+    //   Opening the map  >       fly-away, map button, Select also hides the UI, flight speed, zoom speed, colour fade, cave fade
+    //   Chests  >                on the map, on the minimap
+    //   Land and towns  >        town photos, land round towns, field picture
+    //   Saved maps and help  >   save painted maps, clear them, debug log
     //
-    // Up/down picks a row, left/right changes it, Confirm on the two "ask first" rows, Back closes. Every change is
+    // Up/down picks a row, left/right changes it, Confirm opens a page or an "ask first" row, Back goes back. Every change is
     // written to MelonPreferences.cfg straight away and takes effect on the next map press.
     internal class OptionsScreen : DQ8MR.Mods.Toolkit.ISubScreen
     {
-        private const int Rows = 14;
-        private const int ChestRow = 7, MiniChestRow = 8, TownRow = 9, PictureRow = 10, DebugRow = 11, SaveRow = 12, ClearRow = 13;
+        private const int ChestRow = 7, MiniChestRow = 8, TownRow = 9, PictureRow = 10, DebugRow = 11, SaveRow = 12, ClearRow = 13, ShowsRow = 14, LandRow = 15, PageRow = 20;
         private const int PopupClickBase = 100;
-        private const float PanelX = 260f, PanelY = 43f, PanelW = 760f, PanelH = 634f;
-        private const float RowX = PanelX + 40f, RowW = 680f, RowH = 33f, RowStep = 37f, RowTop = PanelY + 66f;
+        private const float PanelX = 260f, PanelY = 90f, PanelW = 760f, PanelH = 540f;
+        private const float RowX = PanelX + 40f, RowW = 680f, RowH = 46f, RowStep = 54f, RowTop = PanelY + 72f;
         private const float PopW = 520f, PopItemH = 56f, PopItemStep = 64f;
         // What a whole playthrough of saved pictures may come to (about 1-2 MB per place).
         private const int SpaceEstimateMb = 300;
+
+        private static readonly string[] Titles = { "MAP HAACKS", "OPENING THE MAP", "CHESTS", "LAND AND TOWNS", "SAVED MAPS AND HELP" };
+        private static readonly int[][] Pages =
+        {
+            new[] { ShowsRow, PageRow + 1, PageRow + 2, PageRow + 3, PageRow + 4 },
+            new[] { 0, 1, 2, 3, 4, 5, 6 },
+            new[] { ChestRow, MiniChestRow },
+            new[] { TownRow, LandRow, PictureRow },
+            new[] { SaveRow, ClearRow, DebugRow },
+        };
+        private static readonly string[] PageLabels = { "", "Opening the map", "Chests", "Land and towns", "Saved maps and help" };
+        private static readonly string[] PageHints =
+        {
+            "", "The fly-away, the map button, speeds and colours.", "Chests on the full map and on the minimap.",
+            "What the fly-away shows of the land: town photos, land round towns, and the field picture your game makes.",
+            "Painted maps kept on disk, and the debug log for bug reports.",
+        };
 
         private static readonly string[] Labels =
         {
             "Fly-away", "Map button", "Select also hides the UI", "Flight speed", "Map zoom speed",
             "Map colour fade", "Cave fade", "Chests on map", "Minimap chests", "Town photos", "Field picture", "Debug log", "Save painted maps", "Clear saved maps",
+            "Map shows", "Land round towns",
         };
 
         private static readonly string[] Hints =
@@ -59,6 +68,8 @@ namespace DualScreenBridge
             "Extra lines in the MelonLoader log and test pictures in UserData. Only needed for bug reports.",
             "Keep each place's painted map on disk, so the fly-away is smooth from the first press.",
             "Deletes the saved painted maps and remembered views. Each place is learned again.",
+            "Painted map: the game's own map, with its icons. Live land: the camera stays up over the real land; move and zoom there (field and towns, no icons yet).",
+            "The land outside a town's walls, from your field picture: in the town's fly-away and when the camera looks over the walls. Needs the field picture.",
         };
 
         private static readonly string[] Buttons = { "Select", "L3", "R3", "None" };
@@ -75,7 +86,9 @@ namespace DualScreenBridge
         private enum Ask { None, EnableSaving, Clear, Picture, Done }
 
         private object _nav, _clicks;
-        private int _cursor;
+        private int _cursor, _page;
+        private int[] Page { get { return Pages[_page]; } }
+        private int Row { get { return Page[_cursor]; } }
         private bool _failed;
         private float _savedMb;
         private Ask _ask;
@@ -92,7 +105,7 @@ namespace DualScreenBridge
                 if (_clicks == null) _clicks = OptionsUi.NewClicks();
                 OptionsUi.ResetNav(_nav);
                 OptionsUi.TakeClick(_clicks);
-                _cursor = 0;
+                _cursor = _page = 0;
                 _failed = false;
                 _ask = Ask.None;
                 _savedMb = PlaceMemory.SavedMegabytes();
@@ -116,17 +129,21 @@ namespace DualScreenBridge
                 if (_ask != Ask.None) { TickAsk(dy, confirm, cancel, click); return true; }
                 if (cancel)
                 {
+                    if (_page != 0) { int from = _page; _page = 0; _cursor = Mathf.Max(0, Array.IndexOf(Page, PageRow + from)); return true; }
                     MelonLogger.Msg("options: closed");
                     return false;
                 }
-                if (click >= 0 && click < Rows)
+                int rows = Page.Length;
+                if (click >= 0 && click < rows)
                 {
-                    if (click == _cursor) { if (click >= SaveRow || click == PictureRow) confirm = true; else dx = 1; }
+                    int hit = Page[click];
+                    if (hit >= PageRow || click == _cursor) { if (hit >= PageRow || hit == SaveRow || hit == ClearRow || hit == PictureRow) confirm = true; else dx = 1; }
                     _cursor = click;
                 }
-                if (dy != 0) _cursor = (_cursor + dy + Rows) % Rows;
-                if (dx != 0) Change(_cursor, dx);
-                else if (confirm) Press(_cursor);
+                if (dy != 0) _cursor = (_cursor + dy + rows) % rows;
+                if (Row >= PageRow) { if (confirm || dx > 0) { _page = Row - PageRow; _cursor = 0; } }
+                else if (dx != 0) Change(Row, dx);
+                else if (confirm) Press(Row);
                 return true;
             }
             catch (Exception e)
@@ -196,6 +213,8 @@ namespace DualScreenBridge
                 case PictureRow: return FieldPhoto.State();
                 case DebugRow: return MapKey.debugPref.Value ? "On" : "Off";
                 case SaveRow: return MapKey.savePicsPref.Value ? "On" : "Off";
+                case ShowsRow: return MapKey.mapShowsPref.Value == 1 ? "Live land" : "Painted map";
+                case LandRow: return MapKey.townLandPref.Value ? "On" : "Off";
                 default: return "";
             }
         }
@@ -223,6 +242,8 @@ namespace DualScreenBridge
                 case PictureRow: Press(row); return;
                 case DebugRow: MapKey.debugPref.Value = !MapKey.debugPref.Value; break;
                 case SaveRow: Press(row); return;
+                case ShowsRow: MapKey.mapShowsPref.Value = MapKey.mapShowsPref.Value == 1 ? 0 : 1; break;
+                case LandRow: MapKey.townLandPref.Value = !MapKey.townLandPref.Value; break;
                 default: return;
             }
             Saved(row);
@@ -324,16 +345,25 @@ namespace DualScreenBridge
             EnsureStyles(skin);
             bool popup = _ask != Ask.None;
             OptionsUi.DrawTexture(skin, new Rect(PanelX, PanelY, PanelW, PanelH), OptionsUi.Texture(skin, "Panel"));
-            GUI.Label(new Rect(PanelX, PanelY + 14f, PanelW, 32f), "MAP HAACKS", OptionsUi.Style(skin, "Title"));
+            GUI.Label(new Rect(PanelX, PanelY + 14f, PanelW, 32f), Titles[_page], OptionsUi.Style(skin, "Title"));
 
             Texture2D cell = OptionsUi.Texture(skin, "Cell");
             Texture2D focusCell = OptionsUi.Texture(skin, "CellFocus");
-            for (int i = 0; i < Rows; i++)
+            for (int at = 0; at < Page.Length; at++)
             {
-                Rect r = new Rect(RowX, RowTop + i * RowStep, RowW, RowH);
-                if (!popup) OptionsUi.AddClick(_clicks, r, i);
-                bool focus = !popup && i == _cursor;
+                int i = Page[at];
+                Rect r = new Rect(RowX, RowTop + at * RowStep, RowW, RowH);
+                if (!popup) OptionsUi.AddClick(_clicks, r, at);
+                bool focus = !popup && at == _cursor;
                 OptionsUi.DrawTexture(skin, r, focus ? focusCell : cell);
+                var left = new Rect(r.x + 18f, r.y, r.width * 0.55f, r.height);
+                var right = new Rect(r.x + r.width * 0.5f, r.y, r.width * 0.5f - 18f, r.height);
+                if (i >= PageRow)
+                {
+                    GUI.Label(left, PageLabels[i - PageRow], focus ? _leftDark : _left);
+                    GUI.Label(right, ">", focus ? _rightDark : _right);
+                    continue;
+                }
                 if (i == ClearRow)
                 {
                     string label = string.Format(CultureInfo.InvariantCulture, "Clear saved maps ({0:0.0} MB)", _savedMb);
@@ -341,10 +371,10 @@ namespace DualScreenBridge
                     continue;
                 }
                 bool dim = !MapKey.flyPref.Value && i >= 3 && i <= 6; // the flight's own settings do nothing while it is off
-                GUI.Label(new Rect(r.x + 18f, r.y, r.width * 0.55f, r.height), Labels[i], dim ? _leftOff : focus ? _leftDark : _left);
-                GUI.Label(new Rect(r.x + r.width * 0.5f, r.y, r.width * 0.5f - 18f, r.height), i == PictureRow ? Value(i) : "<   " + Value(i) + "   >", focus ? _rightDark : _right);
+                GUI.Label(left, Labels[i], dim ? _leftOff : focus ? _leftDark : _left);
+                GUI.Label(right, i == PictureRow ? Value(i) : "<   " + Value(i) + "   >", focus ? _rightDark : _right);
             }
-            GUI.Label(new Rect(RowX, PanelY + PanelH - 50f, RowW, 40f), Hints[_cursor] + "     Back: done", _hint);
+            GUI.Label(new Rect(RowX, PanelY + PanelH - 62f, RowW, 50f), (Row >= PageRow ? PageHints[Row - PageRow] : Hints[Row]) + (_page == 0 ? "     Back: done" : "     Back: Map Haacks page"), _hint);
             if (popup) DrawPopup(skin);
         }
 
@@ -374,13 +404,13 @@ namespace DualScreenBridge
         private void EnsureStyles(object skin)
         {
             if (_left != null) return;
-            _left = Sized(OptionsUi.Style(skin, "TextLeft"), 18, TextAnchor.MiddleLeft);
-            _leftDark = Sized(OptionsUi.Style(skin, "TextLeftDark"), 18, TextAnchor.MiddleLeft);
-            _leftOff = Sized(OptionsUi.Style(skin, "TextLeftOff"), 18, TextAnchor.MiddleLeft);
-            _right = Sized(OptionsUi.Style(skin, "TextRight"), 18, TextAnchor.MiddleRight);
-            _rightDark = Sized(OptionsUi.Style(skin, "TextRightDark"), 18, TextAnchor.MiddleRight);
-            _center = Sized(OptionsUi.Style(skin, "TextLeft"), 18, TextAnchor.MiddleCenter);
-            _centerDark = Sized(OptionsUi.Style(skin, "TextLeftDark"), 18, TextAnchor.MiddleCenter);
+            _left = Sized(OptionsUi.Style(skin, "TextLeft"), 20, TextAnchor.MiddleLeft);
+            _leftDark = Sized(OptionsUi.Style(skin, "TextLeftDark"), 20, TextAnchor.MiddleLeft);
+            _leftOff = Sized(OptionsUi.Style(skin, "TextLeftOff"), 20, TextAnchor.MiddleLeft);
+            _right = Sized(OptionsUi.Style(skin, "TextRight"), 20, TextAnchor.MiddleRight);
+            _rightDark = Sized(OptionsUi.Style(skin, "TextRightDark"), 20, TextAnchor.MiddleRight);
+            _center = Sized(OptionsUi.Style(skin, "TextLeft"), 20, TextAnchor.MiddleCenter);
+            _centerDark = Sized(OptionsUi.Style(skin, "TextLeftDark"), 20, TextAnchor.MiddleCenter);
             _hint = Sized(OptionsUi.Style(skin, "Hint"), 15, TextAnchor.MiddleCenter);
             _hint.wordWrap = true;
             _popText = Sized(OptionsUi.Style(skin, "TextLeft"), 19, TextAnchor.UpperCenter);

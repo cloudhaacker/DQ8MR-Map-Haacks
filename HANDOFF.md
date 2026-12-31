@@ -7,9 +7,9 @@ Read this first when picking the project up in a new session.
 
 ## START HERE (2026-12-31): first public test release
 
-Newest work first. Read this block, then the last two sections of this file ("0.18.5 result; 0.19.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.19.0 (land round Farebury in the town fly-up, hand tuning view; built, untested in game; 0.18.5 tested, castle fog good), MapCamera 0.7.3 (F5 can move; tested).
-- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: his test of 0.19.0 (land round Farebury, hands), then times of day; the order is in "Next steps" at the end.
+Newest work first. Read this block, then the last two sections of this file ("0.19.0 result; 0.20.0" and "Next steps"); go to older sections only when needed.
+- Versions: Map Haacks 0.20.0 (land round Farebury always on, live map, options split up; built, untested in game; 0.19.0 tested: town land and hand view work), MapCamera 0.7.3 (F5 can move; tested).
+- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: his test of 0.20.0, then times of day; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
 - He isn't a coder: he tests in game and sends the log. Test zips use the ModHaacks layout (`ModHaacks/Map Haacks/MapHaacks.dll`, `ModHaacks/Map Haacks Camera/MapCamera.dll`), or Mod Haacks' loader puts its old copy back. Check the version line in the log first.
@@ -1456,7 +1456,17 @@ Next, in Map Haacks (not MapCamera, players don't have that):
 - HeroMap.cs: Ctrl+F2 (MapCamera installed) opens the hold view and his keys change the numbers live; closing logs "hand pose ...". Put his numbers into HandPose.standard. This view is also the start of "Hero's map" as a way to open the map; it shows the last painted map photo of the place, not the live map.
 - Seen in the log, not looked into: right after the photo run the light matched at x1.05 (midday), 38 s later at x0.64. The clock is put back after the photos; perhaps the game's light follows slowly.
 
-## Next steps (agreed direction with cloudhaacker, 2026-12-30; 1 is done, 2 is built in 0.19.0 and waits for his test)
+## 0.19.0 result; Map Haacks 0.20.0: land always on, live map, options split up (2026-12-31, built, untested in game)
+
+- cloudhaacker (logs 13:35 and 13:42): the town land came up 2 s after arriving (offset +31.0 from 171 spots, 8 ms at the start of a flight, light x0.53/0.53/0.63 at night). He wanted to see it longer: outside always there while the town is loaded, and an option for painted or live map. He also said the options page was getting very full.
+- His hands, by his own eye: -0.046 0.249 0.000 -1.4 -2.6 -2.1 0.969, now HandPose.standard (the map lies UNDER his thumbs; 0.19.0's guess went the wrong way). His own handpose.txt has the same numbers.
+- TownLand: three sheets. "walk" (near, LandShape.Under: below the town's own strip of ground, so gates look as before), "wide" (the whole continent from land.png, 140 squares, to the horizon, ending before the camera's far plane), "fly" (0.19.0's, over the town's strip, fades in with height). While walking they are drawn after the solid pieces and before see-through ones (told by shader names); in the flight after everything. The log lists the town's draw queues once ("queue 11000 solid ..."): use it if smoke, water or people look wrong against the land. The light is measured again every 20 s.
+- LandShape now takes trees off (Clear: opening with 14 units) and merges drape.raw only where the game has nothing or flat filler; before, drape.raw was used everywhere, trees included. Checked on his real files with a small renderer outside the game: river, bridges and roads meet the town, no tree mounds. His placement in townplace.txt (scale 1.0266, turn 39.27, -1594.70, -1304.94) differs from the built-in one; ask whether his should become the built-in.
+- Known: the land takes none of the game's fog, so far hills may look too clear; from close by the ground is blurry (2.6 pixels a unit) and trees are painted flat.
+- Live map (pref MapShows, MapKey state Hover): the flight goes up and stays; the game's map is not opened, the world goes on, keys are held off (KeyHold) and no fights start. No icons, chests or place names there yet: that is the next step for it. Towns without land use the painted map as the ground.
+- Options: Pages in OptionsScreen; row numbers are unchanged, new rows go into Pages.
+
+## Next steps (agreed direction with cloudhaacker, 2026-12-30; 1 is done, 2 works since 0.19.0, always on since 0.20.0; 4's Painted/Live choice is started)
 
 Order he gave: finish the 0.18.1 test, then the land round Farebury, then times of day. The painted art styles come later. He hopes a first public test release is close. The split between "before" and "after" the release is Claude's suggestion, not decided.
 

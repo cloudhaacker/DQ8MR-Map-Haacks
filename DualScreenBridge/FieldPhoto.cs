@@ -85,7 +85,7 @@ namespace DualScreenBridge
         public static void Tick()
         {
             FieldScene.Tick();
-            if (FieldKeep.NoFights && step != Step.Photos && !FieldScene.On && !HeroMap.On) FieldKeep.NoFights = false;
+            if (FieldKeep.NoFights && step != Step.Photos && !FieldScene.On && !HeroMap.On && !MapKey.Live) FieldKeep.NoFights = false;
             if (step == Step.Off) return;
             try
             {
@@ -657,7 +657,7 @@ namespace DualScreenBridge
             };
             map = null; mapNext = 0; seaPic = null; tall = null;
             turned = false; watchFrom = Time.unscaledTime;
-            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.19.0";
+            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.20.0";
             paint = p; painted = null;
             step = Step.Painting;
             new Thread(delegate ()

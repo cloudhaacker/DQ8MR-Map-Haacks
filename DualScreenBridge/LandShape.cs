@@ -20,7 +20,7 @@ namespace DualScreenBridge
         public float[] Drape; public float DrapeX, DrapeZ, DrapeCell; public int DrapeW, DrapeH;
         public float Plain = 20f, SeaY = 0.9f;
         // Where land is: 0 to 255, rows from LandZ.
-        public byte[] Land; public float LandX, LandZ, LandCell; public int LandW, LandH;
+        public byte[] Land, LandRgb; public float LandX, LandZ, LandCell; public int LandW, LandH;
 
         // The town on the field: field = S * turn(R) * town + (Tx, Tz).
         public float S = 1f, R, Tx, Tz;
@@ -33,7 +33,8 @@ namespace DualScreenBridge
         public float X0, Z0, Size; public int N;
 
         // Results: heights in the town's space, (N + 1) squared, rows by z.
-        public float[] Y; public float Off; public int Compared; public float Low, High;
+        public float[] Y, Under; public float Off;             // Y: over the town's own ground (from above); Under: below it (while walking)
+        public int Compared; public float Low, High;
 
         private const float Free = 9f, Rim = 3f, Over = 0.6f;
 
@@ -52,23 +53,24 @@ namespace DualScreenBridge
             return Out[(int)(cv + 0.5f) * GW + (int)(cu + 0.5f)] + past;
         }
 
-        // The town's own ground: the highest within reach, outside the walls only.
-        private float GroundNear(float x, float z, float reach)
+        // The town's own ground: the highest (or lowest) within reach, outside the walls only.
+        private float GroundNear(float x, float z, float reach, bool lowest)
         {
             float best = None;
             int i0 = (int)Math.Floor((x - reach - MinX) / Cell), i1 = (int)Math.Floor((x + reach - MinX) / Cell);
             int j0 = (int)Math.Floor((z - reach - MinZ) / Cell), j1 = (int)Math.Floor((z + reach - MinZ) / Cell);
             for (int j = Math.Max(0, j0); j <= Math.Min(GH - 1, j1); j++)
                 for (int i = Math.Max(0, i0); i <= Math.Min(GW - 1, i1); i++)
-                    if (Out[j * GW + i] > 0f && Ground[j * GW + i] > best) best = Ground[j * GW + i];
+                    {
+                        float g = Ground[j * GW + i];
+                        if (Out[j * GW + i] > 0f && g > None && (best <= None || (lowest ? g < best : g > best))) best = g;
+                    }
             return best;
         }
 
         // The field's land: low in the range of what is measured round the spot, so the ground and not the trees on it.
         private float Field(float x, float z, List<int> some)
         {
-            float d = Filled(x, z);
-            if (d > None) return d;
             some.Clear();
             int ci = (int)((Left - x) / TopCell), cj = (int)((z - Top) / TopCell), reach = Math.Max(1, (int)(5f / TopCell + 0.5f)), all = 0;
             for (int j = cj - reach; j <= cj + reach; j++)
@@ -102,13 +104,51 @@ namespace DualScreenBridge
             return (a + (b - a) * u) * (1f - v) + (c + (d - c) * u) * v;
         }
 
+        // Trees off the land (0.20.0): seen from the town, each stood there as a little green hill. The lowest within reach, then the highest
+        // of those within reach: whatever is narrower than twice the reach goes, hills and cliffs stay where they are.
+        private void Clear(int reach)
+        {
+            var a = new int[TopW * TopH];
+            for (int i = 0; i < a.Length; i++)
+            {
+                a[i] = Tops[i * 2] | Tops[i * 2 + 1] << 8;
+                // Where the game has nothing or only its flat filler: the filled spot's own height (FieldPaint.Raise).
+                float h = a[i] / 10f - 500f;
+                if (a[i] != 0 && Math.Abs(h - Plain) >= 2.5f) continue;
+                float d = Filled(Left - (i % TopW + 0.5f) * TopCell, Top + (i / TopW + 0.5f) * TopCell);
+                if (d > None && (a[i] == 0 || d > h + 2.5f)) a[i] = (int)((d + 500f) * 10f + 0.5f);
+            }
+            for (int pass = 0; pass < 4; pass++)
+            {
+                bool low = pass < 2, across = pass % 2 == 0;
+                int lines = across ? TopH : TopW, len = across ? TopW : TopH, step = across ? 1 : TopW;
+                var line = new int[len];
+                for (int n = 0; n < lines; n++)
+                {
+                    int at = across ? n * TopW : n;
+                    for (int i = 0; i < len; i++) line[i] = a[at + i * step];
+                    for (int i = 0; i < len; i++)
+                    {
+                        if (line[i] == 0) continue;                     // nothing was seen there
+                        int v = line[i];
+                        for (int k = Math.Max(0, i - reach); k <= Math.Min(len - 1, i + reach); k++)
+                            if (line[k] != 0 && (low ? line[k] < v : line[k] > v)) v = line[k];
+                        a[at + i * step] = v;
+                    }
+                }
+            }
+            for (int i = 0; i < a.Length; i++) { Tops[i * 2] = (byte)a[i]; Tops[i * 2 + 1] = (byte)(a[i] >> 8); }
+        }
+
         public void Run()
         {
+            Clear((int)(14f / TopCell + 0.5f));
             int n = N + 1;
             float step = Size / N;
             var h = new float[n * n];
             var away = new float[n * n];
             var own = new float[n * n];                         // the town's ground there, still in its own height
+            var deep = new float[n * n];                        // and its lowest nearby
             var some = new List<int>();
             for (int j = 0; j < n; j++)
                 for (int i = 0; i < n; i++)
@@ -118,7 +158,8 @@ namespace DualScreenBridge
                     ToTown(fx, fz, out x, out z);
                     h[k] = Field(fx, fz, some);
                     away[k] = Outside(x, z);
-                    own[k] = away[k] < 80f ? GroundNear(x, z, 0.6f * step / S + 1f) : None;
+                    own[k] = away[k] < 80f ? GroundNear(x, z, 0.6f * step / S + 1f, false) : None;
+                    deep[k] = own[k] > None ? GroundNear(x, z, step / S + 1f, true) : None;
                 }
 
             // The two maps don't share a height: the usual difference where both have ground, clear of the walls.
@@ -158,36 +199,86 @@ namespace DualScreenBridge
             }
 
             // Where the town's own ground lies above the field's land, the land comes up over it and falls off gently past its edge.
+            // And the other way round for walking about: down under it, so the town's own ground shows as far as it goes.
             var up = new float[n * n];
-            for (int k = 0; k < h.Length; k++) up[k] = floor[k] > None ? Math.Max(0f, floor[k] - h[k]) : 0f;
-            float fall = 0.35f * step, slant = fall * 1.4142f;
-            for (int j = 0; j < n; j++)
-                for (int i = 0; i < n; i++)
-                {
-                    int k = j * n + i;
-                    if (i > 0) up[k] = Math.Max(up[k], up[k - 1] - fall);
-                    if (j > 0) up[k] = Math.Max(up[k], up[k - n] - fall);
-                    if (i > 0 && j > 0) up[k] = Math.Max(up[k], up[k - n - 1] - slant);
-                    if (i < N && j > 0) up[k] = Math.Max(up[k], up[k - n + 1] - slant);
-                }
-            for (int j = N; j >= 0; j--)
-                for (int i = N; i >= 0; i--)
-                {
-                    int k = j * n + i;
-                    if (i < N) up[k] = Math.Max(up[k], up[k + 1] - fall);
-                    if (j < N) up[k] = Math.Max(up[k], up[k + n] - fall);
-                    if (i < N && j < N) up[k] = Math.Max(up[k], up[k + n + 1] - slant);
-                    if (i > 0 && j < N) up[k] = Math.Max(up[k], up[k + n - 1] - slant);
-                }
+            var down = new float[n * n];
+            for (int k = 0; k < h.Length; k++)
+            {
+                up[k] = floor[k] > None ? Math.Max(0f, floor[k] - h[k]) : 0f;
+                down[k] = deep[k] > None ? Math.Max(0f, h[k] - (S * deep[k] + Off - Over)) : 0f;
+            }
+            Ease(up, n, 0.35f * step);
+            Ease(down, n, 0.35f * step);
 
             Y = new float[n * n];
+            Under = new float[n * n];
             Low = float.MaxValue; High = float.MinValue;
             for (int k = 0; k < h.Length; k++)
             {
                 float v = h[k] + up[k];
                 if (away[k] > 0f) { Low = Math.Min(Low, v); High = Math.Max(High, v); }
                 Y[k] = (v - Off) / S;
+                Under[k] = (h[k] - down[k] - Off) / S;
             }
+        }
+
+        // Each value reaches its neighbours, less by fall for every step away.
+        private static void Ease(float[] v, int n, float fall)
+        {
+            float slant = fall * 1.4142f;
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++)
+                {
+                    int k = j * n + i;
+                    if (i > 0) v[k] = Math.Max(v[k], v[k - 1] - fall);
+                    if (j > 0) v[k] = Math.Max(v[k], v[k - n] - fall);
+                    if (i > 0 && j > 0) v[k] = Math.Max(v[k], v[k - n - 1] - slant);
+                    if (i < n - 1 && j > 0) v[k] = Math.Max(v[k], v[k - n + 1] - slant);
+                }
+            for (int j = n - 1; j >= 0; j--)
+                for (int i = n - 1; i >= 0; i--)
+                {
+                    int k = j * n + i;
+                    if (i < n - 1) v[k] = Math.Max(v[k], v[k + 1] - fall);
+                    if (j < n - 1) v[k] = Math.Max(v[k], v[k + n] - fall);
+                    if (i < n - 1 && j < n - 1) v[k] = Math.Max(v[k], v[k + n + 1] - slant);
+                    if (i > 0 && j < n - 1) v[k] = Math.Max(v[k], v[k + n - 1] - slant);
+                }
+        }
+
+        // The whole continent, coarse: heights in the town's space for a square of its own. After Run.
+        public float[] Wide(float wx, float wz, float size, int cells)
+        {
+            int n = cells + 1;
+            var y = new float[n * n];
+            var some = new List<int>();
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++) y[j * n + i] = (Field(wx + i * size / cells, wz + j * size / cells, some) - Off) / S;
+            return y;
+        }
+
+        // Its picture from land.png, open sea filled in: RGB rows by z, columns by x.
+        public byte[] WidePicture(float wx, float wz, float size, int px, int seaR, int seaG, int seaB)
+        {
+            var o = new byte[px * px * 3];
+            for (int y = 0; y < px; y++)
+                for (int x = 0; x < px; x++)
+                {
+                    float u = (LandX - (wx + (x + 0.5f) * size / px)) / LandCell - 0.5f, v = (wz + (y + 0.5f) * size / px - LandZ) / LandCell - 0.5f;
+                    int i = (int)Math.Floor(u), j = (int)Math.Floor(v), d = (y * px + x) * 3;
+                    u -= i; v -= j;
+                    float r = 0, g = 0, b = 0, a = 0;
+                    for (int q = 0; q < 4; q++)
+                    {
+                        int li = i + (q & 1), lj = j + (q >> 1);
+                        if (li < 0 || lj < 0 || li >= LandW || lj >= LandH) continue;
+                        int k = lj * LandW + li;
+                        float w = ((q & 1) == 0 ? 1f - u : u) * (q < 2 ? 1f - v : v) * Land[k] / 255f;
+                        r += w * LandRgb[k * 3]; g += w * LandRgb[k * 3 + 1]; b += w * LandRgb[k * 3 + 2]; a += w;
+                    }
+                    o[d] = (byte)(r + seaR * (1f - a) + 0.5f); o[d + 1] = (byte)(g + seaG * (1f - a) + 0.5f); o[d + 2] = (byte)(b + seaB * (1f - a) + 0.5f);
+                }
+            return o;
         }
 
         // The grid's triangles from the furthest to the nearest as seen from above spot (ci, cj) of the grid. The land is drawn without

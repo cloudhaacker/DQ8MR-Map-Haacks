@@ -2,6 +2,13 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.20.0 (test build)
+
+- New: "Map shows: Painted map / Live land" on the options page. With Live land the camera stays up over the real land instead of opening the painted map: move with the left stick or WASD, zoom with the triggers or the wheel, the map button closes it. On the field and in towns; no icons yet, and caves still open the painted map.
+- The land round Farebury now shows the whole time you are in town, out to the horizon, so it is there when the camera looks over the walls. It follows the light of the hour. It can be switched off (Land round towns).
+- The options page is split up: a short front page, and four small pages behind it.
+- The hero's hands on the map are set by cloudhaacker's own eye.
+
 ## 0.19.0 (test build)
 
 - New: the land round a town in the town's own fly-away. The field picture your game made now lies round Farebury, following the height of the land and the light of the hour, where there used to be only the painted map. It needs a field picture made with 0.18.4 or later.
