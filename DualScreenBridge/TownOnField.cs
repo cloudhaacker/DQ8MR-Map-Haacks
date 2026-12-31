@@ -45,8 +45,8 @@ namespace DualScreenBridge
 
         private static readonly Dictionary<int, Place> builtIn = new Dictionary<int, Place>
         {
-            // Farebury (map 1): first from the two gates in the 0.12.6 log, then lined up by eye.
-            { 1, new Place { S = 1.0586f, R = 37.27f, Tx = -1590.14f, Tz = -1308.86f, Ty = 30.3f } },   // cloudhaacker's by-eye fit on the clean photo, 2026-12-15
+            // Farebury (map 1): first from the two gates in the 0.12.6 log, then lined up by cloudhaacker by eye; his final values.
+            { 1, new Place { S = 1.0266f, R = 39.27f, Tx = -1594.70f, Tz = -1304.94f, Ty = 47.3f } },
         };
         private static Dictionary<int, Place> places;
         private static readonly Dictionary<int, Pic> pics = new Dictionary<int, Pic>();
