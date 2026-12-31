@@ -549,7 +549,7 @@ namespace DualScreenBridge
                 hoverTurnWant += turn * 90f * dt; hoverTipWant -= tip * 60f * dt;
                 if (Input.GetMouseButton(1)) { hoverTurnWant += Input.GetAxisRaw("Mouse X") * 3f; hoverTipWant += -Input.GetAxisRaw("Mouse Y") * 2f; }
                 hoverTipWant = Mathf.Clamp(hoverTipWant, 18f - down, 89f - Mathf.Min(89f, down));
-                hoverWant = Mathf.Clamp(hoverWant * Mathf.Exp(-closer * 1.1f * dt), geo.World ? 0.3f : 0.35f, geo.World ? 14f : 1.7f);       // a town: no further out than its picture holds
+                hoverWant = Mathf.Clamp(hoverWant * Mathf.Exp(-closer * 1.1f * dt), geo.World ? 0.3f : 0.35f, geo.World ? 14f : TownOnField.Kept.WantsAll ? 12f : 1.7f);       // a town: no further out than its picture holds
                 if (Input.GetKeyDown(KeyCode.C) || Pad.Pressed(Pad.R3) && ButtonIndex() != Pad.R3)
                 {
                     hoverPan = Vector3.zero; hoverWant = geo.World ? 3f : 1f; hoverTipWant = 0f;
@@ -563,7 +563,7 @@ namespace DualScreenBridge
                 Quaternion round = Quaternion.AngleAxis(hoverTurn, Vector3.up);
                 hoverPan += round * (right * move.x + up * move.y);
                 Bounds town;
-                if (geo.World) hoverPan = Vector3.ClampMagnitude(hoverPan, 2500f);
+                if (geo.World || TownOnField.Kept.WantsAll) hoverPan = Vector3.ClampMagnitude(hoverPan, 2500f);
                 else if (TownOnField.TownBounds(hoverMap, out town))
                 {
                     Vector3 to = mid + hoverPan;
@@ -906,7 +906,7 @@ namespace DualScreenBridge
             float far = mainFar;
             if (geo != null) far = Mathf.Max(far, Vector3.Distance(p.Pos, geo.Hero) * 4f + 1000f);
             float near = Mathf.Max(0.05f, mainNear);
-            if (geo != null && geo.Kind == "field") near = FieldFill.Near(near, p.Pos.y - geo.Hero.y);
+            if (geo != null && (geo.Kind == "field" || TownOnField.Kept.ShowsAll)) near = FieldFill.Near(near, p.Pos.y - geo.Hero.y);
             p.Apply(flyCam, near, far);
             bool filled = false;
             if (fillMr != null)

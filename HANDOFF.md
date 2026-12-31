@@ -8,7 +8,7 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-31): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("Map Haacks 0.22.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.22.1 (town photo on the field drawn after the field's see-through pieces; gate recorder on with MapCamera; built, untested in game) on top of 0.22.0 (tested 2026-12-31: see its section), MapCamera 0.7.3.
+- Versions: Map Haacks 0.23.0 (trial: the field's real land round Farebury, KeptLand.cs; built, untested in game) on top of 0.22.1 (town photo over the field's see-through pieces, gate recorder on with MapCamera; no result yet) and 0.22.0 (tested), MapCamera 0.7.3.
 - Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: he plays on to the next town (log + gates.txt from there); meanwhile the real outer walls in town, and all times of day in one go; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
@@ -1505,6 +1505,15 @@ His test of 0.22.0: the front gate looks better, a little wonky round the edges 
 - His real ground heights (town1-ground.raw) confirm the cause at the gate: a rim one metre wide, 10.8 high, over ground at about 1 and 6.5.
 - **His idea: the field's own outer walls of Farebury round the town while in it.** The older note that the field can't be loaded in a town is about the game's own block system. Each block is a Unity scene in its own bundle: `UnityMap.LoadBlockMap` does `App.assetManager.LoadSceneAsync(path + _f + .unity3d)`, then `SceneManager.LoadScene(name, Additive)`, then `MapSource` hands over the children. Plan: load the block(s) with Farebury (centre about -1594,-1305, so the blocks meeting at z -1300) the same way, keep only the renderers of the town model's outside (no colliders, no scripts), and place them with the inverse of the town's placement (1/S, -R; the placement is measured, so a small mismatch at the gates is to be expected). Untested; first a trial behind a key.
 - **All times of day in one go** (his wish): fine for the field, where the clock is held already (`FieldKeep`). In a town the game swaps the townspeople when the band changes (`dq_main.ReplaceNPCVillagerEvent`, script program 600, ran 5.2 s in his log), so that has to be held off while the clock is moved for the photos, and the clock put back.
+
+## Map Haacks 0.23.0: the field's real land round a town, trial (2026-12-31, built, untested in game)
+
+Order agreed with him: (1) this trial, (2) all times of day in one go, (3) limits for the free camera. If the trial works he wants the whole continent there, so the live map works from anywhere on it: zoom out of the town, look anywhere, and back in.
+- `KeptLand.cs` (`TownOnField.Kept`), only with MapCamera installed. On the field it goes through the loaded blocks one by one, keeps each block's file open and copies its models (no scripts, no collision, trees in the near version only). In Farebury the copies are set down by the inverse of the placement, height by the gates (0.0 in town, 30.3 on the field, from his gates.txt), and show only during the map's flight.
+- Ctrl+F1 in town: the outer walls (at first) / all the land that was kept / off. With all the land the two close land sheets are off, the wide one lies 6 lower as sea and horizon, and the live camera may go out to 12 and pan 2500.
+- Why the files must stay open: `AssetLoader.Destroy` calls `AssetBundle.Unload(true)`, which takes the models along even when something still uses them. Ours are moved to a file group of their own and `AssetManager.RemoveAsset(AssetLoader)` is skipped for them; coming back to the field the game finds the open file and uses it again. Let go on another continent.
+- The log lists each piece that touches the town: name, size, height, how much of it is in the town, open or locked model, shaders. Open models are cut to outside the town's outline; locked ones can't be, so then the field's own houses and streets may show through the town's. "kept land:" lines also give memory and ms a frame.
+- Not covered yet: a save loaded inside a town has nothing kept until he has been on the field (the final version would load the block files itself, see 0.22.0's section); the copies keep the light of the moment they were taken; field pieces hidden by the story may show.
 
 ## Next steps (agreed direction with cloudhaacker, 2026-12-30; 1 is done, 2 works since 0.19.0, always on since 0.20.0; 4's Painted/Live choice is started)
 

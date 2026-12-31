@@ -357,7 +357,7 @@ namespace DualScreenBridge
                 {
                     foreach (Renderer r in UnityEngine.Object.FindObjectsOfType<Renderer>())
                     {
-                        if (r == null || !r.enabled || (main.cullingMask & (1 << r.gameObject.layer)) == 0) continue;
+                        if (r == null || !r.enabled || r.name.StartsWith("MapHaacks_") || (main.cullingMask & (1 << r.gameObject.layer)) == 0) continue;
                         Material m = r.sharedMaterial;
                         string sh = m != null && m.shader != null ? m.shader.name : "";
                         Bounds b = r.bounds;
@@ -614,10 +614,10 @@ namespace DualScreenBridge
                 Vector2 f = ToField(place, at.x, at.z);
                 foreach (Sheet s in new[] { wide, walk, fly })
                 {
-                    bool on = s != fly || a > 0f;
+                    bool on = Kept.ShowsAll ? s == wide : s != fly || a > 0f;      // the real land is there: only the far sheet, as sea and horizon
                     if (on)
                     {
-                        s.Go.transform.position = new Vector3(0f, lift, 0f);
+                        s.Go.transform.position = new Vector3(0f, Kept.ShowsAll ? lift - 6f : lift, 0f);
                         int ci = Mathf.Clamp(Mathf.RoundToInt((f.x - s.X0) / s.Size * s.Cells), 0, s.Cells), cj = Mathf.Clamp(Mathf.RoundToInt((f.y - s.Z0) / s.Size * s.Cells), 0, s.Cells);
                         if (ci != s.OrderI || cj != s.OrderJ)
                         {

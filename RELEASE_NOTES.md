@@ -2,6 +2,10 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.23.0 (test build)
+
+- Trial, only with Map Haacks Camera installed: the real outer walls and land round Farebury in the town's fly-up, taken from the field. Walk about outside first, then go in. Ctrl+F1 in town switches between the outer walls, all the land, and off.
+
 ## 0.22.1 (test build)
 
 - Farebury's picture on the field map should no longer look see-through or have a light square in it.
