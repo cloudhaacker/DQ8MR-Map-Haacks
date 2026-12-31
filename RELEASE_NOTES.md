@@ -2,6 +2,10 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.18.5 (test build)
+
+- The castle's purple clouds are now a bank of fog in three soft layers that hides most of the castle in the fly-away, instead of flat streaks. The field picture doesn't have to be made again.
+
 ## 0.18.4 (test build)
 
 - The filled spots now follow the land: the heights were measured correctly before, but thrown away by a wrong check, and the mountains were higher than the scale. Make the field picture again to get this.

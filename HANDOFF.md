@@ -8,8 +8,8 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-30): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("0.18.1" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.18.4 (heights used, castle clouds, sea corner, boots; built, untested in game; 0.18.3's scene and hands are good; 0.16.2 tested, beach good), MapCamera 0.7.3 (F5 can move; tested).
-- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: his test of 0.18.4, then the order in "Next steps" at the end.
+- Versions: Map Haacks 0.18.5 (castle fog; built, untested in game; 0.18.4 tested, heights work; 0.16.2 tested, beach good), MapCamera 0.7.3 (F5 can move; tested).
+- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: the land round Farebury (step 2), with his look at 0.18.5's castle fog on the side; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
 - He isn't a coder: he tests in game and sends the log. Test zips use the ModHaacks layout (`ModHaacks/Map Haacks/MapHaacks.dll`, `ModHaacks/Map Haacks Camera/MapCamera.dll`), or Mod Haacks' loader puts its old copy back. Check the version line in the log first.
@@ -1435,11 +1435,18 @@ Next, in Map Haacks (not MapCamera, players don't have that):
 - Boots: near plane 0.05 with a far plane of thousands left too little depth precision. Near plane now 0.05 to 0.5 by the distance to his head, far plane 3000 at most.
 - CastleMist.cs: during a flight every see-through upright sheet of the field (at least 15 wide, 5 tall, up to 200 corners) is photographed once from the side; those that come out purple are switched off and shown as three flat drifting layers above themselves. Log: "castle clouds: taken: name (shader) at x,z ...", "N purple sheets of M looked at". If N is 0, the names logged tell what to look for.
 
+## 0.18.4 result; Map Haacks 0.18.5 (2026-12-31, built, untested in game)
+
+- cloudhaacker (log 00:05, two screenshots): the ground height works for the most part; some areas look a little funny, but he is pretty happy with it. He didn't name the spots. He said nothing about the coast or the boots, so ask only if they come up. Log: 44% measured and used, filled spots at 4 to 140, 79% of them above the plain, sea sample evenness 0.86, no errors.
+- Clouds: not what he wanted. "I was kind of hoping for a fog, obscuring clouds - I figured it was 2 or 3 layers at most." The sheets' pictures are wide thin strips (5 to 11% of the square filled), so laid flat they were streaks. He calls this small enough to carry over.
+- The six sheets, all with the shader FlagComb/FlagComb_z0_a1_by_n1: kumo_00 to kumo_03 and obj28812, round -977,-1250, 39 to 109 wide, height 56 to 86, average colour about 115,70,186.
+- Now: MistPaint.cs paints three round fog layers (soft puffs, dark blue-violet folds, paler tops, ragged edge) in the sheets' own colour, on a thread, 320 px each; CastleMist lays them over the sheets' group (2.05 times its width, about 240, from height 92) and turns them slowly. Previewed over a frame of his video, not in the game. Knobs: Wide, the three thickness values in Ready, 6 + 7 per layer for the height. Log: "castle clouds: fog of 3 layers at ...".
+
 ## Next steps (agreed direction with cloudhaacker, 2026-12-30; nothing below is built yet)
 
 Order he gave: finish the 0.18.1 test, then the land round Farebury, then times of day. The painted art styles come later. He hopes a first public test release is close. The split between "before" and "after" the release is Claude's suggestion, not decided.
 
-1. 0.18.4 test on Windows: the raised areas, the castle's clouds, the north-west coast, his boots. (Walking with all land loaded: okay.)
+1. 0.18.5 test on Windows: the castle fog (dense enough, right size and speed?). Small; can go along with step 2.
 2. Land round Farebury in the town fly-up, so it looks like continuous land.
    - Have: the town's place on the field (TownOnField places: scale 1.0586, turn 37.27, -1590.14, -1308.86, height 30.3), the field picture on disk (fieldpic tiles), TownOnField's outline of the walls and its switching off of town pieces outside them.
    - Plan: in the town flight, lay the FieldFill tiles near the town through the inverse of that placement, under the town, with the town's own spot cut out by the outline and a soft edge. Fade in with height like the town sheet. MatchLight against the town's own ground, FogLift as on the field.
