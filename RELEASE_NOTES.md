@@ -2,6 +2,13 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.18.4 (test build)
+
+- The filled spots now follow the land: the heights were measured correctly before, but thrown away by a wrong check, and the mountains were higher than the scale. Make the field picture again to get this.
+- The castle's purple clouds can be seen from above in the fly-away, drifting in layers, instead of thin purple lines.
+- Fixed: a black shape on the north-west coast where a corner of land is covered with sea.
+- Fixed: the hero's boots vanished in the map scene.
+
 ## 0.18.3 (test build)
 
 - The hero now lifts both hands to the map in the map scene.

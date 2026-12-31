@@ -69,8 +69,9 @@ namespace DualScreenBridge
                     patch.transform.position = new Vector3(0f, height + extra + 0.5f, 0f);
                     if (a <= 0f) show = false;
                     Strays(a > 0.6f);
+                    CastleMist.Tick(a, light);
                 }
-                else { Strays(false); if (!want) queueSet = false; }
+                else { Strays(false); CastleMist.Off(); if (!want) queueSet = false; }
                 if (root.activeSelf != show) root.SetActive(show);
             }
             catch (Exception e)

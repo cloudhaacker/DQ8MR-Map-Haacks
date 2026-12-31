@@ -8,8 +8,8 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-30): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("0.18.1" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.18.3 (hero's arms, heights by slices, rock tone; built, untested in game; 0.18.2's camera path had no complaints; 0.16.2 tested, beach good), MapCamera 0.7.3 (F5 can move; tested).
-- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: his test of 0.18.3, then the order in "Next steps" at the end.
+- Versions: Map Haacks 0.18.4 (heights used, castle clouds, sea corner, boots; built, untested in game; 0.18.3's scene and hands are good; 0.16.2 tested, beach good), MapCamera 0.7.3 (F5 can move; tested).
+- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: his test of 0.18.4, then the order in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
 - He isn't a coder: he tests in game and sends the log. Test zips use the ModHaacks layout (`ModHaacks/Map Haacks/MapHaacks.dll`, `ModHaacks/Map Haacks Camera/MapCamera.dll`), or Mod Haacks' loader puts its old copy back. Check the version line in the log first.
@@ -1426,15 +1426,24 @@ Next, in Map Haacks (not MapCamera, players don't have that):
 - Hands: guidmap.SetMapMotion runs without an error but he keeps standing with his arms down. HeroLook.Arms (OnLateUpdate, after the animation) turns shoulder and elbow so the wrists reach the map (bones L2/L3/L4__r and R2/R3/R4__r; reach 0.44, needed 0.39). Log: "arms: L4__r reach ..", "hands at the map, off by ..". If it says 0.00 and the arms still hang, the animation runs after us.
 - Rock tone (FieldPaint.Tones): the filled rock looked pale beside darker mountains in his screenshots; it is now multiplied by the ratio of the real rock nearby to the pieces it is made of. Checked offline on the test photo.
 
+## 0.18.3 result; Map Haacks 0.18.4 (2026-12-30, built, untested in game)
+
+- cloudhaacker (log 20:34, screenshot, two videos): much better; the hero holds the map with both hands. Left: boots vanish, hands go a little into the map, black shape on the north-west coast, filled spots still flat, the castle's clouds are only purple lines from above.
+- Heights: the slices worked (44% of the picture is land, spread from 4 to past 66, all in 0.4 s), but HeightsRight wanted most land at 20 and refused them. That check is gone. 64 levels now, 6 to 258, because 17% lay above the old top of 66. No collision is used anywhere; it is measured from the picture itself. Where nothing is near, the ground is spread evenly between the edges (FieldPaint.Raise).
+- fieldpic/heights.raw (line "heights" in fieldfill.txt): the whole land's heights, 16 bit, (value / 10) - 500, 0 = nothing seen. For the land round Farebury.
+- Black shape: the corner he marked as sea is covered with a still picture of sea. It read 0,0,0 in his screenshot beside live sea of about 10,18,53. Most likely the first all-sea square, taken as the sample, was partly black. KeepSea now takes the most even square; the log says "sea sample kept (evenness ..)" (1 is even; near 0 means it is still black somewhere).
+- Boots: near plane 0.05 with a far plane of thousands left too little depth precision. Near plane now 0.05 to 0.5 by the distance to his head, far plane 3000 at most.
+- CastleMist.cs: during a flight every see-through upright sheet of the field (at least 15 wide, 5 tall, up to 200 corners) is photographed once from the side; those that come out purple are switched off and shown as three flat drifting layers above themselves. Log: "castle clouds: taken: name (shader) at x,z ...", "N purple sheets of M looked at". If N is 0, the names logged tell what to look for.
+
 ## Next steps (agreed direction with cloudhaacker, 2026-12-30; nothing below is built yet)
 
 Order he gave: finish the 0.18.1 test, then the land round Farebury, then times of day. The painted art styles come later. He hopes a first public test release is close. The split between "before" and "after" the release is Claude's suggestion, not decided.
 
-1. 0.18.3 test on Windows: his hands on the map, the raised areas, the rock's tone. (Walking with all land loaded: okay.)
+1. 0.18.4 test on Windows: the raised areas, the castle's clouds, the north-west coast, his boots. (Walking with all land loaded: okay.)
 2. Land round Farebury in the town fly-up, so it looks like continuous land.
    - Have: the town's place on the field (TownOnField places: scale 1.0586, turn 37.27, -1590.14, -1308.86, height 30.3), the field picture on disk (fieldpic tiles), TownOnField's outline of the walls and its switching off of town pieces outside them.
    - Plan: in the town flight, lay the FieldFill tiles near the town through the inverse of that placement, under the town, with the town's own spot cut out by the outline and a soft edge. Fade in with height like the town sheet. MatchLight against the town's own ground, FogLift as on the field.
-   - The land is not flat (Farebury sits at 30, the plain at 20): keep the measured heights (FieldPhoto `tall`) on disk for all land and bend the tiles by them as FieldFill.Sheet does for the filled spots. That needs the picture made once more.
+   - The land is not flat (Farebury sits at 30, the plain at 20): the measured heights are on disk since 0.18.4 (fieldpic/heights.raw); bend the tiles by them as FieldFill.Sheet does for the filled spots.
    - The real 3D field can't be loaded in a town (0.8.4 notes: separate maps), so trees and hills there are a picture. From above that is fine; low in the climb it will look flat, so test how early it may show.
    - Problems to expect: the town's ground mesh reaches past the walls (116 x 176 m), the seam at the walls, gates and roads that must meet.
    - Each further town needs its placement: 0.12.6's gate log measures it when he walks in and out of the gates. Without a placement or a field picture, the flight stays as it is today.

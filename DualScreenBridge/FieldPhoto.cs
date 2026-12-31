@@ -303,7 +303,7 @@ namespace DualScreenBridge
             bed = new byte[cols * (Px / 2) * rows * (Px / 2) * 4];
             tall = new float[cols * Px / 4 * (rows * Px / 4)];
             for (int i = 0; i < tall.Length; i++) tall[i] = FieldPaint.Unknown - 1f;
-            seaPic = null;
+            seaPic = null; seaEven = 0f;
             at = frames = shotFrame = failRow = 0; worst = 0f; shootMs = 0;
             turn = Time.unscaledTime;
             FieldKeep.NoFights = true;
@@ -439,7 +439,7 @@ namespace DualScreenBridge
                     if (!r.enabled) continue;
                     string n = r.name.ToLowerInvariant();
                     bool water = IsSea(r);
-                    if (water || n.StartsWith("back") || n.Contains("farthest") || n.Contains("sky") || n.StartsWith("maphaacks")) { r.enabled = false; hidden.Add(r); if (water) sea.Add(r); }
+                    if (water || n.StartsWith("back") || n.Contains("farthest") || n.Contains("sky") || n.StartsWith("maphaacks") || CastleMist.IsLine(r)) { r.enabled = false; hidden.Add(r); if (water) sea.Add(r); }
                 }
                 foreach (string name in new[] { "UnityCharacter", "CharacterShadow" })
                 {
@@ -481,14 +481,14 @@ namespace DualScreenBridge
         }
 
         // How high the land is. The game's land takes no fog here (0.18.0 to 0.18.2 measured nothing that way), so it is cut in slices
-        // instead: 16 small photos side by side, each seeing only what is higher than its level. The highest level a spot still shows
+        // instead: 64 small photos side by side, each seeing only what is higher than its level. The highest level a spot still shows
         // up in is its height, to within 4.
-        private const int Levels = 16;
+        private const int Levels = 64, Side = 8;             // up to 258: the mountains go well past 66, 0.18.3's top
         private const float Lowest = 6f, LevelStep = 4f;
         private static float heightTime;
         private static void Heights(Camera cam, byte[] black, byte[] white, int col, int row)
         {
-            const int Q = Px / 4, S = Q * 4, Fine = Px * Over / Q;
+            const int Q = Px / 4, S = Q * Side, Fine = Px * Over / Q;
             var watch = System.Diagnostics.Stopwatch.StartNew();
             float oldFar = cam.farClipPlane;
             RenderTexture was = cam.targetTexture, rt = RenderTexture.GetTemporary(S, S, 24, RenderTextureFormat.ARGB32);
@@ -500,7 +500,7 @@ namespace DualScreenBridge
                 cam.backgroundColor = new Color(1f, 0f, 1f, 1f);          // a colour no land has
                 for (int k = 0; k < Levels; k++)
                 {
-                    cam.rect = new Rect((k & 3) / 4f, (k >> 2) / 4f, 0.25f, 0.25f);
+                    cam.rect = new Rect(k % Side / (float)Side, k / Side / (float)Side, 1f / Side, 1f / Side);
                     cam.aspect = 1f;
                     cam.farClipPlane = cam.transform.position.y - (Lowest + LevelStep * k);
                     cam.Render();
@@ -527,7 +527,7 @@ namespace DualScreenBridge
                     int top = Levels - 1;
                     for (; top >= 0; top--)
                     {
-                        int i = (((top >> 2) * Q + Q - 1 - y) * S + (top & 3) * Q + x) * 4;
+                        int i = ((top / Side * Q + Q - 1 - y) * S + top % Side * Q + x) * 4;
                         if (shot[i] < 250 || shot[i + 1] > 5 || shot[i + 2] < 250) break;
                     }
                     tall[(row * Q + y) * cols * Q + col * Q + x] = Lowest + LevelStep * (top + 0.5f);
@@ -535,7 +535,7 @@ namespace DualScreenBridge
             heightTime += watch.ElapsedMilliseconds;
         }
 
-        // The field's flat ground lies at 20: if the measured heights don't show that, they are not used.
+        // Used when enough of the land was seen and it isn't all one height (then something was in the way).
         private static bool HeightsRight()
         {
             var count = new int[Levels + 1];
@@ -546,10 +546,9 @@ namespace DualScreenBridge
             for (int i = 0; i < count.Length; i++)
             {
                 if (count[i] > count[most]) most = i;
-                list += " " + (Lowest + LevelStep * (i - 0.5f)).ToString("0", CultureInfo.InvariantCulture) + ":" + (n > 0 ? count[i] * 100L / n : 0) + "%";
+                if (n > 0 && count[i] * 100L >= n) list += " " + (Lowest + LevelStep * (i - 0.5f)).ToString("0", CultureInfo.InvariantCulture) + ":" + (n > 0 ? count[i] * 100L / n : 0) + "%";
             }
-            float flat = Lowest + LevelStep * (most - 0.5f);
-            bool good = n > tall.Length / 20 && count[most] < n * 0.97f && Mathf.Abs(flat - FieldPaint.Plain) < 3f;
+            bool good = n > tall.Length / 20 && count[most] < n * 0.9f;
             Log(string.Format(CultureInfo.InvariantCulture, "land heights: {0}% of the picture measured in {1:0.0} s, heights{2}: {3}", n * 100L / tall.Length, heightTime / 1000f, list, good ? "used" : "not used, the filled spots stay flat"));
             heightTime = 0f;
             return good;
@@ -597,8 +596,8 @@ namespace DualScreenBridge
                     bed[d] = (byte)Math.Min(255, r * 255 / a); bed[d + 1] = (byte)Math.Min(255, g * 255 / a); bed[d + 2] = (byte)Math.Min(255, b * 255 / a);
                     bed[d + 3] = (byte)(a / (Big * Big));
                 }
-            if (land > 0 || seaPic != null) return;
-            // The first square that is nothing but sea is kept: a still picture of it covers the corner of land that sticks out.
+            if (land > 0) return;
+            // Of the squares that are nothing but sea the most even one is kept: a still picture of it covers the corner of land that sticks out.
             var s = new byte[Px * Px * 3];
             long bright = 0;
             for (int y = 0; y < Px; y++)
@@ -607,7 +606,25 @@ namespace DualScreenBridge
                     int i = ((px - 1 - y * Over) * px + x * Over) * 4, d = (y * Px + x) * 3;
                     for (int k = 0; k < 3; k++) { s[d + k] = (byte)((withSea[i + k] + withSea[i + 4 + k] + withSea[i - px * 4 + k] + withSea[i - px * 4 + 4 + k]) / 4); bright += s[d + k]; }
                 }
-            if (bright > 20L * s.Length) seaPic = s;
+            if (bright > 0) KeepSea(s);
+        }
+
+        // 0.18.4: the first such square lay at the sea's edge and was partly black, which showed as a black shape on the coast.
+        private static float seaEven;
+        private static void KeepSea(byte[] s)
+        {
+            const int Cell = Px / 16;
+            double least = double.MaxValue, sum = 0;
+            for (int cy = 0; cy < 16; cy++)
+                for (int cx = 0; cx < 16; cx++)
+                {
+                    long c = 0;
+                    for (int y = 0; y < Cell; y += 3) for (int x = 0; x < Cell; x += 3) { int d = ((cy * Cell + y) * Px + cx * Cell + x) * 3; c += s[d] + s[d + 1] + s[d + 2]; }
+                    least = Math.Min(least, c); sum += c;
+                }
+            float even = sum > 0 ? (float)(least * 256 / sum) : 0f;
+            if (seaPic != null && even <= seaEven + 0.02f) return;
+            seaPic = s; seaEven = even;
         }
 
         // problem: null when every square is done.
@@ -622,7 +639,7 @@ namespace DualScreenBridge
             byte[] photo = canvas, under = bed;
             canvas = bed = null;
             Log(string.Format(CultureInfo.InvariantCulture, "photos {0}: {1} of {2} squares in {3:0.0} s, {4:0} ms each, worst frame {5:0} ms, {6} blocks left out, sea sample {7}",
-                problem ?? "done", at, squares.Count, clock.Elapsed.TotalSeconds, at > 0 ? shootMs / at : 0, worst * 1000f, gone.Count, seaPic != null ? "kept" : "missing"));
+                problem ?? "done", at, squares.Count, clock.Elapsed.TotalSeconds, at > 0 ? shootMs / at : 0, worst * 1000f, gone.Count, seaPic != null ? "kept (evenness " + seaEven.ToString("0.00", CultureInfo.InvariantCulture) + ")" : "missing"));
             if (problem != null)
             {
                 step = ++tries < 3 && !problem.StartsWith("stopped") ? Step.Waiting : Step.Off;
@@ -640,7 +657,7 @@ namespace DualScreenBridge
             };
             map = null; mapNext = 0; seaPic = null; tall = null;
             turned = false; watchFrom = Time.unscaledTime;
-            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.18.3";
+            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.18.4";
             paint = p; painted = null;
             step = Step.Painting;
             new Thread(delegate ()

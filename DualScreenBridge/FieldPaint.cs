@@ -754,6 +754,18 @@ namespace DualScreenBridge
                 }
             WritePng(Path.Combine(dir, "land.png"), land, lw, lh);
             list.AppendFormat(inv, "land land.png {0:0.0000} {1:0.0000} 4\r\n", Left, Top);
+            // Every spot's height, for the land round the towns: 16 bit, a tenth of a unit a step from -500, 0 = nothing seen.
+            if (Tall != null)
+            {
+                var all = new byte[Tall.Length * 2];
+                for (int i = 0; i < Tall.Length; i++)
+                {
+                    int v = Tall[i] <= Unknown ? 0 : Math.Max(1, Math.Min(65535, (int)((Tall[i] + 500f) * 10f + 0.5f)));
+                    all[i * 2] = (byte)v; all[i * 2 + 1] = (byte)(v >> 8);
+                }
+                File.WriteAllBytes(Path.Combine(dir, "heights.raw"), all);
+                list.AppendFormat(inv, "heights heights.raw {0:0.0000} {1:0.0000} {2:0.000000} {3} {4}\r\n", Left, Top, 4 / Ppu, qw, qh);
+            }
             if (Drape != null)
             {
                 var raw = new byte[Drape.Length * 4];

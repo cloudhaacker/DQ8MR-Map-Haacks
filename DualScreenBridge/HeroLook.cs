@@ -121,7 +121,9 @@ namespace DualScreenBridge
             cam.transform.position = p;
             cam.transform.rotation = Quaternion.Slerp(Quaternion.Slerp(turn, atMap, over), down, zoom);
             cam.fieldOfView = Mathf.Lerp(main.fieldOfView, Lens, over);
-            cam.nearClipPlane = 0.05f;
+            // As far out as his head allows: too close a near plane leaves too little depth to tell his boots from the ground (0.18.3).
+            cam.nearClipPlane = Mathf.Clamp(((p - head).magnitude - 0.3f) * 0.4f, 0.05f, 0.5f);
+            cam.farClipPlane = Mathf.Min(main.farClipPlane, 3000f);
 
             // The sheet: comes up into his hands, and ends exactly where the screen's map takes over.
             if (rise <= 0f) { if (held != null) held.SetActive(false); return; }
@@ -162,7 +164,7 @@ namespace DualScreenBridge
         // The game's pose for this never shows on the field (0.18.2's log: both hands hanging at his sides), so his arms are moved
         // here, after the game has animated him: shoulder and elbow are turned so that his hands reach the sides of the map.
         private const float Wide = 0.44f;                   // the map in his hands
-        private const float Fore = 0.31f, High = 1.06f, Apart = 0.225f;      // his wrists: in front of him, above his feet, from the middle
+        private const float Fore = 0.31f, High = 1.06f, Apart = 0.24f;      // his wrists: in front of him, above his feet, from the middle
 
         private static Vector3 Look() { return (face * 0.25f - Vector3.up * 0.97f).normalized; }
 
