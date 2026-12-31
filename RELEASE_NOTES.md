@@ -2,6 +2,13 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.18.2 (test build)
+
+- The map scene's camera now goes up behind the hero's head and over it, looks down from just above him, and zooms to the map in his hands. It no longer goes through his head.
+- The minimap and its chests are hidden during the scene, and the sky should no longer turn black on the way out.
+- Fixed: the filled spots never got their heights, so they still lay flat. Make the field picture again to get this.
+- Fixed: four pieces of real land in the south-east were switched off during the fly-away.
+
 ## 0.18.1 (test build)
 
 - The map scene again, step by step: the camera glides up into the hero's head whichever way he is facing, looks out of his eyes for a moment, looks down as the map comes up into his hands, and everything round the map fades to white. Leaving goes the same way back.

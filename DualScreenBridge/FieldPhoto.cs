@@ -481,25 +481,45 @@ namespace DualScreenBridge
         }
 
         // How high the land is, from the game's own fog: two small photos in a fog that runs from height 130 (none) to -5 (full), once
-        // black and once white. How far they differ is how deep in the fog a spot lies.
+        // black and once white. How far they differ is how deep in the fog a spot lies. 0.18.2: for a camera without perspective Unity's
+        // fog counts in metres on Direct3D, but in the depth range's own -1..1 on OpenGL (which this game often runs on); the first
+        // photo with land in it shows which one is right.
         private const float FogTop = 130f, FogLow = -5f;
+        private static int fogWay = -1;
         private static void Heights(Camera cam, byte[] black, byte[] white, int col, int row)
+        {
+            if (fogWay >= 0) { Heights(cam, black, white, col, row, fogWay); return; }
+            int first = SystemInfo.graphicsDeviceType.ToString().StartsWith("OpenGL") ? 1 : 0;
+            for (int k = 0; k < 2; k++)
+                if (Heights(cam, black, white, col, row, k == 0 ? first : 1 - first) > Px * Px / 16 / 20)
+                {
+                    fogWay = k == 0 ? first : 1 - first;
+                    Log("land heights: fog counts in " + (fogWay == 1 ? "depth range (OpenGL)" : "metres") + " with " + SystemInfo.graphicsDeviceType);
+                    return;
+                }
+        }
+
+        private static int Heights(Camera cam, byte[] black, byte[] white, int col, int row, int way)
         {
             const int S = Px / 2, Q = Px / 4;
             Color oldColor = RenderSettings.fogColor;
             FogMode oldMode = RenderSettings.fogMode;
-            float oldStart = RenderSettings.fogStartDistance, oldEnd = RenderSettings.fogEndDistance;
+            float oldStart = RenderSettings.fogStartDistance, oldEnd = RenderSettings.fogEndDistance, oldFar = cam.farClipPlane;
             RenderTexture was = cam.targetTexture, rt = RenderTexture.GetTemporary(S, S, 24, RenderTextureFormat.ARGB32);
             var read = new Texture2D(S, S, TextureFormat.RGBA32, false);
             var shot = new byte[2][];
+            int found = 0;
             try
             {
                 cam.targetTexture = rt;
                 cam.backgroundColor = Color.black;
+                cam.farClipPlane = 1100f;
+                float start = cam.transform.position.y - FogTop, end = cam.transform.position.y - FogLow, near = cam.nearClipPlane, far = cam.farClipPlane;
+                if (way == 1) { start = -1f + 2f * (start - near) / (far - near); end = -1f + 2f * (end - near) / (far - near); }
                 RenderSettings.fog = true;
                 RenderSettings.fogMode = FogMode.Linear;
-                RenderSettings.fogStartDistance = cam.transform.position.y - FogTop;
-                RenderSettings.fogEndDistance = cam.transform.position.y - FogLow;
+                RenderSettings.fogStartDistance = start;
+                RenderSettings.fogEndDistance = end;
                 for (int k = 0; k < 2; k++)
                 {
                     RenderSettings.fogColor = k == 0 ? Color.black : Color.white;
@@ -514,6 +534,7 @@ namespace DualScreenBridge
                 RenderSettings.fog = false;                      // the caller puts the game's own value back
                 RenderSettings.fogColor = oldColor; RenderSettings.fogMode = oldMode;
                 RenderSettings.fogStartDistance = oldStart; RenderSettings.fogEndDistance = oldEnd;
+                cam.farClipPlane = oldFar;
                 cam.targetTexture = was;
                 RenderTexture.active = null;
                 RenderTexture.ReleaseTemporary(rt);
@@ -532,8 +553,9 @@ namespace DualScreenBridge
                         if (d < 6) continue;                                                                               // takes no fog
                         low = Mathf.Min(low, FogTop + (FogLow - FogTop) * d / 765f);
                     }
-                    if (low < float.MaxValue) tall[(row * Q + y) * cols * Q + col * Q + x] = low;
+                    if (low < float.MaxValue) { tall[(row * Q + y) * cols * Q + col * Q + x] = low; found++; }
                 }
+            return found;
         }
 
         // The field's flat ground lies at 20: if the measured heights don't show that, they are not used.
@@ -636,7 +658,7 @@ namespace DualScreenBridge
             };
             map = null; mapNext = 0; seaPic = null; tall = null;
             turned = false; watchFrom = Time.unscaledTime;
-            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.18.1";
+            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.18.2";
             paint = p; painted = null;
             step = Step.Painting;
             new Thread(delegate ()

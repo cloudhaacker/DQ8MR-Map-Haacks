@@ -32,6 +32,7 @@ namespace DualScreenBridge
         private static string note;
 
         internal static bool On { get { return part != Part.Off; } }
+        internal static bool Coming { get { return part == Part.In; } }
         internal static bool Covered { get { return part == Part.Full; } }
         // The live land has been up long enough to be seen.
         internal static bool Revealed { get { return live != null && Time.unscaledTime - revealed > Turn + Flip + Hold; } }
@@ -47,6 +48,7 @@ namespace DualScreenBridge
             map = Picture(picture, w, h);
             uv = new Rect(area.x / w, 1f - (area.y + area.height) / h, area.width / w, area.height / h);
             KeyHold.Set(true);
+            Hud(false);
             try { HeroLook.Begin(); } catch (Exception e) { MelonLogger.Msg("hero's map: " + (e.InnerException ?? e).Message); }
             Go(Part.In);
         }
@@ -89,6 +91,27 @@ namespace DualScreenBridge
 
         private static void Drop(ref Texture2D t) { if (t != null) UnityEngine.Object.Destroy(t); t = null; }
 
+        // The game's own switch for its on-screen display (minimap and all), the one Masterpiece Reborn's photo mode uses.
+        private static bool hudOff;
+        private static void Hud(bool on)
+        {
+            if (on != hudOff) return;
+            try
+            {
+                Type t = GameApi.Find("FieldGUIManager");
+                object gui = GameApi.Invoke(null, t, "Get");
+                if (gui == null) return;
+                foreach (MethodInfo m in t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+                    if (m.Name == (on ? "RestoreRequest" : "HideRequest") && m.GetParameters().Length == 1)
+                    {
+                        m.Invoke(gui, new[] { Enum.ToObject(m.GetParameters()[0].ParameterType, 12) });
+                        hudOff = !on;
+                        return;
+                    }
+            }
+            catch (Exception e) { MelonLogger.Msg("field picture: on-screen display not " + (on ? "put back: " : "hidden: ") + (e.InnerException ?? e).Message); }
+        }
+
         // Every frame.
         internal static void Tick()
         {
@@ -99,6 +122,7 @@ namespace DualScreenBridge
                 part = Part.Off;
                 HeroLook.Done();
                 KeyHold.Set(false);
+                Hud(true);
                 Drop(ref map); Drop(ref live);
                 if (paper != null) { paper.Release(); UnityEngine.Object.Destroy(paper); paper = null; }
                 drawn = flips = null;
@@ -263,7 +287,7 @@ namespace DualScreenBridge
         private const float Pause = 0.35f;                  // between two blocks while the hero walks, so nothing stutters
         private static bool on, off, viewWas, showing, failed;
         private static float next, look, sum, began, recheck;
-        private static int frames, up, told, last = -1, whole, first;
+        private static int frames, up, told, last = -1, drawnLast = -1, whole, first;
         private static readonly List<int> all = new List<int>();
 
         // From BridgeMod.OnUpdate, every frame. view: MapCamera's F5 view is open on the field.
@@ -290,7 +314,7 @@ namespace DualScreenBridge
                     if (!Start()) return;
                 }
                 float now = Time.unscaledTime;
-                bool show = view || MapKey.Busy;
+                bool show = view || MapKey.Busy || FieldScene.On;
                 if (!show && now >= recheck)                    // another continent by now?
                 {
                     recheck = now + 10f;
@@ -324,9 +348,10 @@ namespace DualScreenBridge
                     foreach (Renderer r in root.GetComponentsInChildren<Renderer>()) if (r.enabled) { drawn++; break; }
                 }
                 if (view && up != last) FieldPhoto.Say("Real land: " + up + " of " + all.Count + " pieces  (L: off)", 4f);
-                if (show && told <= 5 && drawn != last) MelonLogger.Msg("real land: in the flight " + up + " of " + all.Count + " pieces loaded, " + drawn + " switched on");
+                if (show && told <= 5 && drawn != drawnLast) MelonLogger.Msg("real land: in the flight " + up + " of " + all.Count + " pieces loaded, " + drawn + " switched on");
                 if (!show && up == all.Count && last != up) MelonLogger.Msg(string.Format(CultureInfo.InvariantCulture, "real land: all {0} pieces loaded {1:0} s after the hero could walk", up, now - began));
-                last = show && !view ? drawn : up;
+                if (show) drawnLast = drawn;
+                last = up;
             }
             catch (Exception e)
             {

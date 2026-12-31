@@ -1,8 +1,8 @@
-// Looking through the hero's eyes at the map in his hands. Map Haacks 0.18.1. Design: cloudhaacker; code: Claude (AI).
+// Looking over the hero's head at the map in his hands. Map Haacks 0.18.1 / 0.18.2. Design: cloudhaacker; code: Claude (AI).
 //
-// The order, as he set it: the camera glides from where the game has it up into the hero's head, whichever way he faces; a moment
-// looking out of his eyes; he looks down at the map he is taking out; round the map everything fades to white. Out is the same the
-// other way round. The hero never turns: his facing is noted at the start and held.
+// The order, as he set it after trying it through the hero's eyes (0.18.1, where his face showed from inside): the camera glides up
+// behind his head, goes up and over it, looks down from just above him at the map he has taken out, and zooms down to the map while
+// everything round it fades to white. Out is the same the other way round. The hero never turns: his facing is noted and held.
 //
 // It only needs a picture of a map and the spot on the screen where that map will lie, so it can also open the ordinary map later on.
 using System;
@@ -14,23 +14,25 @@ namespace DualScreenBridge
 {
     internal static class HeroLook
     {
-        // Seconds of each step on the way in.
-        private const float Glide = 1.6f, Beat = 0.45f, Down = 0.95f, White = 0.6f;
-        internal const float In = Glide + Beat + Down + White, Out = 2.7f;
+        // Seconds. The steps overlap a little, so the camera slows between them but never stands still.
+        private const float Near = 1.35f, OverFrom = 1.2f, Over = 1.15f, ZoomFrom = 2.2f, Zoom = 1.05f, WhiteFrom = 2.95f, White = 0.6f;
+        internal const float In = WhiteFrom + White, Out = 2.9f;
         private const float Body = 1.76f;                   // the hero without what he holds
         private const float Lens = 50f;
 
         private static Camera cam;
         private static GameObject held;                     // the map as a sheet in the world, where the screen's map will be
         private static Material heldMat;
-        private static bool ready, pose, bonesLogged, turnLogged, haveAim;
-        private static Vector3 face, gameRot, aim;          // aim: where he holds the map, from the eyes
+        private static bool ready, pose, bonesLogged, turnLogged, haveAim, looked, skyLogged;
+        private static Vector3 face, gameRot, aim;          // aim: where he holds the map, from his feet
+        private static float wide, poseAt;                  // how wide the map in his hands is; when the pose began
         private static bool haveRot;
         private static Transform left, right;
 
         internal static void Begin()
         {
-            ready = pose = haveAim = turnLogged = false;
+            ready = pose = haveAim = turnLogged = looked = false;
+            left = right = null;
             Transform hero = GameApi.HeroTransform();
             if (hero == null) return;
             face = hero.forward;                            // the game stores his turn mirrored; the model itself is right
@@ -39,7 +41,6 @@ namespace DualScreenBridge
             face.Normalize();
             Vector3 pos;
             haveRot = LivePosProbe.Read(out pos, out gameRot);
-            FindHands(hero);
             ready = true;
         }
 
@@ -56,7 +57,7 @@ namespace DualScreenBridge
         }
 
         // How far the white and the screen's own map are in, k seconds into the way in.
-        internal static float WhiteAt(float k) { return Ease((k - Glide - Beat - Down) / White); }
+        internal static float WhiteAt(float k) { return Ease((k - WhiteFrom) / White); }
 
         internal static void Done()
         {
@@ -87,40 +88,51 @@ namespace DualScreenBridge
                 cam.CopyFrom(main);
                 cam.depth = main.depth + 0.1f;
             }
-            bool mapOut = k > Glide * 0.8f;                 // he reaches for it as the camera comes in
+            // Never black: where the game draws no sky (it only draws what its own camera sees) the haze's colour shows.
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            Color haze = RenderSettings.fogColor; haze.a = 1f;
+            cam.backgroundColor = haze;
+            LogSky(main, k);
+
+            bool mapOut = k > Near * 0.45f;                 // he reaches for it as the camera comes up behind him
             if (mapOut != pose) Pose(mapOut);
+            float near = Ease(k / Near), over = Ease((k - OverFrom) / Over), zoom = Ease((k - ZoomFrom) / Zoom), rise = Ease((k - Near * 0.6f) / (Near * 0.4f + Over * 0.6f));
+            Vector3 feet = hero.position, head = feet + Vector3.up * Body * 0.92f;
 
-            float g = Ease(k / Glide), d = Ease((k - Glide - Beat) / Down), rise = Ease((k - Glide * 0.9f) / (Beat + Down * 0.75f));
-            Vector3 eyes = hero.position + Vector3.up * Body * 0.92f + face * Body * 0.12f;
-
-            // Into the head from behind. From in front of him it swings round his side instead of through his face.
-            Vector3 from = main.transform.position, off = from - eyes, side = Vector3.Cross(Vector3.up, face);
-            float ahead = Mathf.Clamp01(Vector3.Dot(off.normalized, face) + 0.35f);
-            Vector3 over = eyes - face * Body * (0.9f + ahead) + Vector3.up * Body * 0.22f + side * (Vector3.Dot(off, side) >= 0f ? 1f : -1f) * ahead * Mathf.Max(3f, off.magnitude);
-            Vector3 p = (1f - g) * (1f - g) * from + 2f * g * (1f - g) * over + g * g * eyes;
-            // The eyes stay on him, then run on ahead to what he sees.
-            Vector3 see = eyes + face * Mathf.Lerp(0.4f, 12f, g * g) - p;
-            Quaternion level = Quaternion.LookRotation(face, Vector3.up);
-            Quaternion toward = see.sqrMagnitude > 0.01f ? Quaternion.LookRotation(see, Vector3.up) : level;
-            Quaternion way = Quaternion.Slerp(Quaternion.Slerp(main.transform.rotation, toward, Ease(k / Glide / 0.6f)), level, Ease((g - 0.8f) / 0.2f));
-
-            // Down to the map in his hands.
-            Vector3 want = -Vector3.up * Body * 0.26f + face * Body * 0.22f;
-            if (pose && left != null && right != null)
+            // Where he holds the map, and how wide his hands are apart.
+            if (pose && !looked && Time.unscaledTime - poseAt > 0.45f) { looked = true; FindHands(hero, feet); }
+            Vector3 want = Vector3.up * Body * 0.66f + face * Body * 0.34f;
+            float span = 0.5f;
+            if (left != null && right != null)
             {
-                Vector3 mid = (left.position + right.position) / 2f + Vector3.up * 0.04f, o = mid - hero.position;
-                // Only when both hands really are up in front of him.
-                if (Vector3.Dot(o, face) > Body * 0.17f && o.y > Body * 0.4f && o.y < Body * 0.85f && (left.position - right.position).magnitude < Body * 0.6f) want = mid - eyes;
+                want = (left.position + right.position) / 2f - feet;
+                span = Mathf.Clamp((left.position - right.position).magnitude + 0.04f, 0.4f, 0.62f);
             }
-            aim = haveAim ? Vector3.Lerp(aim, want, 1f - Mathf.Exp(-Time.unscaledDeltaTime * 6f)) : want;
+            float soft = haveAim ? 1f - Mathf.Exp(-Time.unscaledDeltaTime * 6f) : 1f;
+            aim = Vector3.Lerp(aim, want, soft); wide = Mathf.Lerp(wide, span, soft);
             haveAim = true;
-            Quaternion down = Quaternion.LookRotation(aim, Vector3.up);
+
+            // The last spot, over the map, where it fills just the part of the screen it has afterwards.
+            float sh = Screen.height, sw = Screen.width, tall = wide * sh / at.width, away = tall / 2f / Mathf.Tan(Lens / 2f * Mathf.Deg2Rad);
+            Vector3 dir = (face * 0.44f - Vector3.up * 0.9f).normalized;
+            Quaternion down = Quaternion.LookRotation(dir, Vector3.up);
+            Vector3 sheet = feet + aim + dir * 0.03f;       // a touch under his hands, so his fingers lie on it
+            Vector3 last = sheet - dir * away - down * new Vector3((at.center.x - sw / 2f) / sh * tall, (sh / 2f - at.center.y) / sh * tall, 0f);
+
+            // Up behind his head. From in front of him the way swings round his side.
+            Vector3 behind = head - face * 1.35f + Vector3.up * 0.4f, from = main.transform.position, off = from - head, side = Vector3.Cross(Vector3.up, face);
+            float ahead = Mathf.Clamp01(Vector3.Dot(off.normalized, face) + 0.35f);
+            Vector3 bend = behind - face * ahead + side * (Vector3.Dot(off, side) >= 0f ? 1f : -1f) * ahead * Mathf.Max(3f, off.magnitude);
+            Vector3 p = (1f - near) * (1f - near) * from + 2f * near * (1f - near) * bend + near * near * behind;
+            // Over it, then down to the map.
+            Vector3 above = feet + Vector3.up * Body * 1.55f + face * 0.15f;
+            p = Vector3.Lerp(Vector3.Lerp(p, above, over), last, zoom);
+            Quaternion atHead = Quaternion.LookRotation(head + face * 0.5f - p, Vector3.up), atMap = Quaternion.LookRotation(sheet - p, Vector3.up);
+            Quaternion turn = Quaternion.Slerp(main.transform.rotation, atHead, Ease(k / Near / 0.65f));
             cam.transform.position = p;
-            cam.transform.rotation = Quaternion.Slerp(way, down, d);
-            cam.fieldOfView = Mathf.Lerp(main.fieldOfView, Lens, d);
-            // Close to him the view is cut just past his face, so the inside of his head never shows.
-            float dist = (p - eyes).magnitude;
-            cam.nearClipPlane = Mathf.Max(0.05f, (dist + 0.1f) * Mathf.InverseLerp(1.3f, 0.6f, dist));
+            cam.transform.rotation = Quaternion.Slerp(Quaternion.Slerp(turn, atMap, over), down, zoom);
+            cam.fieldOfView = Mathf.Lerp(main.fieldOfView, Lens, over);
+            cam.nearClipPlane = 0.05f;
 
             // The sheet: comes up into his hands, and ends exactly where the screen's map takes over.
             if (rise <= 0f) { if (held != null) held.SetActive(false); return; }
@@ -129,10 +141,25 @@ namespace DualScreenBridge
             if (heldMat.mainTexture != map) heldMat.mainTexture = map;
             Renderer skin = hero.GetComponentInChildren<SkinnedMeshRenderer>();
             held.layer = skin != null ? skin.gameObject.layer : hero.gameObject.layer;       // a layer the game's camera draws
-            float sh = Screen.height, sw = Screen.width, tall = 2f * aim.magnitude * Mathf.Tan(Lens / 2f * Mathf.Deg2Rad);
             held.transform.rotation = down;
-            held.transform.position = eyes + aim + down * new Vector3((at.center.x - sw / 2f) / sh * tall, (sh / 2f - at.center.y) / sh * tall, 0f) - Vector3.up * (1f - rise) * Body * 0.45f;
-            held.transform.localScale = new Vector3(at.width / sh * tall, at.height / sh * tall, 1f);
+            held.transform.position = sheet - Vector3.up * (1f - rise) * Body * 0.35f;
+            held.transform.localScale = new Vector3(wide, wide * at.height / at.width, 1f);
+        }
+
+        // Once, on the way out: what the sky is doing (0.18.1 showed it black there).
+        private static void LogSky(Camera main, float k)
+        {
+            if (skyLogged || k < 0.2f || FieldScene.Coming) return;
+            skyLogged = true;
+            string all = "";
+            foreach (Renderer r in Resources.FindObjectsOfTypeAll<Renderer>())
+            {
+                string n = r.name.ToLowerInvariant();
+                if (!r.gameObject.scene.IsValid() || !(n.Contains("sky") || n.Contains("farthest") || n.StartsWith("back"))) continue;
+                all += " " + r.name + (r.enabled ? "" : " (off)") + (r.gameObject.activeInHierarchy ? "" : " (inactive)");
+                if (all.Length > 400) break;
+            }
+            MelonLogger.Msg("hero's map: on the way out the game's camera clears with " + main.clearFlags + ", haze " + RenderSettings.fogColor + "; sky:" + all);
         }
 
         private static void MakeSheet()
@@ -154,27 +181,33 @@ namespace DualScreenBridge
         private static void Pose(bool on)
         {
             pose = on;
+            poseAt = Time.unscaledTime;
             try { GameApi.Invoke(null, GameApi.Find("guidmap"), on ? "SetMapMotion" : "ResetMapMotion"); }
             catch (Exception e) { MelonLogger.Msg("hero's map: pose " + (on ? "not set: " : "not ended: ") + (e.InnerException ?? e).Message); }
         }
 
-        private static void FindHands(Transform hero)
+        // His bones only have numbers (L1__r, R1__r ...): the hands are the left-right pair furthest out in front of him.
+        private static void FindHands(Transform hero, Vector3 feet)
         {
             left = right = null;
-            var names = new List<string>();
+            var bones = new Dictionary<string, Transform>();
             foreach (SkinnedMeshRenderer r in hero.GetComponentsInChildren<SkinnedMeshRenderer>())
-                foreach (Transform b in r.bones)
-                {
-                    if (b == null || names.Contains(b.name)) continue;
-                    names.Add(b.name);
-                    string n = b.name.ToLowerInvariant();
-                    if (!n.Contains("hand") && !n.Contains("wrist")) continue;
-                    bool l = n.Contains("left") || n.EndsWith("l") || n.StartsWith("l_") || n.Contains("_l_") || n.StartsWith("lhand");
-                    if (l) { if (left == null) left = b; } else if (right == null) right = b;
-                }
+                foreach (Transform b in r.bones) if (b != null && !bones.ContainsKey(b.name)) bones[b.name] = b;
+            float best = Body * 0.12f;
+            string list = "", which = "none";
+            foreach (KeyValuePair<string, Transform> l in bones)
+            {
+                Transform o;
+                if (!l.Key.StartsWith("L") || !bones.TryGetValue("R" + l.Key.Substring(1), out o)) continue;
+                Vector3 mid = (l.Value.position + o.position) / 2f - feet;
+                float front = Vector3.Dot(mid, face), apart = (l.Value.position - o.position).magnitude;
+                list += string.Format(System.Globalization.CultureInfo.InvariantCulture, " {0} {1:0.00}/{2:0.00}/{3:0.00}", l.Key, front, mid.y, apart);
+                if (front <= best || mid.y < Body * 0.35f || mid.y > Body * 0.9f || apart > Body * 0.6f) continue;
+                best = front; left = l.Value; right = o; which = l.Key;
+            }
             if (bonesLogged) return;
             bonesLogged = true;
-            MelonLogger.Msg("hero's map: hands " + (left != null && right != null ? left.name + ", " + right.name : "not found by name") + "; bones: " + string.Join(" ", names.ToArray()));
+            MelonLogger.Msg("hero's map: hands " + which + "; pairs (in front/height/apart):" + list);
         }
     }
 }

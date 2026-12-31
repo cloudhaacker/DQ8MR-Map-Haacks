@@ -8,8 +8,8 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-30): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("0.18.1" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.18.1 (first-person map scene reworked, real land in the flight, raised patches; built, untested in game; 0.16.2 tested, beach good), MapCamera 0.7.3 (F5 can move; tested).
-- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: his test of 0.18.1, then the order in "Next steps" at the end.
+- Versions: Map Haacks 0.18.2 (scene over the hero's head, heights on OpenGL, 4 land pieces; built, untested in game; 0.16.2 tested, beach good), MapCamera 0.7.3 (F5 can move; tested).
+- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: his test of 0.18.2, then the order in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
 - He isn't a coder: he tests in game and sends the log. Test zips use the ModHaacks layout (`ModHaacks/Map Haacks/MapHaacks.dll`, `ModHaacks/Map Haacks Camera/MapCamera.dll`), or Mod Haacks' loader puts its old copy back. Check the version line in the log first.
@@ -1409,11 +1409,21 @@ Next, in Map Haacks (not MapCamera, players don't have that):
 - Plan (cloudhaacker): two separate choices. HOW the map opens: 1 standard (just opens), 2 the hero's map (HeroLook), 3 fly-up. WHICH map it shows: a separate set of map styles. Today's "Fly-away On/Off" row would become "Map opens with: Standard / Hero's map / Fly-up". HeroLook then needs a short version (about 1 to 1.5 s) for everyday use. Not started; first get the animation right.
 - Thor: 0.18.x needs nothing new from the app (the files that talk to it have not changed in this repo). cloudhaacker's controller did not work in our DroidDeck but did in the official one (2026-12-30). Our branch dual-screen-map is on 0.7.1; dual-screen-0.8 (0.8.0085, with later zoom and volume fixes) was waiting for his Thor test on 2026-12-17; upstream is at 0.9.0 since 2026-12-24. That work belongs to the DroidDeck DS chat.
 
+## 0.18.1 result; Map Haacks 0.18.2 (2026-12-30, built, untested in game)
+
+- cloudhaacker (log 18:57, Windows): better, no more false turn; running around with all land loaded feels okay. Painted map fetched without opening the map (NGUI/Map/World_Map, about 1 s). Photos 6.5 s, fill 5.5 s, files 4.8 s. Walking: all 58 pieces loaded after about 25 s; flights 10.7 to 11.8 ms a frame.
+- His notes: hands not visible (he doesn't mind much); his face shows from inside going into the head; minimap chests drawn over the scene; black sky on the way out. New path by him: stop behind the head, up and over, look down from just above, zoom to the map.
+- HeroLook: near 1.35 s, over 1.15, zoom 1.05, white 0.6 (overlapping, 3.55 s in, 2.9 out). His bones are numbered (L1__r/R1__r ...), so the hands are taken as the left-right pair furthest in front of him 0.45 s into the pose; the log lists all pairs ("hands L7__r; pairs (in front/height/apart)"). The sheet is as wide as his hands are apart.
+- Sky: cause not confirmed; likely the game draws sky only for its own camera's view. The scene camera now clears to the fog colour, the land is forced on during the scene (FieldBlocks.Show), and one log line lists the sky pieces' state on the way out.
+- On-screen display: FieldGUIManager.HideRequest / RestoreRequest with pattern 12 (what MR's photo mode uses).
+- Heights were 0% measured: the game runs on OpenGL here (zink), where Unity's fog for an orthographic camera counts in clip depth -1..1, not metres (from Unity's shader code as known, not tested here). Heights now tries both ways on the first land and logs which one worked ("fog counts in ...").
+- FieldFill.Strays knew ground only by names ending "_01-m1"; i18, i19, i20 and h17 end "_01-m" and were switched off as lone moving pieces (54 of 58 switched on). Now "_01-m" anywhere counts.
+
 ## Next steps (agreed direction with cloudhaacker, 2026-12-30; nothing below is built yet)
 
 Order he gave: finish the 0.18.1 test, then the land round Farebury, then times of day. The painted art styles come later. He hopes a first public test release is close. The split between "before" and "after" the release is Claude's suggestion, not decided.
 
-1. 0.18.1 test on Windows: the hero's-map animation from several facings, smoothness while walking with all land loaded, the two raised areas.
+1. 0.18.2 test on Windows: the over-the-head animation, the way out, and the two raised areas. (Walking with all land loaded: okay.)
 2. Land round Farebury in the town fly-up, so it looks like continuous land.
    - Have: the town's place on the field (TownOnField places: scale 1.0586, turn 37.27, -1590.14, -1308.86, height 30.3), the field picture on disk (fieldpic tiles), TownOnField's outline of the walls and its switching off of town pieces outside them.
    - Plan: in the town flight, lay the FieldFill tiles near the town through the inverse of that placement, under the town, with the town's own spot cut out by the outline and a soft edge. Fade in with height like the town sheet. MatchLight against the town's own ground, FogLift as on the field.

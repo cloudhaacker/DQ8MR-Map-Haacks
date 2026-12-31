@@ -318,7 +318,7 @@ namespace DualScreenBridge
                 Bounds b = r.bounds;
                 if (b.size.x > 600f || b.size.z > 600f) continue;            // sky
                 pieces.Add(r);
-                if ((r.name.EndsWith("_01-m1") || r.name.EndsWith("_ji")) && b.size.x > 50f && b.size.z > 50f) ground.Add(b);
+                if ((r.name.Contains("_01-m") || r.name.EndsWith("_ji")) && b.size.x > 50f && b.size.z > 50f) ground.Add(b);
             }
             bool log = strayLogs < 3;
             if (log) strayLogs++;
