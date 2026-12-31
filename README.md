@@ -31,8 +31,8 @@ To remove it, delete `Mods/MapHaacks.dll`. Its saved pictures and settings live 
 
 ## Good to know
 
-- **The first time you open the map in a town** there's a short pause (about half a second) while the town is photographed. After that the photo is saved and loads instantly.
-- **Save painted maps** (off by default) keeps each place's map picture on disk so the fly-away is smooth from the very first press, even after a restart. It can use up to a few hundred MB over a whole playthrough; **Clear saved maps** deletes them.
+- **Each area is mapped the first time you open the map there.** In a town or a cave your hero takes out his map and it draws itself (about 3 seconds). On the first continent's field he maps the whole land from your own game (about 20 seconds). It happens once per area; the map button or Esc skips it.
+- **Save painted maps** (on by default) keeps each place's map picture on disk so the fly-away is smooth from the very first press, even after a restart. It can use up to a few hundred MB over a whole playthrough; **Clear saved maps** deletes them.
 - **Town photos** can be switched off on the options page; the field map is then the game's own.
 - Masterpiece Reborn's options (minimap, chest markers, its full-width map) still decide what the game itself shows; Map Haacks works alongside them.
 
