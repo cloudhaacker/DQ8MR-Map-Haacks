@@ -8,8 +8,8 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-31): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("0.19.0 result; 0.20.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.20.0 (land round Farebury always on, live map, options split up; built, untested in game; 0.19.0 tested: town land and hand view work), MapCamera 0.7.3 (F5 can move; tested).
-- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: his test of 0.20.0, then times of day; the order is in "Next steps" at the end.
+- Versions: Map Haacks 0.21.0 (mapping an area the first time, chests follow the zoom; built, untested in game) on top of 0.20.0 (land round Farebury always on, live map, options split up; he was testing it on 2026-12-31, no result yet); 0.19.0 tested, MapCamera 0.7.3 (F5 can move; tested).
+- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: his tests of 0.20.0 and 0.21.0, then markers on the live map or times of day (ask); the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
 - He isn't a coder: he tests in game and sends the log. Test zips use the ModHaacks layout (`ModHaacks/Map Haacks/MapHaacks.dll`, `ModHaacks/Map Haacks Camera/MapCamera.dll`), or Mod Haacks' loader puts its old copy back. Check the version line in the log first.
@@ -1466,11 +1466,23 @@ Next, in Map Haacks (not MapCamera, players don't have that):
 - Live map (pref MapShows, MapKey state Hover): the flight goes up and stays; the game's map is not opened, the world goes on, keys are held off (KeyHold) and no fights start. No icons, chests or place names there yet: that is the next step for it. Towns without land use the painted map as the ground.
 - Options: Pages in OptionsScreen; row numbers are unchanged, new rows go into Pages.
 
-### Mapping a place the first time (cloudhaacker's idea, 2026-12-31; not built, waiting for his go)
+## Map Haacks 0.21.0: mapping an area the first time, chest sizes; ideas for markers (2026-12-31, built, untested in game)
 
-- His idea: no menu for the field picture. When a place has no map made yet, the map key plays the hero's-map scene and the map is made behind it, the same way everywhere, so it feels deliberate. Players are told (options page or download page) that each area must be "mapped" once.
-- Claude's suggestions to him: start it on the map key, never on arrival; the full scene (about 20 s) for the field, a short one (2 to 3 s) for towns and caves, where the work takes well under a second; let the map key or Esc skip it; keep the options row for "make it again"; SaveMapPictures on by default, or places would need mapping again after every restart.
-- To settle in code: caves have several floors, each its own map (once per cave, or per floor?); a town's painted map can only be copied while the game's map is open behind the scene; the land round a town needs the field picture first; other continents have no marks yet, so there the painted map must simply open; a scene or fight interrupting it; the Thor's speed.
+- cloudhaacker's idea and choices: no menu step; the map key maps an area the first time. Short scene for towns and caves, a cave once for all its floors.
+- MapKey state Mapping: HeroLook's way in, drawn through the flight's own camera (HeroLook.Show(..., use, start)) while the game opens its map behind our picture; the page shows the painted map as soon as Track has copied it (or, with the live map, the town's photo from above) in 8x6 pieces; then Rising starts from that camera (riseFrom). About 3.6 s, 7 s at most. Areas are kept in UserData/DualScreenBridge/mapped.txt; places in flyaway.txt count as mapped, so he only sees it in new places or after "Clear saved maps". Log: "... isn't mapped yet".
+- Field: Begin asks FieldPhoto.ShouldMap (no picture, first continent, view distance high enough), then FieldPhoto.Request. Stopping it with Esc or the map key means it doesn't start by itself again until the game restarts. Afterwards the player presses the map key himself.
+- SaveMapPictures is on by default now (an existing setting stays).
+- Chests, full map: size in map units (town icons' own size, read live from _townIcons, 19 until then; 2.4 times that on the field), so they follow the zoom, 1.6% to 16% of the screen height.
+- Chests, minimap: by MR's marker size again (zooms), 4.5% to 14% of the minimap window. 0.14.2 had made it a fixed size at his wish because it grew too much; he asked on 2026-12-31 for sizes that follow the zoom everywhere.
+
+### Markers on the live and HD maps (cloudhaacker, 2026-12-31; not built, all judged doable)
+
+- His wishes: chests and the other markers on the live map; on HD and live maps shop icons and chests slightly 3D, like floating emblems with some thickness and a soft shadow, always facing the camera (turning in place), standing by their doorways. On the painted map the flat icons are fine.
+- What the game gives: guidmap.GetTownMarkNum / GetTownMarkInfo(i) has each shop's kind (id) and place on the painting (xy; SetTownIconPos turns it into map units: ((x + w/2) * 1.25, -(y + h/2) * 1.13 + 38), w and h from TOWN_NAVI_MARKINFO.tex[2], [3]). MapGeo.Ground turns a spot of the painting into a spot on the ground through the painting's own camera. TownOnField.EventPoints has every door (Door = true, target such as m01i06) with its real 3D place. So: nearest door to each mark = the doorway to stand at; check the pairs in the log on Farebury (7 marks) first.
+- Chests have their real 3D place (MapChests' list; Where / m_pos, * -0.05, 0.05, 0.05).
+- Emblem: our own art, not the game's sprites (their atlas is small and is game art; HD icons as our own drawings). A quad would do for facing the camera; for thickness a few copies behind each other or a small bevelled mesh, plus a soft dark blob on the ground for the shadow. Size by distance to the camera with a smallest and largest size; drawn through the flight's camera.
+- Suggested order: chests on the live map (flat, facing the camera), then shop icons at doors, then the emblem look for both.
+- Spoilers: unvisited places stay hidden as on the painted map.
 
 ## Next steps (agreed direction with cloudhaacker, 2026-12-30; 1 is done, 2 works since 0.19.0, always on since 0.20.0; 4's Painted/Live choice is started)
 

@@ -317,6 +317,35 @@ namespace DualScreenBridge
             }
         }
 
+        // How big the game draws a town's place icons (map units), read from a town's map when one is up.
+        private const float FieldShare = 2.4f;              // the field's map has 2.4 times the units across at its normal zoom
+        private static float iconUnits = 19f, nextIcons;
+        private static bool iconsRead;
+        private static float IconUnits(object mr, bool world)
+        {
+            if (iconsRead || world || Time.unscaledTime < nextIcons) return iconUnits;
+            nextIcons = Time.unscaledTime + 1f;
+            try
+            {
+                Transform icons = MrMap.Field(mr, "_townIcons") as Transform;
+                Type widget = GameApi.Find("UIWidget");
+                if (icons == null || widget == null) return iconUnits;
+                foreach (Component c in icons.GetComponentsInChildren(widget, false))
+                {
+                    if (!c.name.EndsWith("(Clone)") || !HeadlessMap.IsPlaceSprite(GameApi.GetField(c, null, "mSpriteName") as string)) continue;
+                    // An NGUI 2 widget's scale is its size; in the units of the icon layer, which are the map's.
+                    Vector3 across = icons.InverseTransformVector(c.transform.TransformVector(Vector3.right)), up = icons.InverseTransformVector(c.transform.TransformVector(Vector3.up));
+                    float s = Mathf.Max(across.magnitude, up.magnitude);
+                    if (s < 6f || s > 80f) { MelonLogger.Msg("map chests: town icon size " + s.ToString("0.0") + " looks wrong, not used"); iconsRead = true; return iconUnits; }
+                    iconUnits = s; iconsRead = true;
+                    MelonLogger.Msg("map chests: drawn as big as the town's icons, " + s.ToString("0.0") + " map units");
+                    break;
+                }
+            }
+            catch (Exception e) { iconsRead = true; MelonLogger.Msg("map chests: town icon size: " + (e.InnerException ?? e).Message); }
+            return iconUnits;
+        }
+
         // From our overlay's OnGUI, before the fly-away's own picture (which covers the chests while it is up).
         public static void Draw()
         {
@@ -331,7 +360,10 @@ namespace DualScreenBridge
             MapView v; float upm;
             if (!MrMap.Read(mr, world, heroMu, out v, out upm) || v.HalfW <= 0f || v.HalfH <= 0f) return;
             float W = Screen.width, H = Screen.height, picH = H * v.G;
-            float size = Mathf.Round(H * 0.05f);
+            // 0.21.0 (cloudhaacker): as big as the town's own shop icons, and growing and shrinking with the map as they do. In map units,
+            // so the zoom does the rest; kept big enough to make out on a far view and from filling the screen close up.
+            float units = IconUnits(mr, world) * (world ? FieldShare : 1f);
+            float size = Mathf.Round(Mathf.Clamp(units * W / (2f * v.HalfW), H * 0.016f, H * 0.16f));
             Color was = GUI.color;
             GUI.color = Color.white;
             GUI.BeginGroup(new Rect(0f, 0f, W, picH));   // never over MR's hint bar

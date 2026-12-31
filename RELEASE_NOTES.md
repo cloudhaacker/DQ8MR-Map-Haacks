@@ -2,6 +2,13 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.21.0 (test build)
+
+- New: each area is mapped the first time you open the map there. In a town or a cave the hero takes out his map, it draws itself, and the camera flies up from it, about 3 seconds, once per town and once per cave. On the field (first continent) he makes the field picture, about 20 seconds, once; it no longer has to be started from the options. The map button or Esc skips it.
+- Chests on the full map grow and shrink with the zoom, as big as the town's shop icons. Minimap chests follow the minimap's zoom too, within limits.
+- Painted maps are now kept on disk by default (new installations; your own setting stays).
+- Farebury's place on the field map is cloudhaacker's final one.
+
 ## 0.20.0 (test build)
 
 - New: "Map shows: Painted map / Live land" on the options page. With Live land the camera stays up over the real land instead of opening the painted map: move with the left stick or WASD, zoom with the triggers or the wheel, the map button closes it. On the field and in towns; no icons yet, and caves still open the painted map.

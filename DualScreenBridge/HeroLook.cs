@@ -122,25 +122,33 @@ namespace DualScreenBridge
         private static float Ease(float t) { t = Mathf.Clamp01(t); return t * t * (3f - 2f * t); }
 
         // k: seconds into the way in (counted back on the way out). map: the picture on the sheet. at: where the map lies on the screen.
-        internal static void Show(float k, Texture map, Rect at)
+        internal static void Show(float k, Texture map, Rect at) { Show(k, map, at, null, new CamPose()); }
+
+        // use: the flight's own camera (drawn by hand, so it also shows while the game's map opens behind it), starting out from start.
+        internal static void Show(float k, Texture map, Rect at, Camera use, CamPose start)
         {
             Camera main = null;
-            foreach (Camera c in Camera.allCameras) if (c.name == "a main") main = c;
+            if (use == null) foreach (Camera c in Camera.allCameras) if (c.name == "a main") main = c;
             Transform hero = GameApi.HeroTransform();
-            if (!ready || main == null || hero == null) { Drop(); return; }
-            if (cam == null)
+            if (!ready || main == null && use == null || hero == null) { Drop(); return; }
+            Vector3 startPos = use != null ? start.Pos : main.transform.position;
+            Quaternion startRot = use != null ? start.Rot : main.transform.rotation;
+            float startLens = use != null ? 2f * Mathf.Atan(1f / Mathf.Max(0.1f, start.M11)) * Mathf.Rad2Deg : main.fieldOfView, startFar = use != null ? 3000f : main.farClipPlane;
+            if (use != null) { use.ResetProjectionMatrix(); use.aspect = Screen.width / (float)Screen.height; }
+            else if (cam == null)
             {
                 cam = new GameObject("MapHaacksScene").AddComponent<Camera>();
                 cam.CopyFrom(main);
                 cam.depth = main.depth + 0.1f;
             }
+            Camera eye = use != null ? use : cam;
             // Never black: where the game draws no sky (it only draws what its own camera sees) the haze's colour shows.
-            cam.clearFlags = CameraClearFlags.SolidColor;
+            eye.clearFlags = CameraClearFlags.SolidColor;
             Color haze = RenderSettings.fogColor; haze.a = 1f;
-            cam.backgroundColor = haze;
+            eye.backgroundColor = haze;
 
             bool mapOut = k > Near * 0.45f;                 // he reaches for it as the camera comes up behind him
-            if (mapOut != pose) Pose(mapOut);
+            if (use == null && mapOut != pose) Pose(mapOut);     // the game sets its own while its map is open
             float near = Ease(k / Near), over = Ease((k - OverFrom) / Over), zoom = Ease((k - ZoomFrom) / Zoom), rise = Ease((k - Near * 0.6f) / (Near * 0.4f + Over * 0.6f));
             Vector3 feet = hero.position, head = feet + Vector3.up * Body * 0.92f;
 
@@ -154,7 +162,7 @@ namespace DualScreenBridge
             Vector3 last = sheet - dir * away - down * new Vector3((at.center.x - sw / 2f) / sh * tall, (sh / 2f - at.center.y) / sh * tall, 0f);
 
             // Up behind his head. From in front of him the way swings round his side.
-            Vector3 behind = head - face * 1.35f + Vector3.up * 0.4f, from = main.transform.position, off = from - head, side = Vector3.Cross(Vector3.up, face);
+            Vector3 behind = head - face * 1.35f + Vector3.up * 0.4f, from = startPos, off = from - head, side = Vector3.Cross(Vector3.up, face);
             float ahead = Mathf.Clamp01(Vector3.Dot(off.normalized, face) + 0.35f);
             Vector3 bend = behind - face * ahead + side * (Vector3.Dot(off, side) >= 0f ? 1f : -1f) * ahead * Mathf.Max(3f, off.magnitude);
             Vector3 p = (1f - near) * (1f - near) * from + 2f * near * (1f - near) * bend + near * near * behind;
@@ -162,13 +170,13 @@ namespace DualScreenBridge
             Vector3 above = feet + Vector3.up * Body * 1.55f + face * 0.25f;
             p = Vector3.Lerp(Vector3.Lerp(p, above, over), last, zoom);
             Quaternion atHead = Quaternion.LookRotation(head + face * 0.5f - p, Vector3.up), atMap = Quaternion.LookRotation(sheet - p, Vector3.up);
-            Quaternion turn = Quaternion.Slerp(main.transform.rotation, atHead, Ease(k / Near / 0.65f));
-            cam.transform.position = p;
-            cam.transform.rotation = Quaternion.Slerp(Quaternion.Slerp(turn, atMap, over), down, zoom);
-            cam.fieldOfView = Mathf.Lerp(main.fieldOfView, Lens, over);
+            Quaternion turn = Quaternion.Slerp(startRot, atHead, Ease(k / Near / 0.65f));
+            eye.transform.position = p;
+            eye.transform.rotation = Quaternion.Slerp(Quaternion.Slerp(turn, atMap, over), down, zoom);
+            eye.fieldOfView = Mathf.Lerp(startLens, Lens, over);
             // As far out as his head allows: too close a near plane leaves too little depth to tell his boots from the ground (0.18.3).
-            cam.nearClipPlane = Mathf.Clamp(((p - head).magnitude - 0.3f) * 0.4f, 0.05f, 0.5f);
-            cam.farClipPlane = Mathf.Min(main.farClipPlane, 3000f);
+            eye.nearClipPlane = Mathf.Clamp(((p - head).magnitude - 0.3f) * 0.4f, 0.05f, 0.5f);
+            eye.farClipPlane = Mathf.Min(startFar, 3000f);
 
             // The sheet: comes up into his hands, and ends exactly where the screen's map takes over.
             if (rise <= 0f) { if (held != null) held.SetActive(false); return; }

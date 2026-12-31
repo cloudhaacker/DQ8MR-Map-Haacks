@@ -63,6 +63,7 @@ namespace DualScreenBridge
         private static Camera cam;
         private static int camLayer = -1, camLogs;
         private static Component panel;
+        private static int sizeLogs;
         private static bool wantPanel;   // 0.14.1: a clip panel was found once, so never draw unclipped
         private static bool camBad;
         private static int lastBadLayer = -999;
@@ -188,16 +189,16 @@ namespace DualScreenBridge
                 if (p.At == null || p.Marker == null || !p.Marker.activeInHierarchy) continue;
                 Vector3 c = cam.WorldToScreenPoint(p.At.position);
                 Transform parent = p.At.parent != null ? p.At.parent : p.At;
-                // 0.14.2 (cloudhaacker): one fixed size on screen, like the town icons, instead of growing and shrinking with
-                // Masterpiece Reborn's minimap zoom. Sized from the minimap window, so a bigger minimap gets bigger chests.
-                float px = Mathf.Round(clip.height * 0.035f * Size());
+                // 0.21.0 (cloudhaacker): the size follows the minimap's zoom again, as its other icons do. 0.14.2 had fixed it because it
+                // could grow without end, so it now has a smallest and a largest size, measured from the minimap window.
+                Vector3 e = cam.WorldToScreenPoint(p.At.position + parent.TransformVector(new Vector3(p.Side, 0f, 0f)));
+                float marker = new Vector2(e.x - c.x, e.y - c.y).magnitude, px = Mathf.Round(Mathf.Clamp(marker, clip.height * 0.045f, clip.height * 0.14f));
                 if (px < 1f) continue;
                 int mapNo = GameApi.MapNo();
-                if (sizeLogMap != mapNo && MapKey.Debug)
+                if (sizeLogMap != mapNo)
                 {
                     sizeLogMap = mapNo;
-                    Vector3 e = cam.WorldToScreenPoint(p.At.position + parent.TransformVector(new Vector3(p.Side, 0f, 0f)));
-                    MelonLogger.Msg(string.Format("minimap chests: {0:0} px on screen (minimap window {1:0} px tall); the marker-based size would be {2:0} px at this zoom", px, clip.height, Mathf.Abs(e.x - c.x)));
+                    if (sizeLogs++ < 8) MelonLogger.Msg(string.Format("minimap chests: {0:0} px on screen (minimap window {1:0} px tall; by the marker {2:0} px at this zoom)", px, clip.height, marker));
                 }
                 GUI.DrawTexture(new Rect(c.x - px * 0.5f - clip.xMin, (Screen.height - c.y) - px * 0.5f - (Screen.height - clip.yMax), px, px), p.Tex, ScaleMode.ScaleToFit, true);
                 drawn.Add(new Rect(c.x - px * 0.5f, (Screen.height - c.y) - px * 0.5f, px, px));

@@ -129,6 +129,9 @@ namespace DualScreenBridge
             catch (Exception e) { Log("capture: " + (e.InnerException ?? e).Message); }
         }
 
+        // The town's photo from above, once it has been taken.
+        internal static Texture PhotoOf(int map) { Pic p; return pics.TryGetValue(map, out p) && p != null ? p.Tex : null; }
+
         private static bool OutdoorTown()
         {
             Type gm = GameApi.Find("guidmap");

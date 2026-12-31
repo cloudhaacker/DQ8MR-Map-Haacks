@@ -35,9 +35,9 @@ namespace DualScreenBridge
         }
         internal static MelonPreferences_Entry<float> secondsPref, heightPref;
 
-        private enum State { Idle, Rising, Meeting, Blending, FadingIn, Open, Gathering, FadingOut, Falling, Hover }
+        private enum State { Idle, Rising, Meeting, Blending, FadingIn, Open, Gathering, FadingOut, Falling, Hover, Mapping }
         private static State state = State.Idle;
-        internal static bool IsRising { get { return state == State.Rising; } }
+        internal static bool IsRising { get { return state == State.Rising || state == State.Mapping; } }
         internal static bool KeyPressed { get { return Pressed(); } }
         internal static bool Busy { get { return state != State.Idle; } }
         internal static Camera FlyCamera { get { return flyCam != null && flyGo != null && flyGo.activeInHierarchy ? flyCam : null; } }
@@ -106,7 +106,7 @@ namespace DualScreenBridge
             realLandPref = cat.CreateEntry("RealLand", true, null, "Load the whole continent as real 3D land for the field fly-away (a piece at a time while you walk, only with Masterpiece Reborn's view distance on Far). Off: the flat field picture shows further away", false, false, null);
             townLandPref = cat.CreateEntry("LandRoundTowns", true, null, "The field picture your game made laid round the towns Map Haacks has placed, in their fly-up and while walking about in them. Needs the field picture", false, false, null);
             mapShowsPref = cat.CreateEntry("MapShows", 0, null, "What the map key opens on the field and in towns: 0 the painted map, 1 the live land seen from above (no icons yet; caves always open the painted map)", false, false, null);
-            savePicsPref = cat.CreateEntry("SaveMapPictures", false, null, "Keep each place's painted map on disk (about 1-2 MB per place, up to a few hundred MB for the whole game) so the fly-away is ready from the first press, even after a restart. Off by default", false, false, null);
+            savePicsPref = cat.CreateEntry("SaveMapPictures", true, null, "Keep each place's painted map on disk (about 1-2 MB per place, up to a few hundred MB for the whole game) so the fly-away is ready from the first press, even after a restart", false, false, null);
             viewZoomPref = cat.CreateEntry("ViewSwitchZoom", 1f, null, "1: switching between the town/dungeon map and the World view (A), and closing from the World view, zooms between them; 0: plain switch", false, false, null);
             townWorldPref = cat.CreateEntry("TownWorldScale", 48f, null, "How many times the World view's normal zoom a town's spot needs to look as big as the town map (48 fits Farebury)", false, false, null);
             miniChestStylePref = cat.CreateEntry("MinimapChestStyle", 1, null, "Chests on Masterpiece Reborn's minimap: 1 Map Haacks chest pictures, 0 the game's own markers (whether chests show at all is Masterpiece Reborn's minimap chest option)", false, false, null);
@@ -185,13 +185,19 @@ namespace DualScreenBridge
                     if (Pressed() && CanOpen()) Begin();
                     break;
 
+                case State.Mapping:
+                    Track(dt);
+                    if (!TickMapping(dt)) { riseFrom = cur; state = State.Rising; t = 0f; }
+                    break;
+
                 case State.Rising:
                     t = Mathf.Min(1f, t + dt / fly);
+                    if (holding && t > 0.3f) EndMapping();
                     // First visit to a place whose view cannot be worked out in advance: wait about half way up for the real view,
                     // so any correction happens early and gently, not near the top.
                     if (!live && !exact && !geo.Painted && !knownPlace && Time.unscaledTime - openStamp < 3f) t = Mathf.Min(t, 0.5f);
                     Track(dt);
-                    Show(CamPose.Fly(gamePose, live ? Hover(0f) : geo.Meet(shown), t));
+                    Show(CamPose.Fly(riseFrom, live ? Hover(0f) : geo.Meet(shown), t));
                     if (t >= 1f) { state = live ? State.Hover : State.Meeting; stamp = now; }
                     if (live && Gone()) { EndFlight(); state = State.Idle; }
                     break;
@@ -367,6 +373,14 @@ namespace DualScreenBridge
                 if (geo == null) MelonLogger.Msg("map key: no fly-away (" + why + ")");
             }
             live = geo != null && mapShowsPref.Value == 1 && geo.Kind != "dungeon";
+            if (geo != null && geo.World && (flyPref.Value || live) && FieldPhoto.ShouldMap())
+            {
+                MelonLogger.Msg("map key: this land isn't mapped yet: the hero maps it first");
+                geo = null; live = false;
+                FieldPhoto.Request();
+                FieldPhoto.Say("New land: mapping it for the first time. This happens once.", 5f);
+                return;
+            }
             if (geo == null || !flyPref.Value && !live || !MakeCamera()) { geo = null; live = false; OpenGameMap(); return; }
             Transform h = GameApi.HeroTransform();
             if (h != null) heroH = HeroHeight(h);
@@ -396,8 +410,106 @@ namespace DualScreenBridge
                 FieldKeep.BlockFights();
                 FieldKeep.NoFights = true;
             }
+            riseFrom = gamePose;
             Show(gamePose);
+            string area = geo.Kind == "dungeon" ? "dungeon" + GameApi.MapNo() : geo.Key;      // a cave once, whatever the floor
+            if (!geo.World && !PlaceMemory.Mapped(area)) BeginMapping(area);
             if (!live) OpenGameMap();   // the game builds its map while we fly
+        }
+
+        // ---- the first time in a town or cave (0.21.0, cloudhaacker's idea): the hero takes out his map, it draws itself, and the
+        // flight goes up from there. The game opens its map behind our picture meanwhile, as in every flight, and that is where the
+        // drawing comes from. The map key or Esc goes straight up. ----
+        private const float MapPace = 1.45f, DrawTime = 1f, MapMost = 7f;
+        private static CamPose riseFrom;
+        private static bool holding;
+        private static float mapK, mapBegan, drawFrom;
+        private static RenderTexture page;
+        private static Material pageInk;
+
+        private static void BeginMapping(string area)
+        {
+            PlaceMemory.SetMapped(area);
+            try
+            {
+                HeroLook.Begin();
+                mapK = 0f; mapBegan = Time.unscaledTime; drawFrom = -1f; holding = true;
+                state = State.Mapping;
+                MelonLogger.Msg("map key: " + area + " isn't mapped yet: the hero maps it first");
+            }
+            catch (Exception e) { EndMapping(); MelonLogger.Msg("map key: no mapping scene: " + (e.InnerException ?? e).Message); }
+        }
+
+        // False when it is time to fly.
+        private static bool TickMapping(float dt)
+        {
+            float now = Time.unscaledTime;
+            if (now - mapBegan > MapMost || now - mapBegan > 0.3f && (Pressed() || Input.GetKeyDown(KeyCode.Escape))) return false;
+            try
+            {
+                mapK = Mathf.Min(HeroLook.There, mapK + dt * MapPace);
+                PlaceMemory.Picture pic = PlaceMemory.GetPicture(geo.PictureKey);
+                Texture draw = pic != null && !live ? pic.Tex : TownOnField.PhotoOf(GameApi.MapNo());
+                if (draw != null && drawFrom < 0f && mapK >= HeroLook.There * 0.8f) drawFrom = now;
+                DrawPage(draw, drawFrom < 0f ? 0f : (now - drawFrom) / DrawTime);
+                float h = Screen.height * HandPose.V[6], w = h * 4f / 3f;
+                HeroLook.HoldStill();
+                HeroLook.Show(mapK, page, new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h), flyCam, gamePose);
+                RenderOurs(backdropGo != null && backdropGo.activeSelf);
+                cur = CamPose.Of(flyCam);
+                return mapK < HeroLook.There || drawFrom < 0f || now - drawFrom < DrawTime + 0.35f;
+            }
+            catch (Exception e) { MelonLogger.Msg("map key: mapping scene: " + (e.InnerException ?? e).Message); return false; }
+        }
+
+        // Bare paper on which the place appears piece by piece.
+        private static void DrawPage(Texture draw, float done)
+        {
+            if (page == null || !page.IsCreated())
+            {
+                if (page != null) UnityEngine.Object.Destroy(page);
+                page = new RenderTexture(1440, 1080, 0, RenderTextureFormat.ARGB32) { hideFlags = HideFlags.HideAndDontSave };
+                page.Create();
+            }
+            if (pageInk == null) pageInk = new Material(Shader.Find("Sprites/Default")) { hideFlags = HideFlags.HideAndDontSave };
+            RenderTexture was = RenderTexture.active;
+            RenderTexture.active = page;
+            GL.PushMatrix();
+            try
+            {
+                GL.Clear(false, true, new Color(0.87f, 0.77f, 0.56f, 1f));
+                if (draw == null || done <= 0f) return;
+                GL.LoadPixelMatrix(0, 4, 0, 3);
+                // A 4:3 piece out of the picture's middle; a tall photo fits by its height.
+                float shape = draw.width / (float)draw.height * 3f / 4f, uw = shape > 1f ? 1f / shape : 1f, pw = shape > 1f ? 1f : shape;
+                const int Across = 8, Down = 6;
+                pageInk.mainTexture = draw;
+                pageInk.SetPass(0);
+                GL.Begin(GL.QUADS);
+                for (int j = 0; j < Down; j++)
+                    for (int i = 0; i < Across; i++)
+                    {
+                        float turn = (i + Down - 1 - j) / (float)(Across + Down - 2) * 0.7f + (i * 7 + j * 5) % 6 * 0.02f, a = Mathf.Clamp01((done - turn) / 0.2f);
+                        if (a <= 0f) continue;
+                        float x0 = i / (float)Across, x1 = (i + 1f) / Across, y0 = j / (float)Down, y1 = (j + 1f) / Down;
+                        GL.Color(new Color(1f, 1f, 1f, a));
+                        GL.TexCoord2(0.5f + (x0 - 0.5f) * uw, y0); GL.Vertex3(2f + (x0 - 0.5f) * 4f * pw, y0 * 3f, 0f);
+                        GL.TexCoord2(0.5f + (x0 - 0.5f) * uw, y1); GL.Vertex3(2f + (x0 - 0.5f) * 4f * pw, y1 * 3f, 0f);
+                        GL.TexCoord2(0.5f + (x1 - 0.5f) * uw, y1); GL.Vertex3(2f + (x1 - 0.5f) * 4f * pw, y1 * 3f, 0f);
+                        GL.TexCoord2(0.5f + (x1 - 0.5f) * uw, y0); GL.Vertex3(2f + (x1 - 0.5f) * 4f * pw, y0 * 3f, 0f);
+                    }
+                GL.End();
+            }
+            finally { GL.PopMatrix(); RenderTexture.active = was; }
+        }
+
+        // He puts the map away; also from every other way out.
+        private static void EndMapping()
+        {
+            if (!holding) return;
+            holding = false;
+            try { HeroLook.Done(); } catch (Exception) { }
+            if (page != null) { page.Release(); UnityEngine.Object.Destroy(page); page = null; }
         }
 
         // ---- the live map (0.20.0): the flight stays up, looking down the way the painted map does; move and zoom from there ----
@@ -408,7 +520,7 @@ namespace DualScreenBridge
         private static int hoverMap;
 
         // Something went wrong: the game gets its keys and its view back.
-        internal static void Abort() { if (!live) return; EndFlight(); state = State.Idle; }
+        internal static void Abort() { if (!live && state != State.Mapping) return; EndFlight(); state = State.Idle; }
 
         // A story scene, a fight or another place took over.
         private static bool Gone() { return GameApi.HeroTransform() == null || GameApi.MapNo() != hoverMap || GameApi.InBattle(); }
@@ -1173,6 +1285,7 @@ namespace DualScreenBridge
             fallFrom = cur;
             closing = afterClose;
             t = 1f;
+            EndMapping();
             stamp = Time.unscaledTime;
             alpha = 1f;
             state = State.Falling;
@@ -1180,6 +1293,7 @@ namespace DualScreenBridge
 
         private static void EndFlight()
         {
+            EndMapping();
             if (live) { live = false; KeyHold.Set(false); }
             ShowArrow();
             if (backdropGo != null) backdropGo.SetActive(false);   // kept for the closing flight; replaced at the next opening
@@ -1212,7 +1326,7 @@ namespace DualScreenBridge
             switch (state)
             {
                 case State.Rising: case State.Falling: return Ease(t);
-                case State.Idle: case State.Open: return 0f;
+                case State.Idle: case State.Open: case State.Mapping: return 0f;
                 default: return 1f;
             }
         }
@@ -1220,7 +1334,7 @@ namespace DualScreenBridge
         // Chests show on the map itself only: never while the camera flies up to it or back down (the preview).
         internal static bool ChestsAllowed()
         {
-            return state != State.Rising && state != State.Meeting && state != State.Falling && state != State.Hover;
+            return state != State.Rising && state != State.Meeting && state != State.Falling && state != State.Hover && state != State.Mapping;
         }
 
         public static void DrawOverlay()
@@ -1244,10 +1358,10 @@ namespace DualScreenBridge
                 GUI.color = new Color(Parchment.r, Parchment.g, Parchment.b, Mathf.Clamp01(alpha) * veil);
                 GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture, ScaleMode.StretchToFill, true);
             }
-            if (state == State.Hover)
+            if (state == State.Hover || state == State.Mapping)
             {
                 var style = new GUIStyle(GUI.skin.label) { fontSize = Mathf.Max(11, Screen.height / 55), alignment = TextAnchor.LowerCenter };
-                string say = "Left stick / WASD: move     Triggers / wheel: zoom     C: back to the hero     " + keyPref.Value + " / " + buttonPref.Value + ": close";
+                string say = state == State.Mapping ? "New area: mapping it for the first time. This happens once in each area.     " + keyPref.Value + " / " + buttonPref.Value + ": skip" : "Left stick / WASD: move     Triggers / wheel: zoom     C: back to the hero     " + keyPref.Value + " / " + buttonPref.Value + ": close";
                 var line = new Rect(0f, 0f, Screen.width, Screen.height * 0.985f);
                 GUI.color = Color.white;
                 style.normal.textColor = new Color(0f, 0f, 0f, 0.8f);

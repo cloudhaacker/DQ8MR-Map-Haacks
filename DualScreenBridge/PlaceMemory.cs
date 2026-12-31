@@ -76,6 +76,31 @@ namespace DualScreenBridge
             catch (Exception e) { MelonLogger.Msg("map key: could not write flyaway.txt: " + e.Message); }
         }
 
+        // 0.21.0: areas the hero has mapped (towns and caves; the field has its picture). Places known from before count too.
+        private static HashSet<string> mapped;
+        private static string MappedPath() { return Path.Combine(Path.GetDirectoryName(FilePath()), "mapped.txt"); }
+
+        public static bool Mapped(string area)
+        {
+            Load();
+            if (mapped == null)
+            {
+                mapped = new HashSet<string>();
+                try { if (File.Exists(MappedPath())) foreach (string l in File.ReadAllLines(MappedPath())) if (l.Trim().Length > 0) mapped.Add(l.Trim()); }
+                catch (Exception e) { MelonLogger.Msg("map key: could not read mapped.txt: " + e.Message); }
+            }
+            if (mapped.Contains(area)) return true;
+            foreach (string key in memos.Keys) if (key == area || key.StartsWith(area + "_")) return true;
+            return false;
+        }
+
+        public static void SetMapped(string area)
+        {
+            if (mapped == null || !mapped.Add(area)) return;
+            try { File.WriteAllLines(MappedPath(), new List<string>(mapped).ToArray()); }
+            catch (Exception e) { MelonLogger.Msg("map key: could not write mapped.txt: " + e.Message); }
+        }
+
         public static Picture GetPicture(string key)
         {
             Picture p;
@@ -259,6 +284,8 @@ namespace DualScreenBridge
         // Deletes everything saved (pictures and remembered views).
         public static void ClearSaved()
         {
+            mapped = null;
+            try { if (File.Exists(MappedPath())) File.Delete(MappedPath()); } catch (Exception) { }
             try
             {
                 string dir = Path.Combine(Path.GetDirectoryName(FilePath()), "flyaway");

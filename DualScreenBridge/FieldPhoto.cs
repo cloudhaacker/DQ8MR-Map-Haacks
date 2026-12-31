@@ -70,6 +70,16 @@ namespace DualScreenBridge
             }
         }
 
+        // 0.21.0 (cloudhaacker): the first map press on the field makes the picture, nobody has to look for it in the options.
+        private static bool declined;                       // stopped by the player: not again by itself until the next start
+        internal static bool ShouldMap()
+        {
+            if (declined || Made || step != Step.Off || GameApi.MapNo() != MapGeo.FieldMap) return false;
+            string why = Plan();
+            if (why != null) { Log("not made by itself here: " + why); declined = true; }
+            return why == null;
+        }
+
         internal static void Request() { if (step == Step.Off) { step = Step.Waiting; tries = 0; Log("asked for"); } }
 
         internal static void Cancel()
@@ -95,7 +105,11 @@ namespace DualScreenBridge
                     if (GameApi.MapNo() != MapGeo.FieldMap || GameApi.InBattle()) { FieldScene.End(); step = Step.Waiting; }
                     else if (FieldScene.Covered) Begin();
                 }
-                else if (step == Step.Photos) Photos();
+                else if (step == Step.Photos)
+                {
+                    if (Input.GetKeyDown(KeyCode.Escape) || MapKey.KeyPressed) { declined = true; Finish("stopped by the player"); }
+                    else Photos();
+                }
                 else if (FieldScene.On) Watch();
                 else if (painted != null) Show();
                 else if (paint != null) Say("Map Haacks: painting the field picture, " + paint.Percent + "%  (you can play on)", 1f);
@@ -269,7 +283,8 @@ namespace DualScreenBridge
 
         // ---- photos ----
 
-        private static void Start()
+        // The land of this continent and its squares, or why there can be no picture of it.
+        private static string Plan()
         {
             string why = FieldBlocks.Prepare();
             if (why == null && FieldBlocks.Slots() <= 26) why = "Masterpiece Reborn's view distance is at its lowest; set it to Far, then try again";
@@ -288,6 +303,12 @@ namespace DualScreenBridge
                 // The marks are for the first continent only.
                 if (cols * rows > 160 || minX != 15 || minZ != 1) why = "this continent has no marks yet (" + cols + "x" + rows + " squares from " + minX + "," + minZ + ")";
             }
+            return why;
+        }
+
+        private static void Start()
+        {
+            string why = Plan();
             if (why != null) { Log("can't start: " + why); step = Step.Off; Say("Map Haacks: no field picture: " + why, 10f); return; }
             for (int z = 0; z < rows; z++)
                 for (int i = 0; i < cols; i++) squares.Add((minZ + z + 1) * 100 + minX + ((z & 1) == 0 ? i : cols - 1 - i));
@@ -657,7 +678,7 @@ namespace DualScreenBridge
             };
             map = null; mapNext = 0; seaPic = null; tall = null;
             turned = false; watchFrom = Time.unscaledTime;
-            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.20.0";
+            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.21.0";
             paint = p; painted = null;
             step = Step.Painting;
             new Thread(delegate ()
