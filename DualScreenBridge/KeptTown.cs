@@ -44,6 +44,44 @@ namespace DualScreenBridge
                 foreach (var kv in gateFit) if (kv.Value.Map == map) return Been(kv.Key);
                 return false;
             }
+            // ---- for the chests on the live map (LiveChests) ----
+            // Under which name the chests of this map are written down: a continent's, or a town's whose place on it is known.
+            internal static string PlaceName(int map, bool town, bool field)
+            {
+                if (field) return GameApi.MapNo() == MapGeo.FieldMap ? Continent() : null;
+                if (!town || !OutdoorTown()) return null;
+                string c = Code(map);
+                return string.IsNullOrEmpty(c) || c.Contains(" ") ? null : c;
+            }
+
+            // The continent he walks on, from the game itself: the kept land's name can be the last one's for a while.
+            private static string continent;
+            private static float continentAt;
+            private static string Continent()
+            {
+                if (continent != null && Time.unscaledTime < continentAt) return continent;
+                continentAt = Time.unscaledTime + 3f;
+                Transform area = World();
+                Component c = area != null ? area.GetComponent("UnityWorldArea") : null;
+                return continent = c != null ? Convert.ToString(c.GetType().GetProperty("mapName").GetValue(c, null)) : null;
+            }
+
+            // Where a place's own metres lie in the view that is open now. False: that place isn't in this view.
+            internal static bool PlaceOf(string place, out Matrix4x4 to)
+            {
+                to = Matrix4x4.identity;
+                int here = GameApi.MapNo();
+                bool field = here == MapGeo.FieldMap;
+                string code = field ? null : Code(here);
+                if (place == (field ? Continent() : code)) return true;
+                if (root == null || !(field ? onField : ShowsAll)) return false;
+                if (!field && place == worldName) { to = group[0].localToWorldMatrix; return true; }
+                KeptPlace t;
+                if (!towns.TryGetValue(place, out t) || !t.On) return false;
+                to = t.Root.transform.localToWorldMatrix;
+                return true;
+            }
+
             internal static bool LandOnField { get { return onField && landOn > 0; } }
 
             // ---- in the town ----

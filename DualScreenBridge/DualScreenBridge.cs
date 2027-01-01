@@ -5,7 +5,7 @@ using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "Map Haacks", "0.30.0", "cloudhaacker (ideas, design, testing) and Claude (code)")]
+[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "Map Haacks", "0.31.0", "cloudhaacker (ideas, design, testing) and Claude (code)")]
 
 namespace DualScreenBridge
 {
@@ -83,7 +83,7 @@ namespace DualScreenBridge
             TownOnField.Kept.Tick();
         }
 
-        public override void OnLateUpdate() { HeroLook.Arms(); }
+        public override void OnLateUpdate() { HeroLook.Arms(); LiveChests.Tick(); }
 
         public override void OnDeinitializeMelon()
         {

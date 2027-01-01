@@ -8,7 +8,7 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-31): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("Map Haacks 0.22.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.30.0 (other towns in a town's view, faster self-loading, hands in caves; built, untested in game) on top of 0.29.0 (tested 2027-01-01: m02 looks right in its own view and on the field, self-loading works), MapCamera 0.7.3.
+- Versions: Map Haacks 0.31.0 (chests on the live map; built, untested in game) on top of 0.30.0 (other towns in a town's view, faster self-loading, hands in caves; built, untested in game) on top of 0.29.0 (tested 2027-01-01: m02 looks right in its own view and on the field, self-loading works), MapCamera 0.7.3.
 - Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: he plays on to the next town (log + gates.txt from there); meanwhile the real outer walls in town, and all times of day in one go; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
@@ -1636,6 +1636,18 @@ His logs 27-01-01_11-11-34 and 11-22-04, tour map25-112107. Self-loading worked 
 - **Keeping it from run to run:** not possible as such; the models have to be in the graphics memory each run, and the game's own files are already the quickest source. What is kept is the list of files and the towns seen.
 - **Hands scene in caves:** the hero and the cave vanished because the game's map, opening behind it, ran GUIMap.FieldOff; `HoldFieldOff` held that back in every flight state but Mapping. Towns use the live map, which never opens the game's, so only caves showed it. Ctrl+F3 (MapCamera installed): the next map in a town or cave plays the scene again.
 - **Left over in m02, seen in the tour and matched offline:** (1) the gorge west of the village has a green lid, about 25 triangles of the town's `obj28`, material `m02g01____n1__s1`; (2) a few flat green triangles behind the fence by the church, same model, `f01g01_21____n1__s1`, no texture coordinates of their own. Both are parts of the one glued model, which Unity can't read or cut at run time (`m_IsReadable` false, no keep flags). Cutting them out means reading the model from the game's file ourselves. Not started.
+
+## Map Haacks 0.31.0: chests on the live map (2027-01-01, built, untested in game)
+
+- His wish: as close to the game's chests as possible. **Ours is our own chest all the same** (ChestModel.cs: wood, gold bands, round lock, drawn from a few shapes, nothing traced): the earlier flat marker made solid. Opened ones: lid up, grey, a little see-through. Drawn once in the background at the start (3.3 s here), 192 px.
+- LiveChests.cs: emblem always facing the camera over its spot, soft shadow on the ground. Drawn in the overlay over the flight's picture, so trees and roofs never hide one. Size follows the zoom with the power 0.65, 1.7% to 11% of the screen's height. They come up when the flight has arrived and go at once when it falls. The option "chests" (off / unopened / all) counts here too.
+- MapChests hands over every chest of the place he is in with its save flag and place in metres; `UserData/DualScreenBridge/chests_seen.txt` keeps them by place (`world01`, `m01`, ...). `Kept.PlaceOf` says where a place lies in the open view, so a town's view shows the land's chests and the field's those of visited towns standing there. Opened or not is read from the save twice a second.
+- Chests inside houses are on maps of their own and don't show outside.
+- Not done: hiding them with a button on the live map; the minimap and the painted map keep the flat marker.
+
+### Before the first public release (cloudhaacker, 2027-01-01)
+
+People ask under his test videos. He wants, before release: these markers and what else is lined up, then the choices of how the map opens (Standard / Hero's map / Fly-up) and of the map itself (painted / HD / live; see 0.18.1).
 
 ## Later idea: no visible loading between town and field (cloudhaacker, 2026-12-31; not started)
 

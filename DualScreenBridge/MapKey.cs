@@ -524,6 +524,7 @@ namespace DualScreenBridge
         // ---- the live map (0.20.0): the flight stays up, looking down the way the painted map does; move and zoom from there ----
         private static bool live;
         internal static bool Live { get { return live && state != State.Idle; } }
+        internal static bool Hovering { get { return live && state == State.Hover; } }
         private static Vector3 hoverPan;
         private static float hoverZoom = 1f, hoverWant = 1f, hoverTurn, hoverTurnWant, hoverTip, hoverTipWant;
         private static int hoverMap;
@@ -1494,6 +1495,8 @@ namespace DualScreenBridge
                 GUI.color = new Color(Parchment.r, Parchment.g, Parchment.b, Mathf.Clamp01(alpha) * veil);
                 GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture, ScaleMode.StretchToFill, true);
             }
+            GUI.color = Color.white;
+            LiveChests.Draw();
             if (state == State.Hover && tourAt < 0 || state == State.Mapping)
             {
                 var style = new GUIStyle(GUI.skin.label) { fontSize = Mathf.Max(11, Screen.height / 55), alignment = TextAnchor.LowerCenter };

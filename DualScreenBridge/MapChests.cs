@@ -236,6 +236,8 @@ namespace DualScreenBridge
             string floor = dqi == 1 && dngInfo != null && map != null ? dngInfo.GetValue(map) as string : null;
             step = "chests";
             var found = new List<Spot>();
+            var live = new List<LiveChests.Chest>();
+            string place = TownOnField.Kept.PlaceName(mapNo, dqi == 2, fieldish);
             int noTreasure = 0, noPlace = 0;
             foreach (object m in markers)
             {
@@ -247,13 +249,15 @@ namespace DualScreenBridge
                 if (f != null && floor != null && f != floor) continue;
                 int flag = Convert.ToInt32(GameApi.GetField(t, null, "save_flag"));
                 bool opened = flag >= 0 && scenario != null && (bool)GameApi.Invoke(scenario, null, "GetTreasureFlag", flag);
-                if (opened && mode != 2) continue;
                 step = "chest place";
                 Vector3 pos = (Vector3)whereM.Invoke(null, new[] { m });
+                if (place != null) live.Add(new LiveChests.Chest { Flag = flag, At = new Vector3(-pos.x * 0.05f, pos.y * 0.05f, pos.z * 0.05f) });
+                if (opened && mode != 2) continue;
                 Vector2 mu; bool w;
                 if (!MapGeo.MuNow(pos, hero, out mu, out w)) { noPlace++; continue; }
                 found.Add(new Spot { Mu = mu, Open = opened });
             }
+            LiveChests.Learn(place, live);
             spots.Clear();
             spots.AddRange(found);
             string line = string.Format("map chests: {0} chest(s) on map {1} ({2} listed, {3} unknown, {4} off this map's picture; MR minimap chests {5})",
