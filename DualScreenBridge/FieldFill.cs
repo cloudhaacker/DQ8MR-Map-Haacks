@@ -293,6 +293,30 @@ namespace DualScreenBridge
         private struct Cut { public MeshFilter Filter; public Mesh Own, Copy; }
         private static readonly List<Cut> cuts = new List<Cut>();
 
+        // Keeps a spot within the land's own rectangle (and "from", where the hero is). False when the land isn't known or not laid out here.
+        private static Vector4 landBox;
+        private static Color32[] boxOf;
+        internal static bool OnLand(Vector3 from, ref Vector3 spot)
+        {
+            if (land == null || root == null || !lent && GameApi.MapNo() != MapGeo.FieldMap) return false;
+            if (boxOf != land)
+            {
+                int i0 = landW, i1 = -1, j0 = landH, j1 = -1;
+                for (int j = 0; j < landH; j++)
+                    for (int i = 0; i < landW; i++)
+                        if (land[(landH - 1 - j) * landW + i].a >= 60) { i0 = Mathf.Min(i0, i); i1 = Mathf.Max(i1, i); j0 = Mathf.Min(j0, j); j1 = Mathf.Max(j1, j); }
+                if (i1 < 0) return false;
+                boxOf = land;
+                landBox = new Vector4(landX - (i1 + 1) * landCell, landZ + j0 * landCell, landX - i0 * landCell, landZ + (j1 + 1) * landCell);
+            }
+            Transform t = root.transform;
+            Vector3 a = t.InverseTransformPoint(from), b = t.InverseTransformPoint(spot);
+            b.x = Mathf.Clamp(b.x, Mathf.Min(landBox.x, a.x), Mathf.Max(landBox.z, a.x));
+            b.z = Mathf.Clamp(b.z, Mathf.Min(landBox.y, a.z), Mathf.Max(landBox.w, a.z));
+            spot = t.TransformPoint(b);
+            return true;
+        }
+
         private static bool Sea(float x, float z)
         {
             int i = Mathf.FloorToInt((landX - x) / landCell), j = Mathf.FloorToInt((z - landZ) / landCell);

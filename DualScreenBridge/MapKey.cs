@@ -600,6 +600,14 @@ namespace DualScreenBridge
         private static void KeepZoom(bool field, float zoom) { (field ? liveFieldPref : liveTownPref).Value = zoom; zoomChanged = true; }
         private static void SaveZoom() { if (!zoomChanged) return; zoomChanged = false; try { MelonPreferences.Save(); } catch (Exception) { } }
 
+        // 0.27.0 (agreed with cloudhaacker): free up close, more and more from above the further out, where a flat look shows the field's
+        // flaws (trees standing in the air, filled spots, the edge of the sea). half: half the picture's height on the ground, in metres.
+        private static float Flattest(float half)
+        {
+            float k = Mathf.Clamp01(Mathf.Log(Mathf.Max(1f, half) / 130f) / Mathf.Log(900f / 130f));
+            return Mathf.Lerp(18f, 70f, k * k * (3f - 2f * k));
+        }
+
         private static CamPose Hover(float dt)
         {
             CamPose p = geo.Meet(shown);
@@ -618,9 +626,12 @@ namespace DualScreenBridge
                 float closer = Pad.Axis(5) - Pad.Axis(4) + (Input.GetKey(KeyCode.X) || Input.GetKey(KeyCode.Equals) ? 1f : 0f) - (Input.GetKey(KeyCode.Z) || Input.GetKey(KeyCode.Minus) ? 1f : 0f) + Input.mouseScrollDelta.y * 0.12f / Mathf.Max(0.004f, dt);
                 // Turning and tipping (0.22.0): right stick, Q/E and R/F, or the mouse with its right button held.
                 float turn = Pad.Axis(2) + (Input.GetKey(KeyCode.E) ? 1f : 0f) - (Input.GetKey(KeyCode.Q) ? 1f : 0f), tip = Pad.Axis(3) + (Input.GetKey(KeyCode.F) ? 1f : 0f) - (Input.GetKey(KeyCode.R) ? 1f : 0f);
-                hoverTurnWant += turn * 90f * dt; hoverTipWant -= tip * 60f * dt;
-                if (Input.GetMouseButton(1)) { hoverTurnWant += Input.GetAxisRaw("Mouse X") * 3f; hoverTipWant += -Input.GetAxisRaw("Mouse Y") * 2f; }
-                hoverTipWant = Mathf.Clamp(hoverTipWant, 18f - down, 89f - Mathf.Min(89f, down));
+                hoverTurnWant += turn * 90f * dt;
+                float tipped = -tip * 60f * dt;
+                if (Input.GetMouseButton(1)) { hoverTurnWant += Input.GetAxisRaw("Mouse X") * 3f; tipped += -Input.GetAxisRaw("Mouse Y") * 2f; }
+                float flattest = Flattest(along * hoverZoom / Mathf.Max(0.1f, p.M11)) - down, steepest = 89f - Mathf.Min(89f, down);
+                // Tipping starts from what he sees; zooming alone leaves his own angle alone, so it comes back when he zooms in again.
+                if (tipped != 0f) hoverTipWant = Mathf.Clamp(Mathf.Max(hoverTipWant, flattest) + tipped, flattest, steepest);
                 // 0.26.0: out to the whole continent from the field and from a town alike (half the picture's height, in metres).
                 float most = Mathf.Max(2f, WholeContinent * p.M11 / Mathf.Max(1f, along));
                 hoverWant = Mathf.Clamp(hoverWant * Mathf.Exp(-closer * 1.1f * dt), geo.World ? 0.3f : 0.35f, geo.World || TownOnField.Kept.WantsAll ? most : 1.7f);       // a town alone: no further out than its picture holds
@@ -633,13 +644,19 @@ namespace DualScreenBridge
                 if (zoomed && tourAt < 0) KeepZoom(geo.World, hoverWant);
                 float ease = 1f - Mathf.Exp(-dt * 9f);
                 hoverZoom = Mathf.Exp(Mathf.Lerp(Mathf.Log(hoverZoom), Mathf.Log(hoverWant), ease));
-                hoverTurn = Mathf.Lerp(hoverTurn, hoverTurnWant, ease); hoverTip = Mathf.Lerp(hoverTip, hoverTipWant, ease);
+                hoverTurn = Mathf.Lerp(hoverTurn, hoverTurnWant, ease); hoverTip = Mathf.Lerp(hoverTip, tourAt < 0 ? Mathf.Clamp(hoverTipWant, flattest, Mathf.Max(flattest, steepest)) : hoverTipWant, ease);
                 // As fast as the picture is wide, whatever the zoom.
                 Vector2 move = Vector2.ClampMagnitude(new Vector2(x, y), 1f) * (along * hoverZoom / Mathf.Max(0.1f, p.M11)) * 1.1f * dt;
                 Quaternion round = Quaternion.AngleAxis(hoverTurn, Vector3.up);
                 hoverPan += round * (right * move.x + up * move.y);
                 Bounds town;
-                if (geo.World || TownOnField.Kept.WantsAll) hoverPan = Vector3.ClampMagnitude(hoverPan, 2500f);
+                Vector3 kept = mid + hoverPan;
+                if (geo.World || TownOnField.Kept.WantsAll)
+                {
+                    // 0.27.0: the middle of the picture stays on the continent, or he could lose it out at sea.
+                    if (FieldFill.OnLand(mid, ref kept)) hoverPan = new Vector3(kept.x - mid.x, 0f, kept.z - mid.z);
+                    else hoverPan = Vector3.ClampMagnitude(hoverPan, 2500f);
+                }
                 else if (TownOnField.TownBounds(hoverMap, out town))
                 {
                     Vector3 to = mid + hoverPan;

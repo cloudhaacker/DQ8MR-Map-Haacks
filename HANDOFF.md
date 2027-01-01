@@ -8,7 +8,7 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-31): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("Map Haacks 0.22.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.26.0 (north bridge and both paths right, live map's zoom; built, untested in game) on top of 0.25.0 (tested 2026-12-31: the real Farebury stands on the field's live map, "everything looks great"), MapCamera 0.7.3.
+- Versions: Map Haacks 0.27.0 (limits for the live map's camera; built, untested in game) on top of 0.26.0 (tested 2027-01-01: "worked really good", bridges, paths and zoom), MapCamera 0.7.3.
 - Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: he plays on to the next town (log + gates.txt from there); meanwhile the real outer walls in town, and all times of day in one go; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
@@ -1591,6 +1591,14 @@ His result for 0.25.0: everything looks great at different times of day, but one
 - **Zoom:** out to 1600 m half height from both field and town (was a fixed factor, 14 and 12). Opens at zoom 1 (where the painted map takes over) the first time, then where he left it, field and towns apart, saved in the preferences (`LiveMapZoomField`, `LiveMapZoomTown`). R3 / C: back to 1. Only the height is remembered, not turn, tilt or place.
 - **Times of day:** in his tours at two times of day the town's light follows the land's. So Farebury needs no photos per time of day; towns without `gateFit` still use the photo.
 - Tour pictures are named to the second (two tours in one minute overwrote each other).
+
+## Map Haacks 0.27.0: limits for the live map's camera (2027-01-01, built, untested in game)
+
+His result for 0.26.0: worked really well, ready to move on. Log: the field's flight takes 15.5 ms a frame with the real town and 15.9 without, so it costs nothing; on the first flight the kept land filled 66 pieces of 12 blocks the game had not loaded yet.
+- **Tilt:** up close free down to 18 degrees, as before. From 130 m half picture height outwards the flattest angle rises to 70 degrees at 900 m (`Flattest`). His own angle is kept and comes back when he zooms in. The photo tour is not limited.
+- **Place:** the middle of the picture stays within the continent's rectangle (`FieldFill.OnLand`), from the field and from a town.
+- All three numbers (18, 70, and where it starts and ends) are Claude's choice, to be tuned to his liking.
+- Of the agreed order, 1 (land) and 3 (camera) are built, 2 (times of day) isn't needed where the real town stands. Open: the next towns (`gateFit`, `exact`), the files loaded by the mod itself after a restart, markers on the live map.
 
 ## Later idea: no visible loading between town and field (cloudhaacker, 2026-12-31; not started)
 

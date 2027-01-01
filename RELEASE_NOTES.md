@@ -2,6 +2,10 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.27.0 (test build)
+
+- The live map's camera: free up close, and looking more from above the further out you zoom. Your own angle comes back when you zoom in. It can't wander off over the sea any more.
+
 ## 0.26.0 (test build)
 
 - The live map opens at a set height the first time and after that at the height you left it, on the field and in towns separately, even after a restart. R3 or C goes back to the set height.
