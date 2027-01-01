@@ -33,7 +33,6 @@ namespace DualScreenBridge
             private static readonly Regex effects = new Regex("smork|kemuri|^fire|flame|lightling|lightring", RegexOptions.IgnoreCase);
             private static readonly Regex townModel = new Regex(@"^p01_f01(m\d\d)");
             // The town's model on the field holds walls, gates, houses and roofs in one; of Farebury's nine parts the first five are the walls.
-            private static readonly Dictionary<int, string> codes = new Dictionary<int, string> { { 1, "m01" } };
             private static readonly Dictionary<string, int> wallParts = new Dictionary<string, int> { { "f01m01_01-m0", 5 } };
             private static readonly List<Piece> pieces = new List<Piece>();
             private static readonly List<int> kept = new List<int>();
@@ -53,6 +52,9 @@ namespace DualScreenBridge
             // The land sheets give way to it.
             internal static bool ShowsAll { get { return shown && setMode == 2; } }
             internal static bool WantsAll { get { return !failed && mode == 2 && kept.Count > 0 && MapKey.DevTools; } }
+
+            internal static int Mode { get { return mode; } }
+            internal static void SetMode(int m) { if (m == mode) return; Hide(); mode = m; }
 
             private static void Say(string s) { MelonLogger.Msg("kept land: " + s); }
 
@@ -284,8 +286,7 @@ namespace DualScreenBridge
                 if (!pics.TryGetValue(here, out pic) || pic == null) pic = Load(here);
                 if (setFor != int.MinValue) Home();
                 var watch = System.Diagnostics.Stopwatch.StartNew();
-                string code;
-                if (!codes.TryGetValue(here, out code)) code = "?";
+                string code = Code(here);
                 int land = 0, walls = 0, inside = 0, listed = 0;
                 foreach (Piece q in pieces)
                 {

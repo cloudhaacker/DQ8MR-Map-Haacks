@@ -65,11 +65,38 @@ namespace DualScreenBridge
         // 0.23.1: where the towns really stand, read from the game's own files: the field holds its model of a town (p01_f01m01 for Farebury)
         // under a node with that town's coordinates. Ty is the height of the town's 0 here. The list above stays for the photo on the field,
         // which lies higher up and was lined up by eye.
-        private static readonly Dictionary<int, Place> exact = new Dictionary<int, Place>
+        // m02: the node's numbers, checked against the town's own model. m03: its copy on the field stands a quarter turn and some way off in
+        // its node; fitted on the town's model, good to about half a metre.
+        private static readonly Dictionary<string, Place> exact = new Dictionary<string, Place>
         {
-            { 1, new Place { S = 1f, R = 38.1205f, Tx = -1594.090f, Tz = -1305.542f, Ty = 30f } },
+            { "m01", new Place { S = 1f, R = 38.1205f, Tx = -1594.090f, Tz = -1305.542f, Ty = 30f } },
+            { "m02", new Place { S = 1f, R = 0f, Tx = -2069.17f, Tz = -830.83f, Ty = 31.58f } },
+            { "m03", new Place { S = 1f, R = 270f, Tx = -1605.465f, Tz = -243.896f, Ty = 0f } },
         };
-        private static bool Exact(int map, out Place p) { return exact.TryGetValue(map, out p); }
+        private static bool Exact(int map, out Place p) { return exact.TryGetValue(Code(map), out p); }
+
+        // The game's file name for a map: m01 is Farebury (map 1). Read once from the map that is loaded.
+        private static readonly Dictionary<int, string> codes = new Dictionary<int, string> { { 1, "m01" } };
+        private static float nextCode;
+        private static string Code(int map)
+        {
+            string c;
+            if (codes.TryGetValue(map, out c)) return c;
+            if (map <= 0 || map == MapGeo.FieldMap || Time.unscaledTime < nextCode) return "";
+            nextCode = Time.unscaledTime + 1f;
+            Type t = GameApi.Find("UnityMap");
+            string detail;
+            if (t == null || !GameApi.PlayerFree(out detail)) return "";
+            foreach (UnityEngine.Object o in UnityEngine.Object.FindObjectsOfType(t))
+            {
+                string kind = Convert.ToString(t.GetProperty("mapType").GetValue(o, null)), name = Convert.ToString(t.GetProperty("mapName").GetValue(o, null));
+                if (kind != "Main" || string.IsNullOrEmpty(name)) continue;
+                codes[map] = c = Path.GetFileName(name);
+                Log("map " + map + " is " + c + (exact.ContainsKey(c) ? ", its place on the field is known" : ""));
+                return c;
+            }
+            return "";
+        }
 
         private static Dictionary<int, Place> Places()
         {

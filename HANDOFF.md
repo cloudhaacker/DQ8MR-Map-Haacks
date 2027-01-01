@@ -8,7 +8,7 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-31): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("Map Haacks 0.22.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.23.1 (the land trial put right after his 0.23.0 test and a look into the game's files; built, untested in game) on top of 0.22.1 (no result yet) and 0.22.0 (tested), MapCamera 0.7.3.
+- Versions: Map Haacks 0.23.2 (0.23.1's repaired land trial plus the next two towns' places and a photo tour; built, untested in game) on top of 0.22.1 (no result yet) and 0.22.0 (tested), MapCamera 0.7.3.
 - Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: he plays on to the next town (log + gates.txt from there); meanwhile the real outer walls in town, and all times of day in one go; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
@@ -1520,13 +1520,20 @@ Order agreed with him: (1) this trial, (2) all times of day in one go, (3) limit
 His test of 0.23.0 (log read from his computer, no pictures): the walls mode seemed to lay walls over the town's walls, all the land was black round the city and odd farther out. Log: all 58 blocks kept in 22 s, Unity's memory 132 -> 144 MB, 10 to 12 ms a frame in the flights. Only 148 pieces came along: most of each block is static-batched ("Combined Mesh") and was left out, and the town's own model counted as "wholly inside the town" and was left out too.
 
 He let Claude read `DQ8MR_Data/assets/Data/map/f01` and `m01` (read only). `tools/gamefiles` opens these files with UnityPy (`ex.py` models, `pl.py` towns' places) and draws them (`rd.py` with `r.c`: `gcc -O2 -shared -fPIC -o r.so r.c -lm`). Never commit game files or pictures made from them.
-- **Exact places.** The field holds each town's model under `p01_f01mNN-1`, whose coordinates are that town's own. Farebury m01: S 1, R 38.1205, T -1594.090,-1305.542, height 30; drawn together, walls and gates match. Same continent: Alexandria m02: R 0, T -2069.17,-830.83, height 31.58 (block g_24); Port Prospect m03: R 0, T -1600,-177.5, height 0 (j_22); castle c01: S 0.5, R 0, T -977.45,-1251.5, height 55 (e_19). Names of m02 and m03 are a guess from the story's order, and for both, whether the nodes' coordinates really are the town's own needs checking against m02.unity3d / m03.unity3d or gates.txt.
+- **Exact places.** The field holds each town's model under `p01_f01mNN-1`, whose coordinates are that town's own. Farebury m01: S 1, R 38.1205, T -1594.090,-1305.542, height 30; drawn together, walls and gates match. Same continent: Alexandria m02: R 0, T -2069.17,-830.83, height 31.58 (block g_24); Port Prospect m03: R 0, T -1600,-177.5, height 0 (j_22); castle c01: S 0.5, R 0, T -977.45,-1251.5, height 55 (e_19). Names of m02 and m03 are a guess from the story's order. Checked against m02.unity3d and m03.unity3d for 0.23.2, see there: m03's node is not the town's own.
 - `TownOnField.exact` has Farebury's; used by the land sheets and the kept land. The photo on the field keeps his lined-up place (it lies higher up, at 47.3).
 - The town's own walls are drawn from inside only. The field's model f01m01_01-m0 has 9 parts: 0 to 4 walls, gates, battlements; 5 paving; 6 path; 7, 8 houses and roofs. Only 0 to 4 and the four doors (f01m01_03) are set down (`wallParts`).
 - Glued pieces: an `Instantiate` copy keeps its part of the big model; `Renderer.staticBatchRootTransform` (internal) gives it our root, so it moves with it. Not yet seen in game.
 - The field's ground lies up to 0.5 above the town's hollows, so the land goes 0.65 lower, and a second copy of the walls (0.997 of the size) goes with it, or there would be a gap at their feet.
 - Light: map models get `_TintColor` by the hour, one of three by the material's name (`__c0`, `__t`, the rest). `Tint` copies the town's at each flight start.
 - Smoke, fires and light rings are left out.
+
+## Map Haacks 0.23.2: the next towns' places, photo tour (2026-12-31, built, untested in game)
+
+- He let Claude read the `m02` and `m03` folders too. m02: node and town agree to the eye in every house. m03: the field's copy stands a quarter turn off in its node; fitted on the town's model: S 1, R 270, T -1605.465,-243.896, height 0, good to about half a metre (47% of the copy's points within 0.2). Always check a new town like this, the node alone is not enough.
+- `TownOnField.exact` is now by the map's file name (`Code`: the loaded main UnityMap's name; logged as "map N is mNN").
+- For m02 and m03 only the kept land uses it so far. m02 brings its own wide backdrop land (about 1300 m), which will lie over the kept land: look at it in game first. Their photos on the field and the land sheets still need a place in `builtIn`; the outline of the town was made for a walled one.
+- **Photo tour**: P in the live map (MapCamera installed) goes through set views, in a town with the walls and with all the land, and saves pictures in `UserData/DualScreenBridge/tour`. That folder is open to Claude read only when his computer is on, so he only has to press the key.
 
 ## Next steps (agreed direction with cloudhaacker, 2026-12-30; 1 is done, 2 works since 0.19.0, always on since 0.20.0; 4's Painted/Live choice is started)
 

@@ -204,6 +204,7 @@ namespace DualScreenBridge
                     break;
 
                 case State.Hover:
+                    TickTour();
                     if (Gone()) { EndFlight(); state = State.Idle; break; }
                     if (Pressed() || Input.GetKeyDown(KeyCode.Escape) || Pad.Pressed(Pad.B)) { StartFall(false); break; }
                     Show(Hover(dt));
@@ -408,6 +409,7 @@ namespace DualScreenBridge
             if (live)
             {
                 // The game's map stays shut and the world goes on; only the hero stands still and no fight starts.
+                if (tourAt >= 0) EndTour();             // he closed the map in the middle of one
                 hoverPan = Vector3.zero; hoverTurn = hoverTurnWant = hoverTip = hoverTipWant = 0f; hoverZoom = hoverWant = geo.World ? 3f : 1f; hoverMap = GameApi.MapNo();
                 KeyHold.Set(true);
                 FieldKeep.BlockFights();
@@ -527,6 +529,66 @@ namespace DualScreenBridge
 
         // A story scene, a fight or another place took over.
         private static bool Gone() { return GameApi.HeroTransform() == null || GameApi.MapNo() != hoverMap || GameApi.InBattle(); }
+
+        // P in the live map, only with MapCamera installed (0.23.2): looks round from set spots by itself and saves a picture at each in
+        // UserData/DualScreenBridge/tour, so Claude can see on a picture what cloudhaacker sees in the game.
+        private static readonly float[][] tourSpots =      // kept land (0 as it is), zoom, turn, tip
+        {
+            new[] { 1f, 1f, 0f, 0f }, new[] { 1f, 0.5f, 0f, -30f }, new[] { 1f, 0.5f, 120f, -35f }, new[] { 1f, 0.5f, 240f, -35f },
+            new[] { 2f, 1f, 0f, 0f }, new[] { 2f, 0.5f, 0f, -30f }, new[] { 2f, 0.5f, 180f, -35f }, new[] { 2f, 2f, 0f, -35f }, new[] { 2f, 2f, 180f, -35f }, new[] { 2f, 5f, 0f, 0f }, new[] { 2f, 11f, 0f, 0f }
+        };
+        private static int tourAt = -1, tourMode;
+        private static float tourNext;
+        private static bool tourShot;
+        private static string tourName = "";
+
+        private static void TickTour()
+        {
+            if (!DevTools) return;
+            float now = Time.unscaledTime;
+            if (tourAt < 0)
+            {
+                if (!Input.GetKeyDown(KeyCode.P)) return;
+                tourAt = 0; tourShot = true; tourNext = now; tourMode = TownOnField.Kept.Mode;
+                tourName = "map" + GameApi.MapNo() + "-" + DateTime.Now.ToString("HHmm");
+            }
+            if (now < tourNext) return;
+            if (!tourShot)
+            {
+                try
+                {
+                    string dir = System.IO.Path.Combine(System.IO.Path.Combine(System.IO.Path.Combine(System.IO.Directory.GetParent(Application.dataPath).FullName, "UserData"), "DualScreenBridge"), "tour");
+                    System.IO.Directory.CreateDirectory(dir);
+                    ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(dir, tourName + "-" + (tourAt + 1).ToString("00") + "-land" + (int)tourSpots[tourAt][0] + ".png"));
+                }
+                catch (Exception e) { MelonLogger.Msg("tour: " + (e.InnerException ?? e).Message); EndTour(); return; }
+                tourShot = true; tourNext = now + 0.35f; tourAt++;
+                return;
+            }
+            bool town = geo != null && geo.Kind == "town";
+            while (tourAt < tourSpots.Length && !town && tourSpots[tourAt][0] == 1f) tourAt++;      // the field: one round is enough
+            if (tourAt >= tourSpots.Length)
+            {
+                EndTour();
+                MelonLogger.Msg("tour: done, pictures in UserData/DualScreenBridge/tour/" + tourName);
+                FieldPhoto.Say("Tour done, pictures saved", 4f);
+                return;
+            }
+            float[] s = tourSpots[tourAt];
+            if (town) TownOnField.Kept.SetMode((int)s[0]);
+            hoverPan = Vector3.zero;
+            hoverZoom = hoverWant = s[1]; hoverTurn = hoverTurnWant = s[2]; hoverTip = hoverTipWant = s[3];
+            tourShot = false; tourNext = now + 0.8f;
+        }
+
+        private static void EndTour()
+        {
+            if (tourAt < 0) return;
+            tourAt = -1;
+            TownOnField.Kept.SetMode(tourMode);
+            hoverPan = Vector3.zero;
+            hoverZoom = hoverWant = geo != null && geo.World ? 3f : 1f; hoverTurn = hoverTurnWant = hoverTip = hoverTipWant = 0f;
+        }
 
         private static CamPose Hover(float dt)
         {
@@ -1398,7 +1460,7 @@ namespace DualScreenBridge
                 GUI.color = new Color(Parchment.r, Parchment.g, Parchment.b, Mathf.Clamp01(alpha) * veil);
                 GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture, ScaleMode.StretchToFill, true);
             }
-            if (state == State.Hover || state == State.Mapping)
+            if (state == State.Hover && tourAt < 0 || state == State.Mapping)
             {
                 var style = new GUIStyle(GUI.skin.label) { fontSize = Mathf.Max(11, Screen.height / 55), alignment = TextAnchor.LowerCenter };
                 string say = state == State.Mapping ? "New area: mapping it for the first time. This happens once in each area.     " + keyPref.Value + " / " + buttonPref.Value + ": skip" : "Left stick / WASD: move     Right stick / QE RF / right mouse: look round     Triggers / wheel: zoom     R3 / C: as at first     " + keyPref.Value + " / " + buttonPref.Value + ": close";

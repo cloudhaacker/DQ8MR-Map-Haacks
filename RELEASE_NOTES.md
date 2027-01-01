@@ -2,6 +2,11 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.23.2 (test build)
+
+- The next two towns' places on the field are known, for the land trial.
+- For testing, with Map Haacks Camera installed: P in the live map takes a round of pictures by itself (UserData/DualScreenBridge/tour).
+
 ## 0.23.1 (test build)
 
 - The land trial, put right: Farebury's outer walls and gates now stand in their exact place, without the field's copies of the houses, and the land round the town is complete. Both take the town's light of the hour.
