@@ -49,7 +49,8 @@ namespace DualScreenBridge
         private static bool hideShowPatched, closeOwn, paused;
         private const float FadeSeconds = 0.25f;
         internal static MelonPreferences_Entry<bool> realLandPref, townLandPref;
-        internal static MelonPreferences_Entry<float> liveChestSizePref;
+        internal static MelonPreferences_Entry<float> liveChestSizePref, liveShopSizePref;
+        internal static MelonPreferences_Entry<bool> liveShopsPref;
         internal static MelonPreferences_Entry<int> mapShowsPref;      // 0 the painted map, 1 the live land
         internal static MelonPreferences_Entry<float> settlePref, zoomSecondsPref, zoomInPref;
 
@@ -107,11 +108,13 @@ namespace DualScreenBridge
             }
             realLandPref = cat.CreateEntry("RealLand", true, null, "Load the whole continent as real 3D land for the field fly-away (a piece at a time while you walk, only with Masterpiece Reborn's view distance on Far). Off: the flat field picture shows further away", false, false, null);
             townLandPref = cat.CreateEntry("LandRoundTowns", true, null, "The field picture your game made laid round the towns Map Haacks has placed, in their fly-up and while walking about in them. Needs the field picture", false, false, null);
-            mapShowsPref = cat.CreateEntry("MapShows", 0, null, "What the map key opens on the field and in towns: 0 the painted map, 1 the live land seen from above (no icons yet; caves always open the painted map)", false, false, null);
+            mapShowsPref = cat.CreateEntry("MapShows", 0, null, "What the map key opens on the field and in towns: 0 the painted map, 1 the live land seen from above (with chests and shops; caves always open the painted map)", false, false, null);
             savePicsPref = cat.CreateEntry("SaveMapPictures", true, null, "Keep each place's painted map on disk (about 1-2 MB per place, up to a few hundred MB for the whole game) so the fly-away is ready from the first press, even after a restart", false, false, null);
             liveFieldPref = cat.CreateEntry("LiveMapZoomField", 1f, null, "How far out the live map was left on the field (1 = the height at which the painted map takes over). Map Haacks keeps this itself", true, false, null);
             liveTownPref = cat.CreateEntry("LiveMapZoomTown", 1f, null, "How far out the live map was left in towns. Map Haacks keeps this itself", true, false, null);
             liveChestSizePref = cat.CreateEntry("LiveMapChestSize", 1f, null, "Size of the chests on the live map, 0.4 to 3", false, false, null);
+            liveShopsPref = cat.CreateEntry("LiveMapShops", true, null, "Show the shops, inn, church and well of the towns you have been to on the live map", false, false, null);
+            liveShopSizePref = cat.CreateEntry("LiveMapShopSize", 1f, null, "Size of the shops on the live map, 0.4 to 3", false, false, null);
             viewZoomPref = cat.CreateEntry("ViewSwitchZoom", 1f, null, "1: switching between the town/dungeon map and the World view (A), and closing from the World view, zooms between them; 0: plain switch", false, false, null);
             townWorldPref = cat.CreateEntry("TownWorldScale", 48f, null, "How many times the World view's normal zoom a town's spot needs to look as big as the town map (48 fits Farebury)", false, false, null);
             miniChestStylePref = cat.CreateEntry("MinimapChestStyle", 1, null, "Chests on Masterpiece Reborn's minimap: 1 Map Haacks chest pictures, 0 the game's own markers (whether chests show at all is Masterpiece Reborn's minimap chest option)", false, false, null);

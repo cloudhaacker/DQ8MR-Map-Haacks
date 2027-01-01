@@ -22,7 +22,7 @@ namespace DualScreenBridge
     {
         internal static partial class Kept
         {
-            private sealed class Piece { public GameObject Go; public int Cord; public Bounds Box; public string Town = "", Name = ""; public bool Glued; public Material[] Mats, Hard; public GameObject Deep; }
+            private sealed class Piece { public GameObject Go; public int Cord; public Bounds Box; public string Town = "", Name = ""; public bool Glued; public Material[] Mats, Hard; public List<GameObject> Layers; }
             private sealed class Job { public int Cord; public List<Renderer> Todo; public int Next, From; public bool Self; public Bounds[] Boxes; public string Name; }
 
             private const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
@@ -68,35 +68,101 @@ namespace DualScreenBridge
             private static readonly Regex soft = new Regex(@"^f01g01_(01|13|22|27|28|29|30|38)_");
             private static Transform deep;
 
+            // 0.34.0: left of the village its own file has no ground at all over some 90 m, so the lowered land is what shows there, and lowering
+            // its grass had opened a gap. What never comes up through the village (measured, layer by layer) stands at its true height now: the
+            // cliff, its rim, the river's edge. The flat sheets under the hills stay 4 m down, as up to 0.32.0. The grass on that cliff belongs to
+            // the layer that does come up elsewhere, so it stays deep and a patch of our own lies there instead.
+            private static readonly Regex near = new Regex(@"^f01g01_(21____n1|38____n1|37____n1__z0__t__c0)$");
+            private const string Flat = "f01g01_01____n1", Cliff = "g24_01-m1", CliffGrass = "f01g01_01____n1__s1";
+
+            private static Transform LevelOf(string piece, string material)
+            {
+                if (piece == Cliff && near.IsMatch(material)) return group[0];
+                return material != Flat && soft.IsMatch(material) ? deep : group[2];
+            }
+
             private static void PutBack(Piece q)
             {
-                if (q.Deep == null && q.Glued && q.Hard == null)
+                if (q.Layers == null && q.Glued)
                 {
-                    var mats = new Material[q.Mats.Length];
+                    q.Layers = new List<GameObject>();
                     q.Hard = (Material[])q.Mats.Clone();
-                    int n = 0;
-                    for (int i = 0; i < mats.Length; i++)
+                    foreach (Transform level in new[] { deep, group[0] })
                     {
-                        Material m = q.Mats[i];
-                        if (m == null || !soft.IsMatch(Plain(m.name))) { mats[i] = Nothing(); continue; }
-                        string key = "deep|" + m.GetInstanceID();
-                        Material c;
-                        if (!copies.TryGetValue(key, out c) || c == null) copies[key] = c = new Material(m) { hideFlags = HideFlags.HideAndDontSave, renderQueue = m.renderQueue };
-                        mats[i] = c; q.Hard[i] = Nothing(); n++;
-                    }
-                    if (n > 0)
-                    {
-                        q.Deep = UnityEngine.Object.Instantiate(q.Go, q.Go.transform, false);
-                        q.Deep.name = "MapHaacksDeep_" + q.Name;
-                        q.Deep.transform.localPosition = Vector3.zero; q.Deep.transform.localRotation = Quaternion.identity; q.Deep.transform.localScale = Vector3.one;
-                        MeshRenderer r = q.Deep.GetComponent<MeshRenderer>();
-                        glueRoot.SetValue(r, deep, null);
+                        var mats = new Material[q.Mats.Length];
+                        int n = 0;
+                        for (int i = 0; i < mats.Length; i++)
+                        {
+                            Material m = q.Mats[i];
+                            if (m == null || LevelOf(q.Name, Plain(m.name)) != level) { mats[i] = Nothing(); continue; }
+                            // Glued pieces that share model and material are drawn in one go, at the first one's place: materials of their own.
+                            string key = (level == deep ? "deep|" : "near|") + m.GetInstanceID();
+                            Material c;
+                            if (!copies.TryGetValue(key, out c) || c == null) copies[key] = c = new Material(m) { hideFlags = HideFlags.HideAndDontSave, renderQueue = m.renderQueue };
+                            mats[i] = c; q.Hard[i] = Nothing(); n++;
+                        }
+                        if (n == 0) continue;
+                        GameObject go = UnityEngine.Object.Instantiate(q.Go);
+                        go.name = "MapHaacksLayer_" + q.Name;
+                        MeshRenderer r = go.GetComponent<MeshRenderer>();
+                        glueRoot.SetValue(r, level, null);
                         r.sharedMaterials = mats;
                         r.sortingOrder = q.Go.GetComponent<MeshRenderer>().sortingOrder;
+                        q.Layers.Add(go);
+                    }
+                    foreach (GameObject go in q.Layers)
+                    {
+                        go.transform.SetParent(q.Go.transform, false);
+                        go.transform.localPosition = Vector3.zero; go.transform.localRotation = Quaternion.identity; go.transform.localScale = Vector3.one;
                     }
                 }
-                if (q.Deep != null) q.Deep.SetActive(true);
+                if (q.Layers != null) foreach (GameObject go in q.Layers) go.SetActive(true);
                 Put(q.Go, group[2], q.Hard != null ? q.Hard : q.Mats, q.Glued);
+                if (q.Name == Cliff) Patch(q);
+            }
+
+            // The patch of grass: corners measured on the land, in the field's metres; the grass itself is the game's own, 10 m to a picture.
+            private static GameObject patch;
+            private static readonly float[] patchAt = {
+                -1906.54f, 42.34f, -880.4f, -1920f, 40.34f, -900f, -1920f, 39.65f, -880f, -1906.54f, 42.73f, -900.41f, -1892.62f, 44.13f, -891.32f,
+                -1893.13f, 43.41f, -899.85f, -1893.13f, 43.33f, -882.78f, -1889.27f, 42.66f, -890.95f, -1888.58f, 41.9f, -880.53f, -1889.78f, 41.9f, -900.96f,
+                -1935.53f, 35.96f, -881.29f, -1920.92f, 37.34f, -870.63f, -1940.24f, 33.76f, -880.69f, -1959.8f, 33.41f, -892f, -1939.95f, 35.39f, -884.35f,
+                -1940f, 38.19f, -900f, -1960f, 34.98f, -900f, -1959.65f, 31.69f, -889.36f, -1977.58f, 33.13f, -899.89f, -1980.08f, 31.55f, -899.04f,
+                -1907.38f, 39.72f, -868.71f, -1899.72f, 40.05f, -869.76f, -1893.15f, 41.4f, -870.82f };
+            private static readonly int[] patchOf = {
+                0, 1, 2, 1, 0, 3, 0, 4, 3, 3, 4, 5, 4, 0, 6, 7, 4, 6, 7, 6, 8, 4, 7, 9, 4, 9, 5, 10, 11, 2, 11, 10, 12, 13, 14, 15, 13, 15, 16, 14, 13, 17,
+                14, 17, 12, 18, 13, 16, 13, 18, 19, 13, 19, 17, 10, 14, 12, 14, 10, 2, 15, 14, 2, 2, 1, 15, 2, 20, 0, 20, 2, 11, 21, 0, 20, 0, 21, 6, 22, 6, 21, 6, 22, 8 };
+
+            private static void Patch(Piece q)
+            {
+                Material grass = null;
+                foreach (Material m in q.Mats) if (m != null && Plain(m.name) == CliffGrass) grass = m;
+                if (grass == null) return;
+                if (patch == null)
+                {
+                    int n = patchAt.Length / 3;
+                    var at = new Vector3[n]; var uv = new Vector2[n]; var tone = new Color[n];
+                    for (int i = 0; i < n; i++)
+                    {
+                        at[i] = new Vector3(patchAt[i * 3], patchAt[i * 3 + 1], patchAt[i * 3 + 2]);
+                        // Counted from a corner of the grid, or the numbers are too big for a smooth picture.
+                        uv[i] = new Vector2(-(at[i].x + 1940f) / 10f, -(at[i].z + 900f) / 10f);
+                        tone[i] = new Color(0.7f, 0.7f, 0.7f, 1f);
+                    }
+                    var mesh = new Mesh { name = "MapHaacksPatch", vertices = at, uv = uv, colors = tone, triangles = patchOf };
+                    mesh.RecalculateNormals(); mesh.RecalculateBounds();
+                    patch = new GameObject("MapHaacksPatch");
+                    patch.transform.SetParent(group[0], false);
+                    patch.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    MeshRenderer made = patch.AddComponent<MeshRenderer>(), like = q.Go.GetComponent<MeshRenderer>();
+                    made.shadowCastingMode = like.shadowCastingMode; made.receiveShadows = like.receiveShadows;
+                    made.lightProbeUsage = like.lightProbeUsage; made.reflectionProbeUsage = like.reflectionProbeUsage;
+                    made.sortingOrder = like.sortingOrder;
+                    Say("a patch of grass laid where the village's own ground is missing");
+                }
+                patch.layer = q.Go.layer;
+                patch.GetComponent<MeshRenderer>().sharedMaterial = grass;
+                patch.SetActive(true);
             }
 
             private static float Up(Gates fit, Renderer r)
@@ -509,7 +575,8 @@ namespace DualScreenBridge
             {
                 foreach (KeptPlace t in towns.Values) { t.On = false; if (t.Root != null) t.Root.SetActive(false); }
                 foreach (Transform g in group) { g.localPosition = Vector3.zero; g.localRotation = Quaternion.identity; g.localScale = Vector3.one; }
-                foreach (Piece q in pieces) { if (q.Deep != null) q.Deep.SetActive(false); Put(q.Go, group[0], q.Mats, q.Glued); }
+                if (patch != null) patch.SetActive(false);
+                foreach (Piece q in pieces) { if (q.Layers != null) foreach (GameObject go in q.Layers) go.SetActive(false); Put(q.Go, group[0], q.Mats, q.Glued); }
                 setFor = int.MinValue; setMode = -1;
             }
 
@@ -694,6 +761,7 @@ namespace DualScreenBridge
                     if (layFit != null && Array.IndexOf(layFit.Back, q.Name) >= 0) PutBack(q);
                 }
                 if (q.Go.activeSelf != show) q.Go.SetActive(show);
+                if (q.Name == Cliff && patch != null && patch.activeSelf != q.Go.activeSelf) patch.SetActive(q.Go.activeSelf);
             }
 
             // The gates stand on the town's own ground at its height: no stretching, or the halves don't meet.

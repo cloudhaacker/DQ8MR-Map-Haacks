@@ -9,8 +9,10 @@ Read this first when picking the project up in a new session.
 
 Read this block, then the sections "Map Haacks 0.27.0" and later near the end of this file (newest last, before "Later idea: no visible loading"). Older sections only when needed.
 
-- **Now:** Map Haacks 0.33.0 with MapCamera 0.7.3. He is testing it. To find out: is the flicker left of Alexandria gone (in town and on the field's map), which chest size did he settle on (Ctrl+. / Ctrl+, on the live map; make it the built-in one), is the land right after leaving the town and coming back. Tested and good: 0.32.0. Not confirmed by him yet: the hands scene in caves (0.30.0; Ctrl+F3 replays it).
-- **Next, in the agreed order:** (1) shop icons by their doors on the live map, our own design in the chests' style; (2) how the map opens: Standard / Hero's map / Fly-up; (3) which map: Painted / HD / Live; (4) final checks for release: a second save, options page, readme, and switching on for everyone what now needs MapCamera installed (`MapKey.DevTools`): the kept land and the real towns. People ask under his videos when it comes out.
+- **Now:** Map Haacks 0.34.0 with MapCamera 0.7.3, built, not tested in game. To find out: is the gap left of Alexandria closed (from above and while walking); do the shop emblems stand at the right doors and stalls, and is their size right (Ctrl+Shift+. / Ctrl+Shift+, on the live map). Log line "live shops: m01: 7 of 7 ..." lists each shop and how it was placed.
+- **Settled by him on 0.33.0:** the flicker is gone; chest size 1.0 as built in; the hands scene in caves works.
+- **Next, in the agreed order:** (1) shop emblems: built, see 0.34.0; (2) how the map opens: Standard / Hero's map / Fly-up; (3) which map: Painted / HD / Live; (4) final checks for release: a second save, options page, readme, and switching on for everyone what now needs MapCamera installed (`MapKey.DevTools`): the kept land and the real towns. People ask under his videos when it comes out.
+- **His open questions (2027-01-01), answered, not decided by him:** a live view in caves, and real ground patches in place of the painted fill: see 0.34.0.
 - **Later:** m03 and further towns (m03's place was fitted on the field's small model: measure it again on land that is in both files, as for m02); chest heights on other continents (see 0.32.0); two leftovers in m02 that need the locked town model cut (see 0.30.0); "Seamless Haacks".
 - **Branch:** `field-picture`; pushing test builds there is allowed. Merge into main only when he says so. Pictures made from the game's art and game files stay out of this repo.
 - **Needed in a new chat:** his Managed and MelonLoader zips, for building. Logs, game files and UserData can be read from his computer when the chat is linked to it (Claude desktop app, folder access asked for read-only): `C:\Games\D\Dragon Quest VIII Masterpiece Reborn` (`MelonLoader\Logs`, `UserData\DualScreenBridge`, `DQ8MR_Data\assets\Data\map`).
@@ -1673,6 +1675,21 @@ Log 27-01-01_16-39-08.
 - **Lowered land stood above the village's hollows** (2300 square metres, up to 5.5 m, found while looking): its grass now lies 7 m deeper than its cliffs (`PutBack`), which leaves about 250.
 - **The town's own far mountains weren't left out after coming back** (0 instead of 6 pieces in the log): looked for before they were loaded. Tried again each second until found.
 - Offline tools for this in the workspace only: pairs of surfaces closer than 25 cm, by material.
+
+## Map Haacks 0.34.0: the gap closed, shops on the live map (2027-01-01, built, untested in game)
+
+Logs 27-01-01_17-08-53 and 17-15-51.
+
+- **The gap left of the new town came from 0.33.0's fix.** The town's own file has no ground at all over some 90 m there (x 92 to 183, z -60 to -28 in its metres); the field's lowered block was what filled it, and 0.33.0 put its grass 7 m deeper than its cliff. Measured per material (`per.py`): the cliff `f01g01_21____n1`, its rim `_38` and the river's edge `_37` never come up through the town, so they stand at their true height now (`LevelOf`); the flat sheets `f01g01_01____n1` are back at 4 m down; the rest stays deep. The grass on that cliff is part of a layer that does come up elsewhere, so a **patch** lies there: 28 triangles, 23 corners measured on the land, the game's own grass from his installed copy, 10 m to a picture, tone 0.7 (`Patch`). Drawn offline before and after (`look.py`): closed.
+- Ruled out: slits along the layers lifted by 2 to 6 cm (`slit.py`): there is ground under all their rims.
+- **Shops (`LiveShops.cs`, art in `ShopModel.cs`):** eight emblems of our own in the chest's style. Place: the nearest door within 12 m of the spot under the mark (ray through the painting's camera, at the door's height) that isn't above the mark on the painting; wells take the `-rng` way in; otherwise the ground under the mark (stalls). Checked offline with the files of m01, m02, m03 (`shops.py`): inns, churches, bars, wells find their door, the stalls of m01 and m02 lie at their counters. In game only the stalls' ground height (`GroundOn`) is new and unseen.
+- Kept in `shops_seen.txt` for towns he has been in, learned anew each visit. Shown from the field and other towns too; they fade out when the picture is 260 to 420 m tall. Option "Shops on live map" (Chests and shops page), sizes `LiveMapShopSize`.
+- Not done: names of places on the live map; shops on the HD map.
+
+### Ideas from him (2027-01-01), not started
+
+- **Live view in caves too?** Possible and not on the release list. The fly-up in caves already draws the real cave from above, so the live map would stop there instead of going over to the painting. Open: what stands for the surroundings (a cave has none: black or fog), camera limits, hiding water and floors below (`caveCutY`), each floor is a map of its own, chests. Suggested place: step 3, as the caves' Live choice.
+- **Ground patches for the field's filled spots** instead of the painted picture on `drape.raw`'s heights: measure the real land's edge round a spot in the block files, fill it with a mesh that meets that edge exactly, and lay the game's own grass, rock and sand on it at the land's own scale. Sharp close up and no seam in height. Different from the patch above: there the real ground was known, here the game has none, so the shape inside is ours (smooth hills are easy; cliffs, coast and trees aren't). Try one spot first, next to the painted one.
 
 ## Later idea: no visible loading between town and field (cloudhaacker, 2026-12-31; not started)
 

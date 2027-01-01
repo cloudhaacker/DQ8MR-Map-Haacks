@@ -294,6 +294,34 @@ namespace DualScreenBridge
             return true;
         }
 
+        // The town painting's own camera, in the scene's metres: from a spot of the painting into the town and back. Null where there is none.
+        internal sealed class Painting
+        {
+            private Vector3 at, ahead, right, up; private float k;
+            public Painting(Vector3 pos, Vector3 look, float fov)
+            {
+                at = pos; ahead = (look - pos).normalized;
+                right = Vector3.Cross(Vector3.up, ahead).normalized; up = Vector3.Cross(ahead, right);
+                k = 1f / Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad);
+            }
+            public Ray RayAt(Vector2 mu) { return new Ray(at, ahead + right * (mu.x / ArtW * 2f * (4f / 3f) / k) + up * ((mu.y - ArtLift) / ArtH * 2f / k)); }
+            public Vector2 MuOf(Vector3 p)
+            {
+                Vector3 d = p - at; float z = Mathf.Max(0.01f, Vector3.Dot(d, ahead));
+                return new Vector2(Vector3.Dot(d, right) / z * k / (4f / 3f) * 0.5f * ArtW, Vector3.Dot(d, up) / z * k * 0.5f * ArtH + ArtLift);
+            }
+        }
+
+        public static Painting PaintingNow()
+        {
+            object info = GameApi.Invoke(null, GameApi.Find("guidmap"), "get_GetTownMapInfo");
+            if (info == null || Convert.ToInt32(GameApi.GetField(info, null, "Interior")) != 0) return null;
+            Vector3 cp = (Vector3)GameApi.GetField(info, null, "TownCamPos"), cr = (Vector3)GameApi.GetField(info, null, "TownCamRef");
+            float fov = Convert.ToSingle(GameApi.GetField(info, null, "TownDebugFov"));
+            if (fov < 1f || (cr - cp).sqrMagnitude < 1e-4f) return null;
+            return new Painting(new Vector3(-cp.x, cp.y, cp.z), new Vector3(-cr.x, cr.y, cr.z), fov);
+        }
+
         public static float FooterShare()
         {
             int h = Mathf.Max(1, Screen.height);

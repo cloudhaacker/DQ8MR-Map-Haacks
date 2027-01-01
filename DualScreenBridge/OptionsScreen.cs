@@ -20,7 +20,7 @@ namespace DualScreenBridge
     // written to MelonPreferences.cfg straight away and takes effect on the next map press.
     internal class OptionsScreen : DQ8MR.Mods.Toolkit.ISubScreen
     {
-        private const int ChestRow = 7, MiniChestRow = 8, TownRow = 9, PictureRow = 10, DebugRow = 11, SaveRow = 12, ClearRow = 13, ShowsRow = 14, LandRow = 15, PageRow = 20;
+        private const int ChestRow = 7, MiniChestRow = 8, TownRow = 9, PictureRow = 10, DebugRow = 11, SaveRow = 12, ClearRow = 13, ShowsRow = 14, LandRow = 15, ShopRow = 16, PageRow = 20;
         private const int PopupClickBase = 100;
         private const float PanelX = 260f, PanelY = 90f, PanelW = 760f, PanelH = 540f;
         private const float RowX = PanelX + 40f, RowW = 680f, RowH = 46f, RowStep = 54f, RowTop = PanelY + 72f;
@@ -28,19 +28,19 @@ namespace DualScreenBridge
         // What a whole playthrough of saved pictures may come to (about 1-2 MB per place).
         private const int SpaceEstimateMb = 300;
 
-        private static readonly string[] Titles = { "MAP HAACKS", "OPENING THE MAP", "CHESTS", "LAND AND TOWNS", "SAVED MAPS AND HELP" };
+        private static readonly string[] Titles = { "MAP HAACKS", "OPENING THE MAP", "CHESTS AND SHOPS", "LAND AND TOWNS", "SAVED MAPS AND HELP" };
         private static readonly int[][] Pages =
         {
             new[] { ShowsRow, PageRow + 1, PageRow + 2, PageRow + 3, PageRow + 4 },
             new[] { 0, 1, 2, 3, 4, 5, 6 },
-            new[] { ChestRow, MiniChestRow },
+            new[] { ChestRow, MiniChestRow, ShopRow },
             new[] { TownRow, LandRow, PictureRow },
             new[] { SaveRow, ClearRow, DebugRow },
         };
-        private static readonly string[] PageLabels = { "", "Opening the map", "Chests", "Land and towns", "Saved maps and help" };
+        private static readonly string[] PageLabels = { "", "Opening the map", "Chests and shops", "Land and towns", "Saved maps and help" };
         private static readonly string[] PageHints =
         {
-            "", "The fly-away, the map button, speeds and colours.", "Chests on the full map and on the minimap.",
+            "", "The fly-away, the map button, speeds and colours.", "Chests on the full map and on the minimap, and the shops on the live map.",
             "What the fly-away shows of the land: town photos, land round towns, and the field picture your game makes.",
             "Painted maps kept on disk, and the debug log for bug reports.",
         };
@@ -49,7 +49,7 @@ namespace DualScreenBridge
         {
             "Fly-away", "Map button", "Select also hides the UI", "Flight speed", "Map zoom speed",
             "Map colour fade", "Cave fade", "Chests on map", "Minimap chests", "Town photos", "Field picture", "Debug log", "Save painted maps", "Clear saved maps",
-            "Map shows", "Land round towns",
+            "Map shows", "Land round towns", "Shops on live map",
         };
 
         private static readonly string[] Hints =
@@ -68,8 +68,9 @@ namespace DualScreenBridge
             "Extra lines in the MelonLoader log and test pictures in UserData. Only needed for bug reports.",
             "Keep each place's painted map on disk, so the fly-away is smooth from the first press.",
             "Deletes the saved painted maps and remembered views. Each place is learned again.",
-            "Painted map: the game's own map, with its icons. Live land: the camera stays up over the real land; move and zoom there (field and towns, no icons yet).",
+            "Painted map: the game's own map, with its icons. Live land: the camera stays up over the real land; move and zoom there (field and towns, with chests and shops).",
             "The land outside a town's walls, from your field picture: in the town's fly-away and when the camera looks over the walls. Needs the field picture.",
+            "Inns, shops, churches and wells on the live land, by their doors, in the towns you have been to. They fade away when you zoom far out.",
         };
 
         private static readonly string[] Buttons = { "Select", "L3", "R3", "None" };
@@ -215,6 +216,7 @@ namespace DualScreenBridge
                 case SaveRow: return MapKey.savePicsPref.Value ? "On" : "Off";
                 case ShowsRow: return MapKey.mapShowsPref.Value == 1 ? "Live land" : "Painted map";
                 case LandRow: return MapKey.townLandPref.Value ? "On" : "Off";
+                case ShopRow: return MapKey.liveShopsPref.Value ? "On" : "Off";
                 default: return "";
             }
         }
@@ -244,6 +246,7 @@ namespace DualScreenBridge
                 case SaveRow: Press(row); return;
                 case ShowsRow: MapKey.mapShowsPref.Value = MapKey.mapShowsPref.Value == 1 ? 0 : 1; break;
                 case LandRow: MapKey.townLandPref.Value = !MapKey.townLandPref.Value; break;
+                case ShopRow: MapKey.liveShopsPref.Value = !MapKey.liveShopsPref.Value; break;
                 default: return;
             }
             Saved(row);

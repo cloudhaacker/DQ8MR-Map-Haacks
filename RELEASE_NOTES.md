@@ -2,6 +2,11 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.34.0 (test build)
+
+- Shops, inns, churches, bars and wells stand on the live map now, by their doors, in every town you have been to. They fade away when you zoom far out. Options > Chests and shops switches them off.
+- The gap in the land left of the second town is closed.
+
 ## 0.33.0 (test build)
 
 - Chests on the live map are about twice as big from far and a little smaller close up. Their size is an option in the settings file (LiveMapChestSize).

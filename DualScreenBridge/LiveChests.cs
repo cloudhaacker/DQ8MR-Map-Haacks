@@ -16,7 +16,7 @@ namespace DualScreenBridge
     internal static class LiveChests
     {
         internal struct Chest { public Vector3 At; public int Flag; public bool Open; }
-        private struct Mark { public Vector3 Screen; public bool Open; }
+        private struct Mark { public Vector3 Screen; public bool Open; public Texture2D Shop; public float Alpha; }
 
         private static Dictionary<string, List<Chest>> places;
         private static readonly List<Mark> marks = new List<Mark>();
@@ -116,27 +116,30 @@ namespace DualScreenBridge
             try
             {
                 if (!Pictures()) return;
+                LiveShops.Picture(0);
                 if (MapKey.Hovering && MapKey.DevTools && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)))
                 {
                     int step = Input.GetKeyDown(KeyCode.Period) ? 1 : Input.GetKeyDown(KeyCode.Comma) ? -1 : 0;
                     if (step != 0)
                     {
-                        float to = Mathf.Clamp(Mathf.Round(MapKey.liveChestSizePref.Value * 10f + step) / 10f, 0.4f, 3f);
-                        MapKey.liveChestSizePref.Value = to;
+                        bool shop = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+                        var size = shop ? MapKey.liveShopSizePref : MapKey.liveChestSizePref;
+                        float to = Mathf.Clamp(Mathf.Round(size.Value * 10f + step) / 10f, 0.4f, 3f);
+                        size.Value = to;
                         MelonPreferences.Save();
-                        string text = "Chests on the live map: size " + to.ToString("0.0", CultureInfo.InvariantCulture);
-                        MelonLogger.Msg(text); FieldPhoto.Say(text + "  (Ctrl+. bigger, Ctrl+, smaller)", 3f);
+                        string text = (shop ? "Shops" : "Chests") + " on the live map: size " + to.ToString("0.0", CultureInfo.InvariantCulture);
+                        MelonLogger.Msg(text); FieldPhoto.Say(text + "  (Ctrl+. bigger, Ctrl+, smaller; with Shift: the shops)", 3f);
                     }
                 }
-                bool show = MapKey.Hovering && MapChests.ModePref() != 0 && MapKey.FlyCamera != null;
+                bool show = MapKey.Hovering && (MapChests.ModePref() != 0 || MapKey.liveShopsPref.Value) && MapKey.FlyCamera != null;
                 alpha = Mathf.MoveTowards(alpha, show ? 1f : 0f, Time.unscaledDeltaTime * (show ? 3f : 8f));
                 marks.Clear();
                 if (alpha <= 0f || MapKey.FlyCamera == null) return;
                 Load();
                 ReadFlags();
                 Camera cam = MapKey.FlyCamera;
-                int known = 0;
-                foreach (var kv in places)
+                int known = 0, shops = 0;
+                if (MapChests.ModePref() != 0) foreach (var kv in places)
                 {
                     Matrix4x4 to;
                     if (!TownOnField.Kept.PlaceOf(kv.Key, out to)) continue;
@@ -146,15 +149,30 @@ namespace DualScreenBridge
                         known++;
                         Vector3 v = cam.WorldToViewportPoint(to.MultiplyPoint3x4(c.At));
                         if (v.z < 1f || v.x < -0.1f || v.x > 1.1f || v.y < -0.1f || v.y > 1.1f) continue;
-                        marks.Add(new Mark { Screen = v, Open = c.Open });
+                        marks.Add(new Mark { Screen = v, Open = c.Open, Alpha = 1f });
+                    }
+                }
+                // Shops: gone from so far up that a town's would lie in one heap.
+                if (MapKey.liveShopsPref.Value) foreach (var kv in LiveShops.Places())
+                {
+                    Matrix4x4 to;
+                    if (!TownOnField.Kept.PlaceOf(kv.Key, out to)) continue;
+                    foreach (LiveShops.Shop s in kv.Value)
+                    {
+                        Vector3 v = cam.WorldToViewportPoint(to.MultiplyPoint3x4(s.At));
+                        if (v.z < 1f || v.x < -0.1f || v.x > 1.1f || v.y < -0.1f || v.y > 1.1f) continue;
+                        float tall = cam.orthographic ? 2f * cam.orthographicSize : 2f * v.z * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad), there = Mathf.InverseLerp(ShopsGone, ShopsFull, tall);
+                        Texture2D pic = there > 0f ? LiveShops.Picture(s.Kind) : null;
+                        if (pic != null) { marks.Add(new Mark { Screen = v, Shop = pic, Alpha = there }); shops++; }
                     }
                 }
                 marks.Sort((a, b) => b.Screen.z.CompareTo(a.Screen.z));         // the nearest last, on top
-                if (alpha >= 1f && said < 12 && known != lastKnown) { said++; lastKnown = known; MelonLogger.Msg("live chests: " + known + " on this view's land, " + marks.Count + " in the picture"); }
+                if (alpha >= 1f && said < 12 && known != lastKnown) { said++; lastKnown = known; MelonLogger.Msg("live chests: " + known + " on this view's land, " + (marks.Count - shops) + " in the picture, and " + shops + " shops"); }
             }
             catch (Exception e) { Fail(e); }
         }
         private static int lastKnown = -1;
+        private const float ShopsFull = 260f, ShopsGone = 420f;             // metres from the picture's bottom to its top
 
         // From the overlay, over the flight's picture.
         internal static void Draw()
@@ -167,12 +185,12 @@ namespace DualScreenBridge
                 // 0.33.0 (cloudhaacker): nearly as big as on the painted map when the whole land is in view, and a little smaller close up. The
                 // picture has a margin: the chest itself is about two thirds of this.
                 float far = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(Mathf.Log(40f), Mathf.Log(500f), Mathf.Log(Mathf.Max(1f, m.Screen.z))));
-                float size = h * Mathf.Lerp(0.056f, 0.074f, far) * Mathf.Clamp(MapKey.liveChestSizePref.Value, 0.4f, 3f);
+                float size = h * Mathf.Lerp(0.056f, 0.074f, far) * Mathf.Clamp(m.Shop != null ? MapKey.liveShopSizePref.Value : MapKey.liveChestSizePref.Value, 0.4f, 3f), a = alpha * m.Alpha;
                 float x = m.Screen.x * w, y = (1f - m.Screen.y) * h, wide = size * 0.95f, flat = wide * Mathf.Lerp(0.22f, 0.8f, down);
-                GUI.color = new Color(1f, 1f, 1f, alpha * (m.Open ? 0.3f : 0.5f));
+                GUI.color = new Color(1f, 1f, 1f, a * (m.Open ? 0.3f : 0.5f));
                 GUI.DrawTexture(new Rect(x - wide / 2f, y - flat / 2f, wide, flat), shadow, ScaleMode.StretchToFill, true);
-                GUI.color = new Color(1f, 1f, 1f, alpha);
-                GUI.DrawTexture(new Rect(x - size / 2f, y - size * 1.02f, size, size), m.Open ? open : shut, ScaleMode.StretchToFill, true);
+                GUI.color = new Color(1f, 1f, 1f, a);
+                GUI.DrawTexture(new Rect(x - size / 2f, y - size * 1.02f, size, size), m.Shop != null ? m.Shop : m.Open ? open : shut, ScaleMode.StretchToFill, true);
             }
             GUI.color = was;
         }
@@ -205,7 +223,7 @@ namespace DualScreenBridge
             return true;
         }
 
-        private static Texture2D Make(byte[] rows, int n)
+        internal static Texture2D Make(byte[] rows, int n)
         {
             var px = new Color32[n * n];                        // rows go top down here, bottom up in Unity
             for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) { int o = (y * n + x) * 4; px[(n - 1 - y) * n + x] = new Color32(rows[o], rows[o + 1], rows[o + 2], rows[o + 3]); }

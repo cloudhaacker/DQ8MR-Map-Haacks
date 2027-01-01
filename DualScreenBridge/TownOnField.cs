@@ -648,9 +648,9 @@ namespace DualScreenBridge
             return any;
         }
 
-        private struct EvBox { public string Name, Info; public Vector3 Pos, Size; public float RotY; public bool Door, Exit; }
+        private struct EvBox { public string Name, Info, To; public Vector3 Pos, Size; public float RotY; public bool Door, Exit; }
 
-        private static List<EvBox> EventPoints(Bounds area)
+        private static List<EvBox> EventPoints(Bounds area, bool raw = false)
         {
             var list = new List<EvBox>();
             var seen = new HashSet<object>();
@@ -667,15 +667,15 @@ namespace DualScreenBridge
                         {
                             Vector3 p = fp.GetFuncPos(), sc = fp.GetFuncScale(), r = fp.GetFuncRot();
                             Vector3 up = p, us = sc; bool conv = false;
-                            if (!area.Contains(new Vector3(p.x, area.center.y, p.z)))
+                            if (raw || !area.Contains(new Vector3(p.x, area.center.y, p.z)))
                             {
                                 try { up = Conversion.DQ8ToUnityPos(p); Vector3 u2 = Conversion.DQ8ToUnityPos(p + sc); us = new Vector3(Mathf.Abs(u2.x - up.x), Mathf.Abs(u2.y - up.y), Mathf.Abs(u2.z - up.z)); conv = true; } catch { }
                             }
                             if (!area.Contains(new Vector3(up.x, area.center.y, up.z))) continue;
-                            string ev = ""; bool door = false, exit = false;
+                            string ev = "", to = ""; bool door = false, exit = false;
                             if ((FP_TYPE)t == FP_TYPE.EVENT)
-                                try { CFuncEventData e = fp.event_data; if (e != null && (e.type & EventTypeFlag.EV_FADE_OUT) != 0 && !string.IsNullOrEmpty(e.str)) { if (System.Text.RegularExpressions.Regex.IsMatch(e.str, @"^[a-z]+\d+i\d+$")) door = true; else exit = true; } if (e != null) ev = string.Format(" event {0} no {1} p {2},{3},{4} mark {5} str '{6}' func '{7}'", e.type, e.no, e.param1, e.param2, e.param3, e.draw_mark, e.str, e.funceventstr); } catch { }
-                            list.Add(new EvBox { Name = fp.name, Pos = up, Size = us, RotY = r.y, Door = door, Exit = exit,
+                                try { CFuncEventData e = fp.event_data; if (e != null && (e.type & EventTypeFlag.EV_FADE_OUT) != 0 && !string.IsNullOrEmpty(e.str)) { to = e.str; if (System.Text.RegularExpressions.Regex.IsMatch(e.str, @"^[a-z]+\d+i\d+$")) door = true; else exit = true; } if (e != null) ev = string.Format(" event {0} no {1} p {2},{3},{4} mark {5} str '{6}' func '{7}'", e.type, e.no, e.param1, e.param2, e.param3, e.draw_mark, e.str, e.funceventstr); } catch { }
+                            list.Add(new EvBox { Name = fp.name, To = to, Pos = up, Size = us, RotY = r.y, Door = door, Exit = exit,
                                 Info = string.Format("{0} [{1}] in {2}{3} on {4} raw pos {5:0.0},{6:0.0},{7:0.0} scale {8:0.00},{9:0.00},{10:0.00} rot {11:0.0}{12}",
                                     fp.name, (FP_TYPE)t, where, conv ? " (converted)" : "", fp.on_flg, p.x, p.y, p.z, sc.x, sc.y, sc.z, r.y, ev) });
                         }
@@ -713,6 +713,30 @@ namespace DualScreenBridge
             }
             catch (Exception e) { Log("event points: " + (e.InnerException ?? e).Message); }
             return list;
+        }
+
+        // The town's ways indoors, in the scene's metres, for LiveShops. The way down a well is a ladder: the game names those "...-rng".
+        internal struct Way { public Vector3 At; public string To; public bool Well; }
+        internal static List<Way> WaysIn()
+        {
+            var list = new List<Way>();
+            // The game keeps these in its own units; a town is a few hundred metres at most.
+            foreach (EvBox e in EventPoints(new Bounds(Vector3.zero, new Vector3(2000f, 2000f, 2000f)), true))
+                if (e.Door) list.Add(new Way { At = e.Pos, To = e.To, Well = (e.Name ?? "").EndsWith("-rng") });
+            return list;
+        }
+
+        // Where a line of sight of the painting meets the ground: the lowest floor on it that isn't below the town, so no stall's roof.
+        internal static bool GroundOn(Ray r, float low, out Vector3 at)
+        {
+            at = Vector3.zero;
+            bool any = false;
+            foreach (RaycastHit h in Physics.RaycastAll(r, 2000f, WalkMask, QueryTriggerInteraction.Ignore))
+            {
+                if (h.normal.y < 0.6f || h.point.y < low || any && h.point.y > at.y || !Walkable(h)) continue;
+                at = h.point; any = true;
+            }
+            return any;
         }
 
         private static object PrivField(Type t, object o, string name)
