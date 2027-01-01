@@ -1535,6 +1535,16 @@ He let Claude read `DQ8MR_Data/assets/Data/map/f01` and `m01` (read only). `tool
 - For m02 and m03 only the kept land uses it so far. m02 brings its own wide backdrop land (about 1300 m), which will lie over the kept land: look at it in game first. Their photos on the field and the land sheets still need a place in `builtIn`; the outline of the town was made for a walled one.
 - **Photo tour**: P in the live map (MapCamera installed) goes through set views, in a town with the walls and with all the land, and saves pictures in `UserData/DualScreenBridge/tour`. That folder is open to Claude read only when his computer is on, so he only has to press the key.
 
+## Later idea: no visible loading between town and field (cloudhaacker, 2026-12-31; not started)
+
+His idea: with the field's land standing round Farebury anyway, open the gate, step outside and just keep going, with cutscenes still playing when the boundary is crossed. Outside this mod's scope; maybe a project of its own (working name "Seamless Haacks", Claude's suggestion). He wanted it written down. Order: after the land trial's result, the times of day and the camera limits.
+- **Really joining the two maps: not planned.** The kept land is models only (no collision, monsters, chests or scripts), and the game runs one map at a time, each with its own script (m01.stb, field.stb).
+- **Hiding the switch instead** (nothing of this is tested): the kept land shows through the gate; the hero walks on by himself for a moment while the camera follows; behind that the game changes maps as usual; he gets control back at the same spot with the same facing. Because the game really changes maps, story scripts should start as they do now.
+- For it: town and field have the same scale (S 1) and Farebury's exact place is known (`TownOnField.exact`), so both views can match. The field's block files are already kept open, which may shorten the load (not measured).
+- Times now, from the 0.22.0 log (script start of the exit to the next map's script): town to field 3.3 and 3.8 s, field to town 2.7 s.
+- Hard parts: covering those seconds without it feeling like a pause; camera, light and music matching on both sides; townspeople vanish at the switch.
+- **First step, small, fits in Map Haacks:** show the kept land while walking in town too, not only in the map's flight, so the real field is seen through the open gate. Check the frame rate and the town camera's 750 m view. If that looks good, the rest is worth trying.
+
 ## Next steps (agreed direction with cloudhaacker, 2026-12-30; 1 is done, 2 works since 0.19.0, always on since 0.20.0; 4's Painted/Live choice is started)
 
 Order he gave: finish the 0.18.1 test, then the land round Farebury, then times of day. The painted art styles come later. He hopes a first public test release is close. The split between "before" and "after" the release is Claude's suggestion, not decided.
