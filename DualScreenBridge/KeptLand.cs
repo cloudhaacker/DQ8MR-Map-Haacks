@@ -30,7 +30,7 @@ namespace DualScreenBridge
             // much lower and the walls are stretched down to it. Up to 0.23.3 a second copy of the walls stood there, lower and a touch
             // smaller: from afar the two took turns, and the walls seemed to jump up and down (cloudhaacker).
             private const float Lower = 0.65f;
-            private static readonly Transform[] group = new Transform[3];       // the land, the gates, the ring of walls
+            private static readonly Transform[] group = new Transform[3];       // the land, the gates, the land under a town's own version of it
             private static PropertyInfo glueRoot;
             private static Material nothing;                    // for the parts of a model that are not to show
             private static readonly Regex effects = new Regex("smork|kemuri|^fire|flame|lightling|lightring", RegexOptions.IgnoreCase);
@@ -41,13 +41,27 @@ namespace DualScreenBridge
             // stand up to a metre apart and its south gate is turned 5 degrees more on the field (measured at the towers' tops, both halves fit
             // to a millimetre). The field's two gates are one model and move as one; the town's halves are copied and turned to meet them.
             private sealed class Half { public string Name, Bridge; public Vector3 From, To; public float Turn; }
-            private sealed class Gates { public float Turn; public Vector3 Shift; public Half[] Halves; public string Ground; public string[] Gone; }
+            private sealed class Gates { public float Turn; public Vector3 Shift; public Half[] Halves = new Half[0]; public string Ground = ""; public string[] Gone = new string[0], Back = new string[0]; public Regex Hide; public float Under = Lower; public int Map; }
             private static readonly Dictionary<string, Gates> gateFit = new Dictionary<string, Gates>
             {
-                { "m01", new Gates { Turn = -0.542f, Shift = new Vector3(0.4354f, 0f, 0.5322f), Ground = "m01g01-m", Gone = new[] { "m1_02____n1", "m1_12____n1" }, Halves = new[] {
+                { "m01", new Gates { Map = 1, Turn = -0.542f, Shift = new Vector3(0.4354f, 0f, 0.5322f), Ground = "m01g01-m", Gone = new[] { "m1_02____n1", "m1_12____n1" }, Halves = new[] {
                     new Half { Name = "p01_m01g02-1", Bridge = "m01g10-m-1", From = new Vector3(0f, 0f, 28.276f), To = new Vector3(0.193f, 0f, 27.834f), Turn = -0.542f },
                     new Half { Name = "p01_m01g02-0", Bridge = "m01g10-m-0", From = new Vector3(38.042f, 0f, -58.865f), To = new Vector3(37.849f, 0f, -58.423f), Turn = -5.542f } } } },
+                // 0.29.0: an open village, one way in, no gate cut in two. Its file brings its surroundings along: the same land as the field's
+                // blocks g_24 and g_25 (same corners to a centimetre, which also gives its exact place), but with room made for the village: the
+                // pond, the stream, the sunken paths. So those two stand in for the field's own, which goes 4 m down and only fills what
+                // the village's version lacks at the edges. Its far mountains, its piece of f_25 and its signpost are the field's anyway.
+                { "m02", new Gates { Map = 25, Under = 0.1f, Back = new[] { "g24_01-m1", "sakug24", "g25_01-m1" }, Hide = new Regex("^(null29|f_11|p01_m02g03)$") } },
             };
+            private const float BackDown = 4f;
+            private static readonly HashSet<string> backs = Backs();
+            private static HashSet<string> Backs() { var all = new HashSet<string>(); foreach (Gates g in gateFit.Values) foreach (string n in g.Back) all.Add(n); return all; }
+
+            private static bool Within(Transform t, Regex names)
+            {
+                if (names != null) for (; t != null; t = t.parent) if (names.IsMatch(t.name)) return true;
+                return false;
+            }
             // 0.26.0: the town's lawn and river banks go altogether while the land is there. They reach past the walls and lay over the field's
             // paths to the bridges (cloudhaacker); the field has its own grass under all of it, the gardens inside included.
             // 0.24.1: the bridges go with the town's gates; the field's own, a few degrees off and half a metre lower, showed beside them. They
@@ -327,7 +341,7 @@ namespace DualScreenBridge
                 Transform at = q.Go.transform;
                 at.localPosition = r.transform.position; at.localRotation = r.transform.rotation; at.localScale = r.transform.lossyScale;
                 MeshRenderer own = q.Go.GetComponent<MeshRenderer>();
-                if (q.Town.Length > 0) set = q.Town;
+                if (q.Town.Length > 0) set = q.Town; else if (set.Length == 0 && backs.Contains(r.name)) set = "back";
                 Material[] mats = r.sharedMaterials;
                 for (int i = 0; i < mats.Length; i++)
                 {
@@ -375,11 +389,16 @@ namespace DualScreenBridge
                 Gates fit;
                 if (!gateFit.TryGetValue(Code(here) ?? "", out fit)) return;
                 Part();
-                int copied = 0, lawn = 0;
+                int copied = 0, lawn = 0, hidden = 0;
                 if (block == null) block = new MaterialPropertyBlock();
                 foreach (MeshRenderer r in UnityEngine.Object.FindObjectsOfType<MeshRenderer>())
                 {
                     if (r == null || r.name.StartsWith("MapHaacks")) continue;                 // switched off too: TownOutside does that to the bridges
+                    if (setMode == 2 && Within(r.transform, fit.Hide))
+                    {
+                        Mask(r); hidden++;
+                        continue;
+                    }
                     Transform up = r.transform.parent;
                     foreach (Half h in fit.Halves)
                     {
@@ -404,11 +423,7 @@ namespace DualScreenBridge
                         at.localScale = size; at.localRotation = turn; at.localPosition = h.To - turn * Vector3.Scale(size, h.From);
                         // The town's own gets a see-through material. Switched off (0.24.0) it came back, most likely by the game's own check of
                         // what is in view, and the two took turns: his flickering gates.
-                        Material[] own0 = r.sharedMaterials;
-                        lawns.Add(new KeyValuePair<Renderer, Material[]>(r, own0));
-                        var none = new Material[own0.Length];
-                        for (int i = 0; i < none.Length; i++) none[i] = Nothing();
-                        r.sharedMaterials = none; copied++;
+                        Mask(r); copied++;
                         break;
                     }
                     if (setMode != 2 || r.name != fit.Ground) continue;
@@ -419,7 +434,16 @@ namespace DualScreenBridge
                     lawns.Add(new KeyValuePair<Renderer, Material[]>(r, before));
                     r.sharedMaterials = mats;
                 }
-                if (flights < 8) Say(copied + " pieces of the town's gates and bridges turned to meet the field's (8 expected); " + lawn + " parts of its own lawn and banks left out");
+                if (flights < 8) Say(copied + " pieces of the town's gates and bridges turned to meet the field's (" + fit.Halves.Length * 4 + " expected); " + lawn + " parts of its own lawn and banks and " + hidden + " pieces of its own far surroundings left out");
+            }
+
+            private static void Mask(Renderer r)
+            {
+                Material[] own = r.sharedMaterials;
+                lawns.Add(new KeyValuePair<Renderer, Material[]>(r, own));
+                var none = new Material[own.Length];
+                for (int i = 0; i < none.Length; i++) none[i] = Nothing();
+                r.sharedMaterials = none;
             }
 
             private static void Part()
@@ -488,6 +512,8 @@ namespace DualScreenBridge
                 if (setFor != int.MinValue) Home();
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 string code = Code(here);
+                Gates fit;
+                if (!gateFit.TryGetValue(code ?? "", out fit)) fit = null;
                 int land = 0, walls = 0, inside = 0, now = Now, noShader = 0, noPicture = 0;
                 foreach (var kv in copies)
                 {
@@ -499,7 +525,9 @@ namespace DualScreenBridge
                     bool show;
                     if (q.Town == code)
                     {
-                        show = true; walls++;
+                        // Where the town is whole by itself the field's small model of it stays away.
+                        show = fit == null || fit.Halves.Length > 0;
+                        if (show) walls++;
                         int n;
                         Put(q.Go, group[1], wallParts.TryGetValue(q.Name, out n) ? GateParts(q.Mats, n) : q.Mats, q.Glued);
                     }
@@ -512,21 +540,16 @@ namespace DualScreenBridge
                         if (hits == 9) inside++;
                         show = now == 2 && hits < 9;
                         if (show) land++;
-                        if (q.Name == FieldBridges && gateFit.ContainsKey(code ?? ""))
-                        {
-                            Put(q.Go, group[0], NoBridges(q.Mats), q.Glued);
-                        }
+                        if (fit != null && fit.Halves.Length > 0 && q.Name == FieldBridges) Put(q.Go, group[0], NoBridges(q.Mats), q.Glued);
+                        if (fit != null && Array.IndexOf(fit.Back, q.Name) >= 0) Put(q.Go, group[2], q.Mats, q.Glued);
                     }
                     if (q.Go.activeSelf != show) q.Go.SetActive(show);
                 }
                 // Farebury's ring is 10 high and the town's own wall 10.75; the gates' fronts go up to 11.75. A touch wider than the town, or
                 // faces of both lie in one plane and flicker.
-                Lay(group[0], p, 1f, 1f);
-                Gates fit;
-                if (gateFit.TryGetValue(code ?? "", out fit))
-                {
-                    LayGates(group[1], p, fit);
-                }
+                Lay(group[0], p, 1f, 1f, fit != null ? fit.Under : Lower);
+                Lay(group[2], p, 1f, 1f, BackDown);
+                if (fit != null) LayGates(group[1], p, fit);
                 else Lay(group[1], p, 1.003f, (11.75f + Lower) / 11.75f);
                 setFor = here; setMode = now;
                 Say(string.Format(CultureInfo.InvariantCulture, "town {0}, mode {1}: {2} wall pieces and {3} land pieces of {4} from {5} blocks set down in {6} ms; {7} inside the town left out; {8} materials, {9} without a shader, {10} without a picture", here, now, walls, land, pieces.Count, kept.Count, watch.ElapsedMilliseconds, inside, copies.Count, noShader, noPicture));
@@ -543,14 +566,14 @@ namespace DualScreenBridge
 
             // The field's coordinates into the town's: less the offset, turned by R, shrunk by S. Wider from the town's middle, taller from the
             // ground, and all of it Lower down.
-            private static void Lay(Transform g, Place p, float wider, float taller)
+            private static void Lay(Transform g, Place p, float wider, float taller, float under = Lower)
             {
                 Quaternion turn = Quaternion.Euler(0f, p.R, 0f);
                 Vector3 mid = new Vector3(8f, 0f, -30f);
                 g.localScale = new Vector3(wider, taller, wider) / p.S;
                 g.localRotation = turn;
                 Vector3 at = mid * (1f - wider) + turn * new Vector3(-p.Tx, 0f, -p.Tz) * (wider / p.S);
-                at.y = -p.Ty * taller / p.S - Lower;
+                at.y = -p.Ty * taller / p.S - under;
                 g.localPosition = at;
             }
 
@@ -636,7 +659,7 @@ namespace DualScreenBridge
 
             private static void Drop()
             {
-                FieldFill.Return(); Part(); ClearTown();
+                FieldFill.Return(); Part(); ClearTowns();
                 LetGo();
                 shown = false; job = null; told = world = false;
                 if (root != null) UnityEngine.Object.Destroy(root);

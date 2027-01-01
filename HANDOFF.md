@@ -8,7 +8,7 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-31): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("Map Haacks 0.22.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.28.0 (the land and the town load by themselves; built, untested in game) on top of 0.27.0 (camera limits; no detailed result from him yet, "let's start on the next one"), MapCamera 0.7.3.
+- Versions: Map Haacks 0.29.0 (the next town, several towns kept at once) on top of 0.28.0 (loading by itself) and 0.27.0 (camera limits). All three built, untested in game: his last session (log 27-01-01_00-10-29) still ran 0.26.0, which worked, MapCamera 0.7.3.
 - Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: he plays on to the next town (log + gates.txt from there); meanwhile the real outer walls in town, and all times of day in one go; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
@@ -1613,6 +1613,17 @@ Order agreed with him: (1) loading by itself, (2) the next towns, (3) markers on
 - The field picture's tiles load in the town too (`FillHere`).
 - To read in the log: "the land loaded by itself: N files in X s, longest frame meanwhile Y ms".
 - Not yet: interiors (a save in a church starts loading once he steps outside into the town).
+
+## Map Haacks 0.29.0: the next town, m02 (2027-01-01, built, untested in game)
+
+Everything about m02 (map 25) comes from the game's files, drawn offline; nothing of it has been seen in game yet.
+
+- One way in, no gate cut in two, so nothing to join (`Gates.Halves` empty).
+- Place: S 1, R 0, T (-2071.832, -840.466), height 31.501. The old value was fitted on the field's small model and 10 m off: that model stands elsewhere than the real town. The true place comes from the fence `sakug24` and the corners of the land, which are in both files and agree to a centimetre. **m03's value was fitted on the model too: measure it again the same way.**
+- The town's file brings its own version of the blocks g_24 and g_25, with room for the pond, the stream and the sunken paths. It stands in for the field's own: `Gates.Back` names the field's pieces, which go 4 m down (`BackDown`, `group[2]`, material set "back") and only fill holes at the edges. `Gates.Hide` names the town's far mountains, its piece of f_25 and its signpost, which the field has anyway. `Gates.Under` = 0.1: how far the rest of the land lies under the town (Farebury keeps 0.65).
+- Several kept towns at once: `KeptPlace` in `towns` replaces the single-town statics. The field's small models are found by the parent `p01_f01mXX`, not by the piece's own name (the sails are called `kaza01`).
+- After a restart only towns he has visited with 0.29+ load on the field (`UserData/DualScreenBridge/towns_seen.txt`; m01 always), so the map never shows more than he knows.
+- Expected leftover: a strip of meadow where a bit of river should be, on the east side.
 
 ## Later idea: no visible loading between town and field (cloudhaacker, 2026-12-31; not started)
 

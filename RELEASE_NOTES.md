@@ -2,6 +2,11 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.29.0 (test build)
+
+- The land trial: the town after Farebury gets the same treatment, in its own live map and on the field's. Both towns can stand on the field at once.
+- After a restart, only towns you have visited come back on the field's live map.
+
 ## 0.28.0 (test build)
 
 - The land trial: the land and the town load by themselves after a restart, once you have been on the field with this version and all of it was kept.

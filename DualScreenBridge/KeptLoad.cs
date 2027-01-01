@@ -37,7 +37,7 @@ namespace DualScreenBridge
             private static string worldName = "", sceneName = "", townFile = "";
             private static int sceneCord, selfHere = int.MinValue;
             private static Scene scene;
-            private static bool selfOff, hooked, unwanted, listRead, listTold, townRaw;
+            private static bool selfOff, hooked, unwanted, listRead, listTold;
             private static float stepAt, freeSince, nextAt, selfBegan, worst;
             private static int selfBlocks;
 
@@ -117,11 +117,11 @@ namespace DualScreenBridge
                         queues = sceneQueues;
                         try
                         {
-                            if (sceneCord == Town) { Gates fit; if (townTodo != null && gateFit.TryGetValue(townCode, out fit)) CopyTown(fit); }
+                            if (sceneCord == Town) { if (copying != null) CopyTown(); }
                             else if (job != null) Copy();
                         }
                         finally { queues = null; }
-                        if (sceneCord == Town) { if (townTodo != null) return; townRaw = true; }
+                        if (sceneCord == Town) { if (copying != null) return; KeptPlace t; if (towns.TryGetValue(townFile, out t)) t.Raw = true; }
                         else { if (job != null) return; selfBlocks++; }
                         Close();
                         if (sceneCord != Town && Whole)
@@ -139,12 +139,11 @@ namespace DualScreenBridge
                 if (here == MapGeo.FieldMap)
                 {
                     // The land there comes from the game itself (Collect). Then the town's own file, if he hasn't been in the town yet.
-                    if (!Whole || townDone || townTodo != null || job != null || fieldOff) return false;
+                    if (!Whole || copying != null || job != null || fieldOff) return false;
                     foreach (var kv in gateFit)
                     {
-                        int map = int.MinValue;
-                        foreach (var c in codes) if (c.Value == kv.Key) map = c.Key;
-                        if (map == int.MinValue || !exact.ContainsKey(kv.Key)) continue;
+                        // Only towns he has been to: the map must not show more than he knows.
+                        if (towns.ContainsKey(kv.Key) || !exact.ContainsKey(kv.Key) || !Been(kv.Key)) continue;
                         townFile = kv.Key;
                         return Begin(Town, kv.Key, "map/" + kv.Key + "/" + kv.Key + ".unity3d");
                     }
@@ -225,7 +224,7 @@ namespace DualScreenBridge
                 sceneQueues = Queues(from);
                 List<Renderer> todo = Pick(from);
                 if (todo == null) todo = new List<Renderer>();
-                if (sceneCord == Town) { Gates fit; if (gateFit.TryGetValue(townFile, out fit)) foreach (var c in codes) if (c.Value == townFile) { StartTown(townFile, c.Key, from, todo, fit); break; } return; }
+                if (sceneCord == Town) { StartTown(townFile, from, todo); return; }
                 // Where they stand is read now: switched off, they may not know it any more.
                 var boxes = new Bounds[todo.Count];
                 for (int i = 0; i < boxes.Length; i++) boxes[i] = todo[i].bounds;
@@ -270,7 +269,7 @@ namespace DualScreenBridge
                 if (step == Step.Opening) { step = Step.Idle; return; }     // the files stay open for next time
                 if (step == Step.Building && !(scene.IsValid() && scene.isLoaded)) { unwanted = true; return; }         // it is put away when it arrives
                 if (job != null && job.Self) Abandon();
-                if (sceneCord == Town && townTodo != null) ClearTown();
+                if (sceneCord == Town && copying != null) ClearTown(copying.Code);
                 Close();
             }
 

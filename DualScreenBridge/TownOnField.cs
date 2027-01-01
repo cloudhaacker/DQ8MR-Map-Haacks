@@ -65,12 +65,12 @@ namespace DualScreenBridge
         // 0.23.1: where the towns really stand, read from the game's own files: the field holds its model of a town (p01_f01m01 for Farebury)
         // under a node with that town's coordinates. Ty is the height of the town's 0 here. The list above stays for the photo on the field,
         // which lies higher up and was lined up by eye.
-        // m02: the node's numbers, checked against the town's own model. m03: its copy on the field stands a quarter turn and some way off in
+        // m02 (0.29.0): from the land and the fence that are in both files, to a centimetre; the field's small model stands 10 m off. m03: its copy on the field stands a quarter turn and some way off in
         // its node; fitted on the town's model, good to about half a metre.
         private static readonly Dictionary<string, Place> exact = new Dictionary<string, Place>
         {
             { "m01", new Place { S = 1f, R = 38.1205f, Tx = -1594.090f, Tz = -1305.542f, Ty = 30f } },
-            { "m02", new Place { S = 1f, R = 0f, Tx = -2069.17f, Tz = -830.83f, Ty = 31.58f } },
+            { "m02", new Place { S = 1f, R = 0f, Tx = -2071.832f, Tz = -840.466f, Ty = 31.501f } },
             { "m03", new Place { S = 1f, R = 270f, Tx = -1605.465f, Tz = -243.896f, Ty = 0f } },
         };
         private static bool Exact(int map, out Place p) { return exact.TryGetValue(Code(map), out p); }
