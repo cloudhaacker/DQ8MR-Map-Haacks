@@ -40,6 +40,7 @@ namespace DualScreenBridge
         public static void Tick(bool want, Camera seen)
         {
             if (failed) return;
+            if (lent) { if (!want) return; Return(); }          // laid round a town now
             try
             {
                 if (!read) Read();
@@ -86,6 +87,65 @@ namespace DualScreenBridge
             }
         }
 
+        // ---- 0.24.0: round a town too. Where the field's real land stands round the town (TownOnField.Kept), its gaps are the field's own:
+        // the mountains without a back, the flat base that sticks out over the sea, bare sea where nothing was modelled. The same tiles fill
+        // them, laid down with the land. Drawn after everything solid and before smoke and fire (23000), which the town has.
+        private static bool lent, lentLight;
+        private static float lightAt = -100f;
+        private static Material[] townMats;
+        private const int TownQueue = 22960;
+
+        internal static bool Lend(Vector3 at, Quaternion turn, float scale)
+        {
+            if (failed || hiddenByKey || root == null || tiles.Count == 0 || next < tiles.Count) return false;
+            Strays(false);
+            if (townMats == null)
+            {
+                townMats = new Material[3];
+                for (int i = 0; i < 3; i++) townMats[i] = new Material(mat.shader) { hideFlags = HideFlags.HideAndDontSave, renderQueue = TownQueue + i };
+            }
+            root.transform.position = at; root.transform.rotation = turn; root.transform.localScale = Vector3.one * scale;
+            under.transform.localPosition = new Vector3(0f, underY, 0f);
+            cover.transform.localPosition = new Vector3(0f, height + 0.8f, 0f);
+            patch.transform.localPosition = new Vector3(0f, height + extra + 0.5f, 0f);
+            Dress(under, townMats[0], 0); Dress(patch, townMats[1], 0); Dress(cover, townMats[2], 0);
+            cover.SetActive(true); bed.SetActive(false);
+            lent = true; lentLight = false;
+            root.SetActive(true);
+            return true;
+        }
+
+        // Every frame of the town's flight: the light once, and the game's fog away as the camera climbs, as on the field.
+        internal static void InTown(Camera seen, float up)
+        {
+            if (!lent || seen == null) return;
+            if (!lentLight)
+            {
+                lentLight = true;
+                // A photo of the town takes everything away for a frame or more: no new look at the light for that.
+                if (Time.unscaledTime - lightAt > 20f) { MatchLight(seen); foreach (Material m in townMats) m.color = light; }
+                lightAt = Time.unscaledTime;
+            }
+            float a = Mathf.Clamp01((up - 25f) / 55f);
+            FogLift.On(seen, a * a * (3f - 2f * a));
+        }
+
+        internal static void Return()
+        {
+            if (!lent) return;
+            lent = false;
+            if (root == null) return;
+            root.SetActive(false);
+            root.transform.position = Vector3.zero; root.transform.rotation = Quaternion.identity; root.transform.localScale = Vector3.one;
+            Dress(under, mat, 0); Dress(patch, mat, 1); Dress(cover, mat, 2);
+            cover.SetActive(false); bed.SetActive(true);
+        }
+
+        private static void Dress(GameObject layer, Material m, int order)
+        {
+            foreach (Renderer r in layer.GetComponentsInChildren<Renderer>(true)) { r.sharedMaterial = m; r.sortingOrder = order; }
+        }
+
         // Near clip for a camera "up" units above the ground (also used by the map key's own flight on the field).
         internal static float Near(float near, float up) { return Mathf.Max(near, Mathf.Min(0.1f * (up - 20f), 500f)); }
 
@@ -99,7 +159,8 @@ namespace DualScreenBridge
             if (land == null || seen == null) return;
             const int N = 100, Fine = 4;                       // 0.16.2: 1 unit a pixel, about what the screen shows, then averaged
             float half = N * landCell / 2f;                    // 400 units across
-            Vector3 mid = GameApi.HeroTransform() != null ? GameApi.HeroTransform().position : seen.transform.position;
+            // In a town the land lies turned and shifted: everything here counts in the field's own coordinates, and our root turns it.
+            Vector3 mid = lent ? root.transform.InverseTransformPoint(new Vector3(8f, 0f, -30f)) : GameApi.HeroTransform() != null ? GameApi.HeroTransform().position : seen.transform.position;
             int i0 = Mathf.RoundToInt((landX - mid.x) / landCell) - N / 2, j0 = Mathf.RoundToInt((mid.z - landZ) / landCell) - N / 2;
             var off = new List<Renderer>();
             bool fog = RenderSettings.fog, shown = root.activeSelf;
@@ -116,7 +177,8 @@ namespace DualScreenBridge
                     string n = r.name.ToLowerInvariant();
                     Transform p = r.transform.parent;
                     bool sea = p != null && p.name.StartsWith("world") && n.StartsWith("sea");
-                    if (sea || r is SkinnedMeshRenderer || r is ParticleSystemRenderer || n.StartsWith("maphaacks") || n.StartsWith("back") || n.Contains("farthest") || n.Contains("sky")) { r.enabled = false; off.Add(r); }
+                    if (lent) sea = !n.StartsWith("maphaacks_") || n.StartsWith("maphaacks_sea");      // only the kept land
+                    if (sea || r is SkinnedMeshRenderer || r is ParticleSystemRenderer || !lent && n.StartsWith("maphaacks") || n.StartsWith("back") || n.Contains("farthest") || n.Contains("sky")) { r.enabled = false; off.Add(r); }
                 }
                 RenderSettings.fog = false;
                 rt = RenderTexture.GetTemporary(N * Fine, N * Fine, 24, RenderTextureFormat.ARGB32);
@@ -126,7 +188,7 @@ namespace DualScreenBridge
                 cam.enabled = false;
                 cam.ResetProjectionMatrix();
                 cam.orthographic = true;
-                cam.orthographicSize = half;
+                cam.orthographicSize = half * root.transform.localScale.x;
                 cam.aspect = 1f;
                 cam.rect = new Rect(0, 0, 1, 1);
                 cam.clearFlags = CameraClearFlags.SolidColor;
@@ -135,8 +197,8 @@ namespace DualScreenBridge
                 cam.farClipPlane = 2000f;
                 cam.layerCullDistances = new float[32];
                 cam.useOcclusionCulling = false;
-                go.transform.rotation = Quaternion.Euler(90f, 180f, 0f);
-                go.transform.position = new Vector3(landX - (i0 + N / 2) * landCell, 1000f, landZ + (j0 + N / 2) * landCell);
+                go.transform.rotation = root.transform.rotation * Quaternion.Euler(90f, 180f, 0f);
+                go.transform.position = root.transform.TransformPoint(new Vector3(landX - (i0 + N / 2) * landCell, 1000f, landZ + (j0 + N / 2) * landCell));
                 cam.targetTexture = rt;
                 cam.Render();
                 cam.targetTexture = null;
@@ -150,6 +212,7 @@ namespace DualScreenBridge
                     for (int i = 0; i < N; i++)
                     {
                         int x = i0 + i, y = j0 + j;
+                        if (lent && (i - N / 2) * (i - N / 2) + (j - N / 2) * (j - N / 2) < 350) continue;       // the town itself
                         if (x < 0 || y < 0 || x >= landW || y >= landH) continue;
                         Color32 pic = land[(landH - 1 - y) * landW + x];
                         if (pic.a < 250) continue;
@@ -362,6 +425,7 @@ namespace DualScreenBridge
         // A new picture was made: everything of the old one goes, the new tiles load one by one.
         internal static void Reload()
         {
+            Return();
             Strays(false);
             if (root != null) UnityEngine.Object.Destroy(root);
             root = under = patch = cover = bed = null;

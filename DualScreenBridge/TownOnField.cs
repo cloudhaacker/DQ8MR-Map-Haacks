@@ -269,6 +269,7 @@ namespace DualScreenBridge
 
         private static void Capture(int map)
         {
+            Kept.Hide();                        // the town as it is; back next frame
             Camera main = MainCamera();
             Transform hero = GameApi.HeroTransform();
             if (main == null || hero == null) { Log("town " + map + ": no camera or hero to photograph from"); return; }

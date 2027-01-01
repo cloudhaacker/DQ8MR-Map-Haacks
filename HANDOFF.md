@@ -8,7 +8,7 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-31): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("Map Haacks 0.22.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.23.4 (walls no longer jump) on top of 0.23.3 (the kept land with its textures, shaders, sea and far peaks); both built, untested in game, on top of 0.23.2 (tested with the photo tour: everything stands in the right place, but black and grey), MapCamera 0.7.3.
+- Versions: Map Haacks 0.24.0 (gates closed, gaps filled and field grass round Farebury; built, untested in game) on top of 0.23.4 (tested 2026-12-31: land, sea, peaks and textures all there, 9 to 13 ms a frame), MapCamera 0.7.3.
 - Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: he plays on to the next town (log + gates.txt from there); meanwhile the real outer walls in town, and all times of day in one go; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
@@ -1550,6 +1550,15 @@ His photo tour, four screenshots and the log of 0.23.2: walls, gates, land and t
 His remark on 0.23.2: the walls and gates kept popping up and down by themselves, and the walls didn't reach the top. Likely causes, from the code and the game's files (not seen in motion): the second, lower copy of the walls (their "feet") and the first took turns being in front; and 41 of 380 wall faces lay in one plane with faces of the town's own. The field's ring of walls is 10 high, the town's wall 10.75.
 - One copy only, in two groups: gates (parts 0 to 3 and the doors) and ring (part 4; its other parts get a see-through material). Both go 0.65 down and are stretched: the ring up to 10.75, the gates' fronts keep 11.75. Both 0.3% wider than the town.
 - The camera's near limit goes up with its height whenever kept pieces show, not only with all the land, for finer depth.
+
+## Map Haacks 0.24.0: gates closed, gaps filled (2026-12-31, built, untested in game)
+
+His result for 0.23.4: "a whole lot better". 58 of 58 blocks, 198 materials, 0 without shader or picture, 9 to 13 ms a frame. He did not say whether the walls still jump. His two findings: one gate lines up, the other is off; and the field's gaps are back.
+- **Gates:** each gate is one model cut in two: the field has the outside, the town the inside. North they stand 0.97 m apart, south 1.27 m, and the south one is turned 5.000 degrees more on the field. Measured at the towers' tops (height 14.65); the halves fit to 1 mm. The field's two gates are one unreadable model, so they move as one (`gateFit`: turn and shift), and the town's halves (`p01_m01g02-0/-1`, 3 pieces each) are copied, turned to meet them and 1.5% smaller (no faces in one plane); the town's own are off meanwhile. `Join` / `Part`.
+- **Gaps:** `FieldFill.Lend` lays the field's tiles (under, patch, cover; not the seabed) down with the kept land, at queue 22960 to 22962: after everything solid, before smoke. `MatchLight` works in the field's coordinates through the root, leaving out the town itself. Fog lifted with height as on the field. Checked offline: no filled spot within the town.
+- **Dark grass by the gates:** the town's lawn material `m1_02____n1` gets the field's grass picture at 0.392 of its scale during the flight, inside the walls too. Drawn offline: the patches are gone.
+- `Kept.Hide()` before the town is photographed (`Capture`, `Land.Above`), so the photos show the town's own gates and lawn.
+- Other towns need their own `gateFit` entry, if their gates are cut like this.
 
 ## Later idea: no visible loading between town and field (cloudhaacker, 2026-12-31; not started)
 

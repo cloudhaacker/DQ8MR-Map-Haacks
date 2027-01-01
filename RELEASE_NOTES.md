@@ -2,6 +2,10 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.24.0 (test build)
+
+- The land trial: Farebury's gates close up into whole towers, the painted gaps of the field are filled round the town too, and the dark grass by the gates matches the field.
+
 ## 0.23.4 (test build)
 
 - Farebury's outer walls and gates should no longer jump up and down, and they reach the top of the town's own wall.

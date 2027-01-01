@@ -344,6 +344,7 @@ namespace DualScreenBridge
             // Runs with only the town's ground on: no people, sky, houses, trees or pieces of ours. shoot gets the camera and the pieces.
             private static void Above(int w, int h, Action<Camera, List<Renderer>> shoot)
             {
+                Kept.Hide();                        // the town as it is; back next frame
                 Camera main = MainCamera();
                 if (main == null) throw new Exception("no camera");
                 float allArea = w * (float)h;

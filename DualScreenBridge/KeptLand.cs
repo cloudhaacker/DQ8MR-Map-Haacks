@@ -36,6 +36,22 @@ namespace DualScreenBridge
             private static readonly Regex townModel = new Regex(@"^p01_f01(m\d\d)");
             // The town's model on the field holds walls, gates, houses and roofs in one; of Farebury's nine parts the first five are the walls.
             private static readonly Dictionary<string, int> wallParts = new Dictionary<string, int> { { "f01m01_01-m0", 5 } };      // the last of them is the ring
+            // 0.24.0: a gate is one model cut in two. The field has its outside, the town its inside, and each alone is open at the back. Farebury's
+            // stand up to a metre apart and its south gate is turned 5 degrees more on the field (measured at the towers' tops, both halves fit
+            // to a millimetre). The field's two gates are one model and move as one; the town's halves are copied and turned to meet them.
+            private sealed class Half { public string Name; public Vector3 From, To; public float Turn; }
+            private sealed class Gates { public float Turn; public Vector3 Shift; public Half[] Halves; public string Lawn; public float LawnScale; }
+            private static readonly Dictionary<string, Gates> gateFit = new Dictionary<string, Gates>
+            {
+                { "m01", new Gates { Turn = -0.542f, Shift = new Vector3(0.4354f, 0f, 0.5322f), Lawn = "m1_02____n1", LawnScale = 0.392f, Halves = new[] {
+                    new Half { Name = "p01_m01g02-1", From = new Vector3(0f, 0f, 28.276f), To = new Vector3(0.193f, 0f, 27.834f), Turn = -0.542f },
+                    new Half { Name = "p01_m01g02-0", From = new Vector3(38.042f, 0f, -58.865f), To = new Vector3(37.849f, 0f, -58.423f), Turn = -5.542f } } } },
+            };
+            private const string FieldGrass = "f01g01_01____n1__s1|";
+            private static readonly List<Renderer> away = new List<Renderer>();                 // the town's own, off while the copies show
+            private static readonly List<GameObject> halves = new List<GameObject>();
+            private static readonly List<KeyValuePair<Renderer, Material[]>> lawns = new List<KeyValuePair<Renderer, Material[]>>();
+            private static readonly List<Material> lawnMats = new List<Material>();
             private static readonly List<Piece> pieces = new List<Piece>();
             private static readonly List<int> kept = new List<int>();
             private static readonly Dictionary<int, float> seen = new Dictionary<int, float>();
@@ -89,7 +105,14 @@ namespace DualScreenBridge
                         Tint();
                         root.SetActive(true);
                         shown = true; sum = 0f; frames = 0; flights++;
+                        Join(here);
+                        if (setMode == 2)
+                        {
+                            bool lent = FieldFill.Lend(group[0].position, group[0].rotation, group[0].localScale.x);
+                            if (flights < 8) Say("the field's painted gaps " + (lent ? "filled here too" : "can't be filled: its picture isn't all loaded"));
+                        }
                     }
+                    FieldFill.InTown(MapKey.FlyCamera, MapKey.FlyCamera.transform.position.y);
                     sum += Time.unscaledDeltaTime; frames++;
                 }
                 catch (Exception e)
@@ -104,6 +127,8 @@ namespace DualScreenBridge
             {
                 if (!shown) return;
                 shown = false;
+                FieldFill.Return();
+                Part();
                 if (root != null) root.SetActive(false);
                 if (flights <= 12) Say(string.Format(CultureInfo.InvariantCulture, "that flight: mode {0}, {1:0.0} ms a frame", setMode, sum * 1000f / Mathf.Max(1, frames)));
             }
@@ -302,6 +327,70 @@ namespace DualScreenBridge
                 setFor = int.MinValue; setMode = -1;
             }
 
+            // The town's halves of the gates meet the field's, and its lawn outside the walls gets the field's grass. Part puts all back.
+            private static void Join(int here)
+            {
+                Gates fit;
+                if (!gateFit.TryGetValue(Code(here) ?? "", out fit)) return;
+                Part();
+                int copied = 0, lawn = 0;
+                Texture grass = null;
+                if (setMode == 2) foreach (var kv in copies) if (kv.Key.StartsWith(FieldGrass) && kv.Value != null && kv.Value.mainTexture != null) { grass = kv.Value.mainTexture; break; }
+                if (block == null) block = new MaterialPropertyBlock();
+                foreach (MeshRenderer r in UnityEngine.Object.FindObjectsOfType<MeshRenderer>())
+                {
+                    if (r == null || !r.enabled || r.name.StartsWith("MapHaacks")) continue;
+                    Transform up = r.transform.parent;
+                    foreach (Half h in fit.Halves)
+                    {
+                        if (up == null || up.name != h.Name || r.isPartOfStaticBatch && glueRoot == null) continue;
+                        // A touch smaller than the field's half, or their side walls lie in one plane and flicker.
+                        var at = new GameObject("MapHaacksGate").transform;
+                        at.SetParent(root.transform, false);
+                        Quaternion turn = Quaternion.Euler(0f, h.Turn, 0f);
+                        Vector3 size = new Vector3(0.985f, 1f, 0.985f);
+                        GameObject go = UnityEngine.Object.Instantiate(r.gameObject, at, false);
+                        halves.Add(at.gameObject);
+                        Strip(go);
+                        go.name = "MapHaacks_gate";
+                        go.transform.localPosition = r.transform.position; go.transform.localRotation = r.transform.rotation; go.transform.localScale = r.transform.lossyScale;
+                        MeshRenderer own = go.GetComponent<MeshRenderer>();
+                        if (r.isPartOfStaticBatch) glueRoot.SetValue(own, at, null);
+                        own.sharedMaterials = r.sharedMaterials;
+                        r.GetPropertyBlock(block);
+                        own.SetPropertyBlock(block.isEmpty ? null : block);
+                        own.enabled = true;
+                        at.localScale = size; at.localRotation = turn; at.localPosition = h.To - turn * Vector3.Scale(size, h.From);
+                        r.enabled = false; away.Add(r); copied++;
+                        break;
+                    }
+                    if (grass == null) continue;
+                    Material[] mats = r.sharedMaterials;
+                    Material[] before = null;
+                    for (int i = 0; i < mats.Length; i++)
+                    {
+                        if (mats[i] == null || mats[i].name.Replace(" (Instance)", "") != fit.Lawn) continue;
+                        if (before == null) before = (Material[])mats.Clone();
+                        mats[i] = new Material(mats[i]) { hideFlags = HideFlags.HideAndDontSave, mainTexture = grass, mainTextureScale = Vector2.one * fit.LawnScale };
+                        lawnMats.Add(mats[i]); lawn++;
+                    }
+                    if (before != null) { lawns.Add(new KeyValuePair<Renderer, Material[]>(r, before)); r.sharedMaterials = mats; }
+                }
+                if (flights < 8) Say(copied + " pieces of the town's gates turned to meet the field's (6 expected); " + lawn + " lawns with the field's grass");
+            }
+
+            private static void Part()
+            {
+                foreach (Renderer r in away) if (r != null) r.enabled = true;
+                away.Clear();
+                foreach (GameObject g in halves) if (g != null) UnityEngine.Object.Destroy(g);
+                halves.Clear();
+                foreach (var kv in lawns) if (kv.Key != null) kv.Key.sharedMaterials = kv.Value;
+                lawns.Clear();
+                foreach (Material m in lawnMats) if (m != null) UnityEngine.Object.Destroy(m);
+                lawnMats.Clear();
+            }
+
             private static void Put(GameObject go, int g, Material[] mats, bool glued)
             {
                 if (go.transform.parent != group[g]) go.transform.SetParent(group[g], false);
@@ -365,7 +454,16 @@ namespace DualScreenBridge
                 // Farebury's ring is 10 high and the town's own wall 10.75; the gates' fronts go up to 11.75. A touch wider than the town, or
                 // faces of both lie in one plane and flicker.
                 Lay(group[0], p, 1f, 1f);
-                Lay(group[1], p, 1.003f, (11.75f + Lower) / 11.75f);
+                Gates fit;
+                if (gateFit.TryGetValue(code ?? "", out fit))
+                {
+                    // The gates stand on the town's own ground at its height: no stretching, or the halves don't meet.
+                    Quaternion more = Quaternion.Euler(0f, fit.Turn, 0f), turn = Quaternion.Euler(0f, p.R, 0f);
+                    group[1].localScale = Vector3.one / p.S;
+                    group[1].localRotation = more * turn;
+                    group[1].localPosition = more * (turn * new Vector3(-p.Tx, -p.Ty, -p.Tz) / p.S) + fit.Shift;
+                }
+                else Lay(group[1], p, 1.003f, (11.75f + Lower) / 11.75f);
                 Lay(group[2], p, 1.003f, (10.75f + Lower) / 10f);
                 setFor = here; setMode = now;
                 Say(string.Format(CultureInfo.InvariantCulture, "town {0}, mode {1}: {2} wall pieces and {3} land pieces of {4} from {5} blocks set down in {6} ms; {7} inside the town left out; {8} materials, {9} without a shader, {10} without a picture", here, now, walls, land, pieces.Count, kept.Count, watch.ElapsedMilliseconds, inside, copies.Count, noShader, noPicture));
@@ -466,6 +564,7 @@ namespace DualScreenBridge
 
             private static void Drop()
             {
+                FieldFill.Return(); Part();
                 shown = false; job = null; told = world = false;
                 if (root != null) UnityEngine.Object.Destroy(root);
                 root = null;
