@@ -40,21 +40,21 @@ namespace DualScreenBridge
             // stand up to a metre apart and its south gate is turned 5 degrees more on the field (measured at the towers' tops, both halves fit
             // to a millimetre). The field's two gates are one model and move as one; the town's halves are copied and turned to meet them.
             private sealed class Half { public string Name, Bridge; public Vector3 From, To; public float Turn; }
-            private sealed class Gates { public float Turn; public Vector3 Shift; public Half[] Halves; public string Lawn; public float LawnScale; }
+            private sealed class Gates { public float Turn; public Vector3 Shift; public Half[] Halves; public string Ground; public string[] Gone; }
             private static readonly Dictionary<string, Gates> gateFit = new Dictionary<string, Gates>
             {
-                { "m01", new Gates { Turn = -0.542f, Shift = new Vector3(0.4354f, 0f, 0.5322f), Lawn = "m1_02____n1", LawnScale = 0.392f, Halves = new[] {
+                { "m01", new Gates { Turn = -0.542f, Shift = new Vector3(0.4354f, 0f, 0.5322f), Ground = "m01g01-m", Gone = new[] { "m1_02____n1", "m1_12____n1" }, Halves = new[] {
                     new Half { Name = "p01_m01g02-1", Bridge = "m01g10-m-1", From = new Vector3(0f, 0f, 28.276f), To = new Vector3(0.193f, 0f, 27.834f), Turn = -0.542f },
                     new Half { Name = "p01_m01g02-0", Bridge = "m01g10-m-0", From = new Vector3(38.042f, 0f, -58.865f), To = new Vector3(37.849f, 0f, -58.423f), Turn = -5.542f } } } },
             };
-            private const string FieldGrass = "f01g01_01____n1__s1|";
+            // 0.26.0: the town's lawn and river banks go altogether while the land is there. They reach past the walls and lay over the field's
+            // paths to the bridges (cloudhaacker); the field has its own grass under all of it, the gardens inside included.
             // 0.24.1: the bridges go with the town's gates; the field's own, a few degrees off and half a metre lower, showed beside them. They
             // are two parts of a piece that also has the lamps, which stay.
             private const string FieldBridges = "d22_04-m";
             private static readonly HashSet<string> bridgeParts = new HashSet<string> { "f01m01_04____n1__s1", "f01m01_04____n1__zp1" };
             private static readonly List<GameObject> halves = new List<GameObject>();
             private static readonly List<KeyValuePair<Renderer, Material[]>> lawns = new List<KeyValuePair<Renderer, Material[]>>();
-            private static readonly List<Material> lawnMats = new List<Material>();
             private static readonly List<Piece> pieces = new List<Piece>();
             private static readonly List<int> kept = new List<int>();
             private static readonly Dictionary<int, float> seen = new Dictionary<int, float>();
@@ -260,7 +260,7 @@ namespace DualScreenBridge
                 if (setFor != int.MinValue) Home();
                 for (int done = 0; done < 30 && job.Next < job.Todo.Count; job.Next++)
                 {
-                    Piece q = Clone(job.Todo[job.Next], group[0]);
+                    Piece q = Clone(job.Todo[job.Next], group[0], "");
                     if (q == null) continue;
                     done++;
                     q.Cord = job.Cord;
@@ -275,8 +275,10 @@ namespace DualScreenBridge
                 else if (kept.Count == all.Count) FieldPhoto.Say("Kept land: all " + all.Count + " pieces of this continent kept", 4f);
             }
 
-            // A plain copy of one piece: model and materials.
-            private static Piece Clone(Renderer r, Transform into)
+            // A plain copy of one piece: model and materials. set: pieces that are laid down apart from the rest need materials of their own.
+            // Unity draws glued pieces of one model and one material in one go, all with the first one's root: the north bridge stood with
+            // the south bridge's turn, 10 m off (0.25.0), and that is probably where the second gate tops came from.
+            private static Piece Clone(Renderer r, Transform into, string set)
             {
                 MeshFilter f = r != null ? r.GetComponent<MeshFilter>() : null;
                 if (f == null || f.sharedMesh == null) return null;
@@ -303,13 +305,14 @@ namespace DualScreenBridge
                 Transform at = q.Go.transform;
                 at.localPosition = r.transform.position; at.localRotation = r.transform.rotation; at.localScale = r.transform.lossyScale;
                 MeshRenderer own = q.Go.GetComponent<MeshRenderer>();
+                if (q.Town.Length > 0) set = q.Town;
                 Material[] mats = r.sharedMaterials;
                 for (int i = 0; i < mats.Length; i++)
                 {
                     if (mats[i] == null) continue;
                     // The game has an own material for every piece; the same ones share a copy here, which draws faster.
                     Material c, m = mats[i];
-                    string key = m.name.Replace(" (Instance)", "") + "|" + (m.shader != null ? m.shader.GetInstanceID() : 0) + "|" + (m.HasProperty("_MainTex") && m.mainTexture != null ? m.mainTexture.GetInstanceID() : 0) + "|" + m.renderQueue;
+                    string key = m.name.Replace(" (Instance)", "") + "|" + (m.shader != null ? m.shader.GetInstanceID() : 0) + "|" + (m.HasProperty("_MainTex") && m.mainTexture != null ? m.mainTexture.GetInstanceID() : 0) + "|" + m.renderQueue + "|" + set;
                     if (!copies.TryGetValue(key, out c) || c == null) copies[key] = c = new Material(m) { hideFlags = HideFlags.HideAndDontSave };
                     mats[i] = c;
                 }
@@ -349,7 +352,6 @@ namespace DualScreenBridge
                 if (!gateFit.TryGetValue(Code(here) ?? "", out fit)) return;
                 Part();
                 int copied = 0, lawn = 0;
-                Texture grass = setMode == 2 ? Grass() : null;
                 if (block == null) block = new MaterialPropertyBlock();
                 foreach (MeshRenderer r in UnityEngine.Object.FindObjectsOfType<MeshRenderer>())
                 {
@@ -385,19 +387,15 @@ namespace DualScreenBridge
                         r.sharedMaterials = none; copied++;
                         break;
                     }
-                    if (grass == null || !r.enabled) continue;
-                    Material[] mats = r.sharedMaterials;
-                    Material[] before = null;
-                    for (int i = 0; i < mats.Length; i++)
-                    {
-                        if (mats[i] == null || Plain(mats[i].name) != fit.Lawn) continue;
-                        if (before == null) before = (Material[])mats.Clone();
-                        mats[i] = new Material(mats[i]) { hideFlags = HideFlags.HideAndDontSave, mainTexture = grass, mainTextureScale = Vector2.one * fit.LawnScale };
-                        lawnMats.Add(mats[i]); lawn++;
-                    }
-                    if (before != null) { lawns.Add(new KeyValuePair<Renderer, Material[]>(r, before)); r.sharedMaterials = mats; }
+                    if (setMode != 2 || r.name != fit.Ground) continue;
+                    Material[] before = r.sharedMaterials, mats = (Material[])before.Clone();
+                    int n = NoGround(fit, r.name, mats);
+                    if (n == 0) continue;
+                    lawn += n;
+                    lawns.Add(new KeyValuePair<Renderer, Material[]>(r, before));
+                    r.sharedMaterials = mats;
                 }
-                if (flights < 8) Say(copied + " pieces of the town's gates and bridges turned to meet the field's (8 expected); " + lawn + " lawns with the field's grass");
+                if (flights < 8) Say(copied + " pieces of the town's gates and bridges turned to meet the field's (8 expected); " + lawn + " parts of its own lawn and banks left out");
             }
 
             private static void Part()
@@ -406,8 +404,6 @@ namespace DualScreenBridge
                 halves.Clear();
                 foreach (var kv in lawns) if (kv.Key != null) kv.Key.sharedMaterials = kv.Value;
                 lawns.Clear();
-                foreach (Material m in lawnMats) if (m != null) UnityEngine.Object.Destroy(m);
-                lawnMats.Clear();
             }
 
             // 0.25.0: only the gates of the field's town model. The ring of walls (the fifth part) had a copy of its own since 0.23.4; in the game
@@ -427,10 +423,11 @@ namespace DualScreenBridge
                 return rest;
             }
 
-            private static Texture Grass()
+            private static int NoGround(Gates fit, string piece, Material[] mats)
             {
-                foreach (var kv in copies) if (kv.Key.StartsWith(FieldGrass) && kv.Value != null && kv.Value.mainTexture != null) return kv.Value.mainTexture;
-                return null;
+                int n = 0;
+                if (piece == fit.Ground) for (int i = 0; i < mats.Length; i++) if (mats[i] != null && Array.IndexOf(fit.Gone, Plain(mats[i].name)) >= 0) { mats[i] = Nothing(); n++; }
+                return n;
             }
 
             private static Material Nothing()

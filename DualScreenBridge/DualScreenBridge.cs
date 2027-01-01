@@ -5,7 +5,7 @@ using HarmonyLib;
 using MelonLoader;
 using UnityEngine;
 
-[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "Map Haacks", "0.25.0", "cloudhaacker (ideas, design, testing) and Claude (code)")]
+[assembly: MelonInfo(typeof(DualScreenBridge.BridgeMod), "Map Haacks", "0.26.0", "cloudhaacker (ideas, design, testing) and Claude (code)")]
 
 namespace DualScreenBridge
 {

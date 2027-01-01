@@ -2,7 +2,7 @@
 //
 // KeptLand.cs the other way round: while he is in the town its file is kept open and plain copies are made of its pieces (models only).
 // On the field's flight they stand in the town's exact place, in step with the land just as in the town's own flight: the field's gates
-// closed by the town's halves, one bridge per gate, the field's grass on the lawn. The field's own small model of the town gives way, and
+// closed by the town's halves, one bridge per gate, the town's own lawn left out. The field's own small model of the town gives way, and
 // so does the photo that used to lie there (it stays for towns not visited yet). The kept land shows wherever the game has none loaded.
 //
 // Only with MapCamera installed for now, and only for towns whose gates have been measured (gateFit).
@@ -27,7 +27,9 @@ namespace DualScreenBridge
             private static string townCode = "", townWait = "";
             private static int townMap = int.MinValue, townNext, fieldFlights, fieldFrames, landOn;
             private static float townAt, nativeAt, builtAt, fieldSum;
-            private static bool townDone, onField, fieldOff;
+            private static bool townDone, onField, fieldOff, firstFill;
+            private static float plainSum;
+            private static int plainFrames;
             // Splashes and sparkles are many little frames that a script shows one at a time.
             private static readonly System.Text.RegularExpressions.Regex townEffects = new System.Text.RegularExpressions.Regex("^p_mizu|^p_purple");
 
@@ -96,10 +98,11 @@ namespace DualScreenBridge
                     string node = "town";
                     foreach (Half h in fit.Halves)
                         if (r.name == h.Bridge) node = h.Bridge; else if (r.transform.parent != null && r.transform.parent.name == h.Name) node = h.Name;
-                    Piece q = Clone(r, townRoot.transform.Find("MapHaacksNode " + node));
+                    Piece q = Clone(r, townRoot.transform.Find("MapHaacksNode " + node), "town " + node);
                     done++;
                     if (q == null) continue;
                     q.Go.name = "MapHaacksTown_" + r.name;              // not looked at for the castle's clouds or the light
+                    if (NoGround(fit, r.name, q.Mats) > 0) q.Go.GetComponent<MeshRenderer>().sharedMaterials = q.Mats;
                     townPieces.Add(q);
                 }
                 if (townNext < townTodo.Count) return;
@@ -127,15 +130,22 @@ namespace DualScreenBridge
                     FieldPhoto.Say("Kept town and land on the field's live map: " + (fieldOff ? "off" : "on") + (townDone ? "" : "\nVisit the town first") + "  (Ctrl+F1)", 5f);
                 }
                 bool want = !fieldOff && townDone && townRoot != null && MapKey.Busy && MapKey.FlyCamera != null && !FieldPhoto.UsingLand;
-                if (!want) { OffField(); return; }
+                if (!want)
+                {
+                    OffField();
+                    // For comparison: the same flight without the kept town.
+                    if (MapKey.Busy && MapKey.FlyCamera != null) { plainSum += Time.unscaledDeltaTime; plainFrames++; }
+                    else if (plainFrames > 0) { if (plainFrames > 60) Say(string.Format(CultureInfo.InvariantCulture, "a flight over the field without it: {0:0.0} ms a frame", plainSum * 1000f / plainFrames)); plainSum = 0f; plainFrames = 0; }
+                    return;
+                }
                 float now = Time.unscaledTime;
                 if (!onField)
                 {
                     if (job != null || !SetOnField()) return;
                     onField = true; fieldSum = 0f; fieldFrames = 0; fieldFlights++; nativeAt = builtAt = 0f;
                 }
-                if (now >= nativeAt) { nativeAt = now + 1f; HideNatives(); }
-                if (now >= builtAt) { builtAt = now + 0.3f; FillLand(now); }
+                if (now >= nativeAt) { HideNatives(); nativeAt = now + (natives.Count > 0 ? 4f : 1f); }
+                if (now >= builtAt) { FillLand(now); builtAt = now + (landOn > 0 ? 0.3f : 4f); }
                 fieldSum += Time.unscaledDeltaTime; fieldFrames++;
             }
 
@@ -162,26 +172,11 @@ namespace DualScreenBridge
                     if (q.Town == townCode) { Put(q.Go, gatesNode, wallParts.TryGetValue(q.Name, out n) ? GateParts(q.Mats, n) : q.Mats, q.Glued); q.Go.SetActive(true); }
                     else { if (q.Name == FieldBridges) Put(q.Go, group[0], NoBridges(q.Mats), q.Glued); q.Go.SetActive(false); }
                 }
-                int lawns0 = 0;
-                Material lawn = null;
-                foreach (Piece q in townPieces)
-                    for (int i = 0; i < q.Mats.Length; i++)
-                    {
-                        if (q.Mats[i] == null || Plain(q.Mats[i].name) != fit.Lawn || q.Mats[i] == lawn) continue;
-                        if (lawn == null && !copies.TryGetValue("lawn", out lawn))
-                        {
-                            Texture grass = Grass();
-                            if (grass == null) break;
-                            copies["lawn"] = lawn = new Material(q.Mats[i]) { name = fit.Lawn, hideFlags = HideFlags.HideAndDontSave, mainTexture = grass, mainTextureScale = Vector2.one * fit.LawnScale };
-                        }
-                        q.Mats[i] = lawn; lawns0++;
-                        q.Go.GetComponent<MeshRenderer>().sharedMaterials = q.Mats;
-                    }
-                builtSince.Clear(); landOn = 0;
+                builtSince.Clear(); landOn = 0; firstFill = true;
                 Tint();
                 root.SetActive(true);
                 townRoot.SetActive(true);
-                if (fieldFlights < 8) Say(string.Format(CultureInfo.InvariantCulture, "{0} set down on the field: {1} pieces, {2} pieces of its gates, {3} lawns, {4} ms", townCode, townPieces.Count, gates, lawns0, watch.ElapsedMilliseconds));
+                if (fieldFlights < 8) Say(string.Format(CultureInfo.InvariantCulture, "{0} set down on the field: {1} pieces, {2} pieces of its gates, {3} ms", townCode, townPieces.Count, gates, watch.ElapsedMilliseconds));
                 return true;
             }
 
@@ -217,10 +212,9 @@ namespace DualScreenBridge
                     Transform from;
                     if (!FieldBlocks.Built(cord, out from)) { builtSince.Remove(cord); continue; }
                     float since;
-                    if (!builtSince.TryGetValue(cord, out since)) builtSince[cord] = since = landOn == 0 ? now - 10f : now;
+                    if (!builtSince.TryGetValue(cord, out since)) builtSince[cord] = since = firstFill ? now - 10f : now;
                     if (now - since > 2.5f) gone.Add(cord);
                 }
-                int before0 = landOn;
                 landOn = 0;
                 foreach (Piece q in pieces)
                 {
@@ -229,7 +223,8 @@ namespace DualScreenBridge
                     if (show) landOn++;
                     if (q.Go.activeSelf != show) q.Go.SetActive(show);
                 }
-                if (before0 == 0 && fieldFlights <= 8) Say("kept land where the game has none: " + landOn + " pieces; " + gone.Count + " blocks are the game's own");
+                if (firstFill && fieldFlights <= 8) Say("kept land where the game has none: " + landOn + " pieces; " + gone.Count + " blocks are the game's own");
+                firstFill = false;
             }
 
             internal static void OffField()

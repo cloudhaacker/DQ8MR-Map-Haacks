@@ -2,6 +2,12 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.26.0 (test build)
+
+- The live map opens at a set height the first time and after that at the height you left it, on the field and in towns separately, even after a restart. R3 or C goes back to the set height.
+- The live map zooms out to the whole continent from Farebury too (with Map Haacks Camera installed).
+- The land trial: Farebury's north bridge is in its place, and the paths reach both bridges.
+
 ## 0.25.0 (test build)
 
 - Trial, only with Map Haacks Camera installed: after a visit, the real Farebury stands on the field's live map instead of its picture, and the real land shows all over the continent. Ctrl+F1 on the field switches it off and on.

@@ -8,7 +8,7 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-31): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("Map Haacks 0.22.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.25.0 (the real Farebury and the kept land on the field's live map, gate tops no longer doubled; built, untested in game) on top of 0.24.1 (tested 2026-12-31: "like 90% perfect", gates and bridges stand still and straight), MapCamera 0.7.3.
+- Versions: Map Haacks 0.26.0 (north bridge and both paths right, live map's zoom; built, untested in game) on top of 0.25.0 (tested 2026-12-31: the real Farebury stands on the field's live map, "everything looks great"), MapCamera 0.7.3.
 - Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: he plays on to the next town (log + gates.txt from there); meanwhile the real outer walls in town, and all times of day in one go; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
@@ -1581,6 +1581,16 @@ His result for 0.24.1: about 90% perfect; the tops of the gates are still double
 - Needs in one session: the blocks round Farebury kept (walk outside) and a visit to the town. Ctrl+F1 on the field: on/off. After a restart he has to visit again; loading the files itself is still to do.
 - Light: kept models take the tint the game's own pieces have at that moment, so no town photos per time of day where this works. To check: evening and night, lamps and lit windows.
 - **Map hands:** his question whether it works together with them. The hands scene and the flight are separate steps and this only shows during the live flight, so it should; not tested together.
+
+## Map Haacks 0.26.0: north bridge, paths, live map's zoom (2026-12-31, built, untested in game)
+
+His result for 0.25.0: everything looks great at different times of day, but one bridge is off, the path to it is missing, the live map doesn't zoom out to the whole continent from town, and on the field it opens all the way out.
+- From his log: 175 pieces of the town, set down in 4 ms; all 58 blocks were the game's own (RealLand loads them), so the kept land added nothing on the field. The field's flight took 18 to 32 ms a frame; whether that is the town or the zoom is not known. Flights without the kept town (Ctrl+F1) now log their time too. Compare.
+- **North bridge:** 10 m off, exactly where the south gate's turn puts it. Unity draws glued pieces that share model and material in one go, with the first one's root. Pieces laid down apart (gates, halves, bridges) now have materials of their own (`Clone`'s `set`). Probably also the cause of the second gate tops in 0.23.4 to 0.24.1.
+- **Paths:** the town's lawn and river banks (`m1_02`, `m1_12` of `m01g01-m`) reach past the walls and lay over the field's paths and river. They are left out now, in the town's flight too; the field's ground is there under all of it, also in the gardens. That replaces the grass swap of 0.24.0. In the town's flight people in the gardens stand about 0.65 m above the grass; `Lower` can't be smaller, the field's ground comes up to 0.63 m above the paving.
+- **Zoom:** out to 1600 m half height from both field and town (was a fixed factor, 14 and 12). Opens at zoom 1 (where the painted map takes over) the first time, then where he left it, field and towns apart, saved in the preferences (`LiveMapZoomField`, `LiveMapZoomTown`). R3 / C: back to 1. Only the height is remembered, not turn, tilt or place.
+- **Times of day:** in his tours at two times of day the town's light follows the land's. So Farebury needs no photos per time of day; towns without `gateFit` still use the photo.
+- Tour pictures are named to the second (two tours in one minute overwrote each other).
 
 ## Later idea: no visible loading between town and field (cloudhaacker, 2026-12-31; not started)
 

@@ -108,6 +108,8 @@ namespace DualScreenBridge
             townLandPref = cat.CreateEntry("LandRoundTowns", true, null, "The field picture your game made laid round the towns Map Haacks has placed, in their fly-up and while walking about in them. Needs the field picture", false, false, null);
             mapShowsPref = cat.CreateEntry("MapShows", 0, null, "What the map key opens on the field and in towns: 0 the painted map, 1 the live land seen from above (no icons yet; caves always open the painted map)", false, false, null);
             savePicsPref = cat.CreateEntry("SaveMapPictures", true, null, "Keep each place's painted map on disk (about 1-2 MB per place, up to a few hundred MB for the whole game) so the fly-away is ready from the first press, even after a restart", false, false, null);
+            liveFieldPref = cat.CreateEntry("LiveMapZoomField", 1f, null, "How far out the live map was left on the field (1 = the height at which the painted map takes over). Map Haacks keeps this itself", true, false, null);
+            liveTownPref = cat.CreateEntry("LiveMapZoomTown", 1f, null, "How far out the live map was left in towns. Map Haacks keeps this itself", true, false, null);
             viewZoomPref = cat.CreateEntry("ViewSwitchZoom", 1f, null, "1: switching between the town/dungeon map and the World view (A), and closing from the World view, zooms between them; 0: plain switch", false, false, null);
             townWorldPref = cat.CreateEntry("TownWorldScale", 48f, null, "How many times the World view's normal zoom a town's spot needs to look as big as the town map (48 fits Farebury)", false, false, null);
             miniChestStylePref = cat.CreateEntry("MinimapChestStyle", 1, null, "Chests on Masterpiece Reborn's minimap: 1 Map Haacks chest pictures, 0 the game's own markers (whether chests show at all is Masterpiece Reborn's minimap chest option)", false, false, null);
@@ -410,7 +412,7 @@ namespace DualScreenBridge
             {
                 // The game's map stays shut and the world goes on; only the hero stands still and no fight starts.
                 if (tourAt >= 0) EndTour();             // he closed the map in the middle of one
-                hoverPan = Vector3.zero; hoverTurn = hoverTurnWant = hoverTip = hoverTipWant = 0f; hoverZoom = hoverWant = geo.World ? 3f : 1f; hoverMap = GameApi.MapNo();
+                hoverPan = Vector3.zero; hoverTurn = hoverTurnWant = hoverTip = hoverTipWant = 0f; hoverZoom = hoverWant = LiveZoom(geo.World); hoverMap = GameApi.MapNo();
                 KeyHold.Set(true);
                 FieldKeep.BlockFights();
                 FieldKeep.NoFights = true;
@@ -550,7 +552,7 @@ namespace DualScreenBridge
             {
                 if (!Input.GetKeyDown(KeyCode.P)) return;
                 tourAt = 0; tourShot = true; tourNext = now; tourMode = TownOnField.Kept.Mode;
-                tourName = "map" + GameApi.MapNo() + "-" + DateTime.Now.ToString("HHmm");
+                tourName = "map" + GameApi.MapNo() + "-" + DateTime.Now.ToString("HHmmss");
             }
             if (now < tourNext) return;
             if (!tourShot)
@@ -587,8 +589,16 @@ namespace DualScreenBridge
             tourAt = -1;
             TownOnField.Kept.SetMode(tourMode);
             hoverPan = Vector3.zero;
-            hoverZoom = hoverWant = geo != null && geo.World ? 3f : 1f; hoverTurn = hoverTurnWant = hoverTip = hoverTipWant = 0f;
+            hoverZoom = hoverWant = LiveZoom(geo != null && geo.World); hoverTurn = hoverTurnWant = hoverTip = hoverTipWant = 0f;
         }
+
+        // 0.26.0 (cloudhaacker): the live map opens at the height where the painted map would take over, and after that where he left it,
+        // the field and towns each for themselves, also after a restart. R3 / C goes back to the first.
+        private const float WholeContinent = 1600f;
+        private static bool zoomChanged;
+        private static float LiveZoom(bool field) { return Mathf.Clamp((field ? liveFieldPref : liveTownPref).Value, 0.3f, 100f); }
+        private static void KeepZoom(bool field, float zoom) { (field ? liveFieldPref : liveTownPref).Value = zoom; zoomChanged = true; }
+        private static void SaveZoom() { if (!zoomChanged) return; zoomChanged = false; try { MelonPreferences.Save(); } catch (Exception) { } }
 
         private static CamPose Hover(float dt)
         {
@@ -611,12 +621,16 @@ namespace DualScreenBridge
                 hoverTurnWant += turn * 90f * dt; hoverTipWant -= tip * 60f * dt;
                 if (Input.GetMouseButton(1)) { hoverTurnWant += Input.GetAxisRaw("Mouse X") * 3f; hoverTipWant += -Input.GetAxisRaw("Mouse Y") * 2f; }
                 hoverTipWant = Mathf.Clamp(hoverTipWant, 18f - down, 89f - Mathf.Min(89f, down));
-                hoverWant = Mathf.Clamp(hoverWant * Mathf.Exp(-closer * 1.1f * dt), geo.World ? 0.3f : 0.35f, geo.World ? 14f : TownOnField.Kept.WantsAll ? 12f : 1.7f);       // a town: no further out than its picture holds
+                // 0.26.0: out to the whole continent from the field and from a town alike (half the picture's height, in metres).
+                float most = Mathf.Max(2f, WholeContinent * p.M11 / Mathf.Max(1f, along));
+                hoverWant = Mathf.Clamp(hoverWant * Mathf.Exp(-closer * 1.1f * dt), geo.World ? 0.3f : 0.35f, geo.World || TownOnField.Kept.WantsAll ? most : 1.7f);       // a town alone: no further out than its picture holds
+                bool zoomed = Mathf.Abs(closer) > 0.05f;
                 if (Input.GetKeyDown(KeyCode.C) || Pad.Pressed(Pad.R3) && ButtonIndex() != Pad.R3)
                 {
-                    hoverPan = Vector3.zero; hoverWant = geo.World ? 3f : 1f; hoverTipWant = 0f;
+                    hoverPan = Vector3.zero; hoverWant = 1f; zoomed = true; hoverTipWant = 0f;
                     hoverTurnWant = Mathf.Round(hoverTurnWant / 360f) * 360f;
                 }
+                if (zoomed && tourAt < 0) KeepZoom(geo.World, hoverWant);
                 float ease = 1f - Mathf.Exp(-dt * 9f);
                 hoverZoom = Mathf.Exp(Mathf.Lerp(Mathf.Log(hoverZoom), Mathf.Log(hoverWant), ease));
                 hoverTurn = Mathf.Lerp(hoverTurn, hoverTurnWant, ease); hoverTip = Mathf.Lerp(hoverTip, hoverTipWant, ease);
@@ -1396,7 +1410,7 @@ namespace DualScreenBridge
         private static void EndFlight()
         {
             EndMapping();
-            if (live) { live = false; KeyHold.Set(false); }
+            if (live) { live = false; KeyHold.Set(false); SaveZoom(); }
             ShowArrow();
             if (backdropGo != null) backdropGo.SetActive(false);   // kept for the closing flight; replaced at the next opening
             alpha = 0f;
@@ -1418,7 +1432,7 @@ namespace DualScreenBridge
         }
 
         private static readonly Color Parchment = new Color(0.85f, 0.74f, 0.52f, 1f);
-        internal static MelonPreferences_Entry<float> tintPref, caveFogPref, viewZoomPref, townWorldPref;
+        internal static MelonPreferences_Entry<float> tintPref, caveFogPref, viewZoomPref, townWorldPref, liveFieldPref, liveTownPref;
         internal static MelonPreferences_Entry<bool> savePicsPref, clearSavedPref;
         internal static MelonPreferences_Entry<int> chestsPref, miniChestStylePref;
         internal static MelonPreferences_Entry<float> miniChestSizePref;
