@@ -5,14 +5,18 @@
 
 Read this first when picking the project up in a new session.
 
-## START HERE (2026-12-31): first public test release
+## START HERE (2027-01-01): on the way to the first public release
 
-Newest work first. Read this block, then the last two sections of this file ("Map Haacks 0.22.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.33.0 (bigger chests, flicker by the new town; built, untested in game) on top of 0.32.0 (tested 2027-01-01: "everything was much better", chests stay on their spots, land round both towns while walking 8.6 ms a frame) (other towns in a town's view, faster self-loading, hands in caves; built, untested in game) on top of 0.29.0 (tested 2027-01-01: m02 looks right in its own view and on the field, self-loading works), MapCamera 0.7.3.
-- Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: he plays on to the next town (log + gates.txt from there); meanwhile the real outer walls in town, and all times of day in one go; the order is in "Next steps" at the end.
-- Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
-- Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
-- He isn't a coder: he tests in game and sends the log. Test zips use the ModHaacks layout (`ModHaacks/Map Haacks/MapHaacks.dll`, `ModHaacks/Map Haacks Camera/MapCamera.dll`), or Mod Haacks' loader puts its old copy back. Check the version line in the log first.
+Read this block, then the sections "Map Haacks 0.27.0" and later near the end of this file (newest last, before "Later idea: no visible loading"). Older sections only when needed.
+
+- **Now:** Map Haacks 0.33.0 with MapCamera 0.7.3. He is testing it. To find out: is the flicker left of Alexandria gone (in town and on the field's map), which chest size did he settle on (Ctrl+. / Ctrl+, on the live map; make it the built-in one), is the land right after leaving the town and coming back. Tested and good: 0.32.0. Not confirmed by him yet: the hands scene in caves (0.30.0; Ctrl+F3 replays it).
+- **Next, in the agreed order:** (1) shop icons by their doors on the live map, our own design in the chests' style; (2) how the map opens: Standard / Hero's map / Fly-up; (3) which map: Painted / HD / Live; (4) final checks for release: a second save, options page, readme, and switching on for everyone what now needs MapCamera installed (`MapKey.DevTools`): the kept land and the real towns. People ask under his videos when it comes out.
+- **Later:** m03 and further towns (m03's place was fitted on the field's small model: measure it again on land that is in both files, as for m02); chest heights on other continents (see 0.32.0); two leftovers in m02 that need the locked town model cut (see 0.30.0); "Seamless Haacks".
+- **Branch:** `field-picture`; pushing test builds there is allowed. Merge into main only when he says so. Pictures made from the game's art and game files stay out of this repo.
+- **Needed in a new chat:** his Managed and MelonLoader zips, for building. Logs, game files and UserData can be read from his computer when the chat is linked to it (Claude desktop app, folder access asked for read-only): `C:\Games\D\Dragon Quest VIII Masterpiece Reborn` (`MelonLoader\Logs`, `UserData\DualScreenBridge`, `DQ8MR_Data\assets\Data\map`).
+- **Each build:** `DualScreenBridge/build.sh MANAGED MELONLOADER OUT`; raise the version in `DualScreenBridge.cs` and `FieldPhoto.cs`; zip as `ModHaacks/Map Haacks/MapHaacks.dll` (or the Mod Haacks loader puts its old copy back); update this file and RELEASE_NOTES.md; commit, push.
+- **Measuring without the game:** `tools/offline` (Python with UnityPy; paths at the top of each are those of the old workspace): ex.py reads a map file's models, mats.py the field's material names, pairs.py and tt.py find surfaces closer than 25 cm (flicker), vis.py what lies on top, chesty.py the land's height at a spot. Measure before changing anything: several likely-looking causes turned out wrong.
+- He isn't a coder: plain language, no spoilers, he tests in game and sends the log, screenshots or a video. Check the version line in the log first. Credit: ideas, design and tests cloudhaacker, code Claude (AI).
 
 ## Older state (2026-11-19; read this block first)
 - Repo `cloudhaacker/DroidDeck-DualScreen`, branch `dual-screen-map`, now DroidDeck 0.7.1 merged with all fork features (see the 0.7.1 merge section at the end). `main` is plain upstream (GitHub's Sync fork only updates `main`); never install its APK.
