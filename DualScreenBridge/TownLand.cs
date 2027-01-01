@@ -614,10 +614,10 @@ namespace DualScreenBridge
                 Vector2 f = ToField(place, at.x, at.z);
                 foreach (Sheet s in new[] { wide, walk, fly })
                 {
-                    bool on = Kept.ShowsAll ? s == wide : s != fly || a > 0f;      // the real land is there: only the far sheet, as sea and horizon
+                    bool on = !Kept.ShowsAll && (s != fly || a > 0f);            // the real land and sea are there
                     if (on)
                     {
-                        s.Go.transform.position = new Vector3(0f, Kept.ShowsAll ? lift - 6f : lift, 0f);
+                        s.Go.transform.position = new Vector3(0f, lift, 0f);
                         int ci = Mathf.Clamp(Mathf.RoundToInt((f.x - s.X0) / s.Size * s.Cells), 0, s.Cells), cj = Mathf.Clamp(Mathf.RoundToInt((f.y - s.Z0) / s.Size * s.Cells), 0, s.Cells);
                         if (ci != s.OrderI || cj != s.OrderJ)
                         {

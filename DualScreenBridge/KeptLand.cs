@@ -38,20 +38,23 @@ namespace DualScreenBridge
             private static readonly List<int> kept = new List<int>();
             private static readonly Dictionary<int, float> seen = new Dictionary<int, float>();
             private static readonly List<object> held = new List<object>();
-            private static readonly Dictionary<Material, Material> copies = new Dictionary<Material, Material>();
+            private static readonly Dictionary<string, Material> copies = new Dictionary<string, Material>();
             private static MaterialPropertyBlock block;
             private static readonly Regex farTree = new Regex(@"^tree\w*_[1-9]\d*(-m\d*)?$", RegexOptions.IgnoreCase);
             private static GameObject root;
             private static Job job;
             private static List<int> all = new List<int>();
             private static float next, listAt, sum;
-            private static int mode = 1, setFor = int.MinValue, setMode = -1, first, frames, logs, flights;
-            private static bool failed, patched, shown, told;
+            private static int mode = 2, setFor = int.MinValue, setMode = -1, first, frames, logs, flights;
+            private static bool failed, patched, shown, told, world, said;
             private static long before;
 
             // The land sheets give way to it.
             internal static bool ShowsAll { get { return shown && setMode == 2; } }
-            internal static bool WantsAll { get { return !failed && mode == 2 && kept.Count > 0 && MapKey.DevTools; } }
+            internal static bool WantsAll { get { return !failed && Now == 2 && MapKey.DevTools; } }
+            // All the land only when all of it is there, or there would be holes round the town.
+            private static bool Whole { get { return world && all.Count > 0 && kept.Count >= all.Count; } }
+            private static int Now { get { return mode == 2 && !Whole ? 1 : mode; } }
 
             internal static int Mode { get { return mode; } }
             internal static void SetMode(int m) { if (m == mode) return; Hide(); mode = m; }
@@ -73,13 +76,13 @@ namespace DualScreenBridge
                     {
                         mode = (mode + 1) % 3;
                         string what = mode == 0 ? "off" : mode == 1 ? "the town's outer walls" : "all the land";
-                        FieldPhoto.Say("Kept land: " + what + "  (" + kept.Count + " of the field's pieces here; Ctrl+F1 changes)" + (kept.Count == 0 ? "\nWalk out to the field for a few seconds first" : ""), 6f);
+                        FieldPhoto.Say("Kept land: " + what + "  (" + kept.Count + " of the field's pieces here; Ctrl+F1 changes)" + (!Whole ? "\nWalk about on the field until it says that all are kept" : ""), 6f);
                         Say("mode " + mode + ", " + what);
                     }
                     if (!town || mode == 0 || pieces.Count == 0 || !MapKey.TownFlight || MapKey.FlyCamera == null) { Hide(); return; }
                     if (!shown)
                     {
-                        if (setFor != here || setMode != mode) SetDown(here);
+                        if (setFor != here || setMode != Now) SetDown(here);
                         Tint();
                         root.SetActive(true);
                         shown = true; sum = 0f; frames = 0; flights++;
@@ -121,6 +124,20 @@ namespace DualScreenBridge
                 }
                 if (all.Count == 0) return;
                 if (!patched) Patch();
+                if (!world)
+                {
+                    // First of all the continent's own file and its shared one (world01, world01res): the blocks' grass, trees and shaders live
+                    // there, and the sea and the far peaks. 0.23.2 let it close, and the land stood there black and grey (0.23.3).
+                    Transform area = World();
+                    if (area == null) { if (!said && now > 60f) { said = true; Say("waiting for the continent's own file"); } return; }
+                    List<Renderer> sea = Pick(area);
+                    if (sea == null || sea.Count == 0) return;
+                    if (before == 0) before = Memory();
+                    Component c = area.GetComponent("UnityWorldArea");
+                    if (!HoldFile(Get(Get(c, "resourceAccessor"), "loader")) || !HoldFile(Get(Get(c, "accessor"), "loader"))) throw new Exception("the continent's shared file can't be kept open");
+                    job = new Job { Cord = Sea, Todo = sea, From = pieces.Count };
+                    return;
+                }
                 foreach (int cord in all)
                 {
                     Transform from;
@@ -137,6 +154,16 @@ namespace DualScreenBridge
                     return;
                 }
                 if (!told && kept.Count == all.Count) { told = true; Report("all of this continent kept"); }
+            }
+
+            private const int Sea = -7;
+            private static Transform World()
+            {
+                Type t = GameApi.Find("UnityWorldArea");
+                if (t == null) return null;
+                foreach (UnityEngine.Object o in UnityEngine.Object.FindObjectsOfType(t))
+                    if (Convert.ToString(t.GetProperty("state").GetValue(o, null)) == "Done") return ((Component)o).transform;
+                return null;
             }
 
             private static long Memory() { return UnityEngine.Profiling.Profiler.GetTotalReservedMemoryLong() / (1024 * 1024); }
@@ -224,8 +251,10 @@ namespace DualScreenBridge
                     for (int i = 0; i < mats.Length; i++)
                     {
                         if (mats[i] == null) continue;
-                        Material c;
-                        if (!copies.TryGetValue(mats[i], out c) || c == null) copies[mats[i]] = c = new Material(mats[i]) { hideFlags = HideFlags.HideAndDontSave };
+                        // The game has an own material for every piece; the same ones share a copy here, which draws faster.
+                        Material c, m = mats[i];
+                        string key = m.name.Replace(" (Instance)", "") + "|" + (m.shader != null ? m.shader.GetInstanceID() : 0) + "|" + (m.HasProperty("_MainTex") && m.mainTexture != null ? m.mainTexture.GetInstanceID() : 0) + "|" + m.renderQueue;
+                        if (!copies.TryGetValue(key, out c) || c == null) copies[key] = c = new Material(m) { hideFlags = HideFlags.HideAndDontSave };
                         mats[i] = c;
                     }
                     q.Mats = mats;
@@ -238,9 +267,10 @@ namespace DualScreenBridge
                     pieces.Add(q);
                 }
                 if (job.Next < job.Todo.Count) return;
+                setFor = int.MinValue; setMode = -1;
+                if (job.Cord == Sea) { world = true; Say("the continent's shared file, sea and far peaks kept: " + (pieces.Count - job.From) + " pieces"); job = null; return; }
                 kept.Add(job.Cord);
                 job = null;
-                setFor = int.MinValue; setMode = -1;
                 if (kept.Count == 9) { Report("nine blocks kept"); FieldPhoto.Say("Kept land: 9 pieces of the field kept, enough for the town's walls", 4f); }
                 else if (kept.Count == all.Count) FieldPhoto.Say("Kept land: all " + all.Count + " pieces of this continent kept", 4f);
             }
@@ -287,7 +317,12 @@ namespace DualScreenBridge
                 if (setFor != int.MinValue) Home();
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 string code = Code(here);
-                int land = 0, walls = 0, inside = 0, listed = 0;
+                int land = 0, walls = 0, inside = 0, now = Now, noShader = 0, noPicture = 0;
+                foreach (var kv in copies)
+                {
+                    if (kv.Value == null || kv.Value.shader == null || !kv.Value.shader.isSupported) noShader++;
+                    else if (!kv.Key.Contains("|0|") && kv.Value.HasProperty("_MainTex") && kv.Value.mainTexture == null) noPicture++;
+                }
                 foreach (Piece q in pieces)
                 {
                     bool show;
@@ -301,16 +336,15 @@ namespace DualScreenBridge
                         q.Foot = UnityEngine.Object.Instantiate(q.Go, group[2], false);
                         q.Foot.name = q.Go.name;
                         Put(q.Foot, 2, mats, q.Glued);
-                        if (listed++ < 12) Say(string.Format(CultureInfo.InvariantCulture, "  wall piece {0}, {1} of {2} parts, {3}", q.Name, mats.Length, q.Mats.Length, q.Glued ? "glued" : "single"));
                     }
                     else
                     {
                         int hits = 0;
-                        if (mode == 2 && pic != null)
+                        if (now == 2 && pic != null)
                             for (int k = 0; k < 9; k++)
                                 if (InTown(pic, p, Mathf.Lerp(q.Box.min.x, q.Box.max.x, (k % 3) * 0.5f), Mathf.Lerp(q.Box.min.z, q.Box.max.z, (k / 3) * 0.5f))) hits++;
                         if (hits == 9) inside++;
-                        show = mode == 2 && hits < 9;
+                        show = now == 2 && hits < 9;
                         if (show) land++;
                     }
                     if (q.Go.activeSelf != show) q.Go.SetActive(show);
@@ -318,8 +352,8 @@ namespace DualScreenBridge
                 Lay(group[0], p, 1f, Lower);
                 Lay(group[1], p, 1f, 0f);
                 Lay(group[2], p, 0.997f, Lower);
-                setFor = here; setMode = mode;
-                Say(string.Format(CultureInfo.InvariantCulture, "town {0}, mode {1}: {2} wall pieces and {3} land pieces of {4} from {5} blocks set down in {6} ms; {7} inside the town left out", here, mode, walls, land, pieces.Count, kept.Count, watch.ElapsedMilliseconds, inside));
+                setFor = here; setMode = now;
+                Say(string.Format(CultureInfo.InvariantCulture, "town {0}, mode {1}: {2} wall pieces and {3} land pieces of {4} from {5} blocks set down in {6} ms; {7} inside the town left out; {8} materials, {9} without a shader, {10} without a picture", here, now, walls, land, pieces.Count, kept.Count, watch.ElapsedMilliseconds, inside, copies.Count, noShader, noPicture));
             }
 
             // The field's coordinates into the town's: less the offset, turned by R, shrunk by S. Smaller: towards the town's middle.
@@ -399,9 +433,10 @@ namespace DualScreenBridge
             private const int OurGroup = 7300;                  // the game also closes files by group: ours are moved out of theirs
             private static readonly Dictionary<object, int> groups = new Dictionary<object, int>();
 
-            private static bool Hold(Transform from)
+            private static bool Hold(Transform from) { return HoldFile(Get(Get(from.GetComponent("UnityMap"), "accessor"), "loader")); }
+
+            private static bool HoldFile(object loader)
             {
-                object loader = Get(Get(from.GetComponent("UnityMap"), "accessor"), "loader");
                 if (loader == null) return false;
                 if (held.Contains(loader)) return true;
                 FieldInfo group = loader.GetType().GetField("groupId", Any);
@@ -413,7 +448,7 @@ namespace DualScreenBridge
 
             private static void Drop()
             {
-                shown = false; job = null; told = false;
+                shown = false; job = null; told = world = false;
                 if (root != null) UnityEngine.Object.Destroy(root);
                 root = null;
                 foreach (Material m in copies.Values) if (m != null) UnityEngine.Object.Destroy(m);

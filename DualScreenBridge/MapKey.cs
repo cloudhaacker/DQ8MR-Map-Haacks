@@ -535,7 +535,7 @@ namespace DualScreenBridge
         private static readonly float[][] tourSpots =      // kept land (0 as it is), zoom, turn, tip
         {
             new[] { 1f, 1f, 0f, 0f }, new[] { 1f, 0.5f, 0f, -30f }, new[] { 1f, 0.5f, 120f, -35f }, new[] { 1f, 0.5f, 240f, -35f },
-            new[] { 2f, 1f, 0f, 0f }, new[] { 2f, 0.5f, 0f, -30f }, new[] { 2f, 0.5f, 180f, -35f }, new[] { 2f, 2f, 0f, -35f }, new[] { 2f, 2f, 180f, -35f }, new[] { 2f, 5f, 0f, 0f }, new[] { 2f, 11f, 0f, 0f }
+            new[] { 2f, 1f, 0f, 0f }, new[] { 2f, 0.5f, 0f, -30f }, new[] { 2f, 1f, 180f, -20f }, new[] { 2f, 2f, 0f, -35f }, new[] { 2f, 2f, 180f, -35f }, new[] { 2f, 5f, 0f, 0f }, new[] { 2f, 11f, 0f, 0f }
         };
         private static int tourAt = -1, tourMode;
         private static float tourNext;

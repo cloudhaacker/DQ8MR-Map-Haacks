@@ -2,6 +2,10 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.23.3 (test build)
+
+- The land trial: the land and gates should no longer be black and grey, and the real sea and far mountains come along. It now starts with all the land.
+
 ## 0.23.2 (test build)
 
 - The next two towns' places on the field are known, for the land trial.

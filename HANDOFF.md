@@ -8,7 +8,7 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-31): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("Map Haacks 0.22.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.23.2 (0.23.1's repaired land trial plus the next two towns' places and a photo tour; built, untested in game) on top of 0.22.1 (no result yet) and 0.22.0 (tested), MapCamera 0.7.3.
+- Versions: Map Haacks 0.23.3 (the kept land with its textures, shaders, sea and far peaks; built, untested in game) on top of 0.23.2 (tested with the photo tour: everything stands in the right place, but black and grey), MapCamera 0.7.3.
 - Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: he plays on to the next town (log + gates.txt from there); meanwhile the real outer walls in town, and all times of day in one go; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
@@ -1534,6 +1534,16 @@ He let Claude read `DQ8MR_Data/assets/Data/map/f01` and `m01` (read only). `tool
 - `TownOnField.exact` is now by the map's file name (`Code`: the loaded main UnityMap's name; logged as "map N is mNN").
 - For m02 and m03 only the kept land uses it so far. m02 brings its own wide backdrop land (about 1300 m), which will lie over the kept land: look at it in game first. Their photos on the field and the land sheets still need a place in `builtIn`; the outline of the town was made for a walled one.
 - **Photo tour**: P in the live map (MapCamera installed) goes through set views, in a town with the walls and with all the land, and saves pictures in `UserData/DualScreenBridge/tour`. That folder is open to Claude read only when his computer is on, so he only has to press the key.
+
+## 0.23.2 result; 0.23.3 (2026-12-31)
+
+His photo tour, four screenshots and the log of 0.23.2: walls, gates, land and trees all stand where they belong, so the glued models move with our root, and the exact place of Farebury is right. But most of the land was black or grey, and the gates black.
+- **Cause:** the blocks' grass, trees and 26 shaders live in the continent's shared file `world01res.unity3d` (46 textures, 116 materials), which the game closes with the field. Texture gone = grey, shader gone = black. Checked in the files: with world01res every material of the 12 blocks looked at finds its texture.
+- **0.23.3:** before any block, `Kept` holds the files of `UnityWorldArea` (`world01res` and `world01`) and copies world01's own models: the real sea and four far peaks. The flat land sheets are all off then (the wide one stuck out over the real land as blurry mountains).
+- Same materials share one copy now (1650 before); one long look in 0.23.2 took 31 ms a frame, the others 10 to 17. Check again.
+- Starts with all the land; until all 58 blocks are kept it shows the walls only. The log line of each set-down counts materials without a shader or picture: both should be 0.
+- Seen in an offline drawing: the town's own grass by the gates is a darker green than the field's, so two patches show.
+- With only the walls a dark strip can show at the foot of the wall where the land sheet stops. Left alone, as all the land replaces it.
 
 ## Later idea: no visible loading between town and field (cloudhaacker, 2026-12-31; not started)
 
