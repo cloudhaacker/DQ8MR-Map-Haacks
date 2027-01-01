@@ -39,16 +39,19 @@ namespace DualScreenBridge
             // 0.24.0: a gate is one model cut in two. The field has its outside, the town its inside, and each alone is open at the back. Farebury's
             // stand up to a metre apart and its south gate is turned 5 degrees more on the field (measured at the towers' tops, both halves fit
             // to a millimetre). The field's two gates are one model and move as one; the town's halves are copied and turned to meet them.
-            private sealed class Half { public string Name; public Vector3 From, To; public float Turn; }
+            private sealed class Half { public string Name, Bridge; public Vector3 From, To; public float Turn; }
             private sealed class Gates { public float Turn; public Vector3 Shift; public Half[] Halves; public string Lawn; public float LawnScale; }
             private static readonly Dictionary<string, Gates> gateFit = new Dictionary<string, Gates>
             {
                 { "m01", new Gates { Turn = -0.542f, Shift = new Vector3(0.4354f, 0f, 0.5322f), Lawn = "m1_02____n1", LawnScale = 0.392f, Halves = new[] {
-                    new Half { Name = "p01_m01g02-1", From = new Vector3(0f, 0f, 28.276f), To = new Vector3(0.193f, 0f, 27.834f), Turn = -0.542f },
-                    new Half { Name = "p01_m01g02-0", From = new Vector3(38.042f, 0f, -58.865f), To = new Vector3(37.849f, 0f, -58.423f), Turn = -5.542f } } } },
+                    new Half { Name = "p01_m01g02-1", Bridge = "m01g10-m-1", From = new Vector3(0f, 0f, 28.276f), To = new Vector3(0.193f, 0f, 27.834f), Turn = -0.542f },
+                    new Half { Name = "p01_m01g02-0", Bridge = "m01g10-m-0", From = new Vector3(38.042f, 0f, -58.865f), To = new Vector3(37.849f, 0f, -58.423f), Turn = -5.542f } } } },
             };
             private const string FieldGrass = "f01g01_01____n1__s1|";
-            private static readonly List<Renderer> away = new List<Renderer>();                 // the town's own, off while the copies show
+            // 0.24.1: the bridges go with the town's gates; the field's own, a few degrees off and half a metre lower, showed beside them. They
+            // are two parts of a piece that also has the lamps, which stay.
+            private const string FieldBridges = "d22_04-m";
+            private static readonly HashSet<string> bridgeParts = new HashSet<string> { "f01m01_04____n1__s1", "f01m01_04____n1__zp1" };
             private static readonly List<GameObject> halves = new List<GameObject>();
             private static readonly List<KeyValuePair<Renderer, Material[]>> lawns = new List<KeyValuePair<Renderer, Material[]>>();
             private static readonly List<Material> lawnMats = new List<Material>();
@@ -112,7 +115,7 @@ namespace DualScreenBridge
                             if (flights < 8) Say("the field's painted gaps " + (lent ? "filled here too" : "can't be filled: its picture isn't all loaded"));
                         }
                     }
-                    FieldFill.InTown(MapKey.FlyCamera, MapKey.FlyCamera.transform.position.y);
+                    FieldFill.InTown(MapKey.FlyCamera, MapKey.FlyCamera.transform.position.y, here);
                     sum += Time.unscaledDeltaTime; frames++;
                 }
                 catch (Exception e)
@@ -343,12 +346,13 @@ namespace DualScreenBridge
                     Transform up = r.transform.parent;
                     foreach (Half h in fit.Halves)
                     {
-                        if (up == null || up.name != h.Name || r.isPartOfStaticBatch && glueRoot == null) continue;
+                        bool bridge = r.name == h.Bridge;
+                        if (up == null || up.name != h.Name && !bridge || r.isPartOfStaticBatch && glueRoot == null) continue;
                         // A touch smaller than the field's half, or their side walls lie in one plane and flicker.
                         var at = new GameObject("MapHaacksGate").transform;
                         at.SetParent(root.transform, false);
                         Quaternion turn = Quaternion.Euler(0f, h.Turn, 0f);
-                        Vector3 size = new Vector3(0.985f, 1f, 0.985f);
+                        Vector3 size = bridge ? Vector3.one : new Vector3(0.985f, 1f, 0.985f);
                         GameObject go = UnityEngine.Object.Instantiate(r.gameObject, at, false);
                         halves.Add(at.gameObject);
                         Strip(go);
@@ -361,7 +365,13 @@ namespace DualScreenBridge
                         own.SetPropertyBlock(block.isEmpty ? null : block);
                         own.enabled = true;
                         at.localScale = size; at.localRotation = turn; at.localPosition = h.To - turn * Vector3.Scale(size, h.From);
-                        r.enabled = false; away.Add(r); copied++;
+                        // The town's own gets a see-through material. Switched off (0.24.0) it came back, most likely by the game's own check of
+                        // what is in view, and the two took turns: his flickering gates.
+                        Material[] own0 = r.sharedMaterials;
+                        lawns.Add(new KeyValuePair<Renderer, Material[]>(r, own0));
+                        var none = new Material[own0.Length];
+                        for (int i = 0; i < none.Length; i++) none[i] = Nothing();
+                        r.sharedMaterials = none; copied++;
                         break;
                     }
                     if (grass == null) continue;
@@ -369,26 +379,40 @@ namespace DualScreenBridge
                     Material[] before = null;
                     for (int i = 0; i < mats.Length; i++)
                     {
-                        if (mats[i] == null || mats[i].name.Replace(" (Instance)", "") != fit.Lawn) continue;
+                        if (mats[i] == null || Plain(mats[i].name) != fit.Lawn) continue;
                         if (before == null) before = (Material[])mats.Clone();
                         mats[i] = new Material(mats[i]) { hideFlags = HideFlags.HideAndDontSave, mainTexture = grass, mainTextureScale = Vector2.one * fit.LawnScale };
                         lawnMats.Add(mats[i]); lawn++;
                     }
                     if (before != null) { lawns.Add(new KeyValuePair<Renderer, Material[]>(r, before)); r.sharedMaterials = mats; }
                 }
-                if (flights < 8) Say(copied + " pieces of the town's gates turned to meet the field's (6 expected); " + lawn + " lawns with the field's grass");
+                if (flights < 8) Say(copied + " pieces of the town's gates and bridges turned to meet the field's (8 expected); " + lawn + " lawns with the field's grass");
             }
 
             private static void Part()
             {
-                foreach (Renderer r in away) if (r != null) r.enabled = true;
-                away.Clear();
                 foreach (GameObject g in halves) if (g != null) UnityEngine.Object.Destroy(g);
                 halves.Clear();
                 foreach (var kv in lawns) if (kv.Key != null) kv.Key.sharedMaterials = kv.Value;
                 lawns.Clear();
                 foreach (Material m in lawnMats) if (m != null) UnityEngine.Object.Destroy(m);
                 lawnMats.Clear();
+            }
+
+            private static Material Nothing()
+            {
+                if (nothing == null) nothing = new Material(Shader.Find("Sprites/Default")) { name = "MapHaacksNothing", hideFlags = HideFlags.HideAndDontSave, color = new Color(0f, 0f, 0f, 0f), renderQueue = 4990 };
+                return nothing;
+            }
+
+            private static string Plain(string material) { return material.Replace(" (Instance)", ""); }
+
+            // Where a kept piece stood on the field (CastleMist).
+            internal static bool FieldBox(Renderer r, out Bounds box)
+            {
+                foreach (Piece q in pieces) if (q.Go != null && q.Go == r.gameObject) { box = q.Box; return true; }
+                box = new Bounds();
+                return false;
             }
 
             private static void Put(GameObject go, int g, Material[] mats, bool glued)
@@ -426,8 +450,7 @@ namespace DualScreenBridge
                         {
                             // The gates and the ring apart: the ring is lower than the town's own wall and gets stretched more.
                             var ring = new Material[n];
-                            if (nothing == null) nothing = new Material(Shader.Find("Sprites/Default")) { hideFlags = HideFlags.HideAndDontSave, color = new Color(0f, 0f, 0f, 0f), renderQueue = 4990 };
-                            for (int i = 0; i < n - 1; i++) ring[i] = nothing;
+                            for (int i = 0; i < n - 1; i++) ring[i] = Nothing();
                             ring[n - 1] = q.Mats[n - 1];
                             q.Ring = UnityEngine.Object.Instantiate(q.Go, group[2], false);
                             q.Ring.name = q.Go.name;
@@ -448,6 +471,12 @@ namespace DualScreenBridge
                         if (hits == 9) inside++;
                         show = now == 2 && hits < 9;
                         if (show) land++;
+                        if (q.Name == FieldBridges && gateFit.ContainsKey(code ?? ""))
+                        {
+                            var rest = (Material[])q.Mats.Clone();
+                            for (int i = 0; i < rest.Length; i++) if (rest[i] != null && bridgeParts.Contains(Plain(rest[i].name))) rest[i] = Nothing();
+                            Put(q.Go, 0, rest, q.Glued);
+                        }
                     }
                     if (q.Go.activeSelf != show) q.Go.SetActive(show);
                 }

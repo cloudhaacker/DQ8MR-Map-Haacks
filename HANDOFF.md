@@ -8,7 +8,7 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-31): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("Map Haacks 0.22.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.24.0 (gates closed, gaps filled and field grass round Farebury; built, untested in game) on top of 0.23.4 (tested 2026-12-31: land, sea, peaks and textures all there, 9 to 13 ms a frame), MapCamera 0.7.3.
+- Versions: Map Haacks 0.24.1 (gates no longer doubled, one bridge per gate, castle fog from town; built, untested in game) on top of 0.24.0 (tested 2026-12-31: mountains, coast, grass and chimney smoke good, walls still; gates flickered), MapCamera 0.7.3.
 - Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: he plays on to the next town (log + gates.txt from there); meanwhile the real outer walls in town, and all times of day in one go; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
@@ -1559,6 +1559,17 @@ His result for 0.23.4: "a whole lot better". 58 of 58 blocks, 198 materials, 0 w
 - **Dark grass by the gates:** the town's lawn material `m1_02____n1` gets the field's grass picture at 0.392 of its scale during the flight, inside the walls too. Drawn offline: the patches are gone.
 - `Kept.Hide()` before the town is photographed (`Capture`, `Land.Above`), so the photos show the town's own gates and lawn.
 - Other towns need their own `gateFit` entry, if their gates are cut like this.
+
+## Map Haacks 0.24.1: the doubled gates, the bridge, the castle fog (2026-12-31, built, untested in game)
+
+His result for 0.24.0: map, mountains, coast and chimney smoke good, walls stay still (they did in 0.23.4 too); the gates flicker, the bridge is crooked, the castle's purple fog is missing. 8 to 12 ms a frame.
+- **Flicker:** his screenshot shows each gate's town half twice, the original beside our copy (an offline drawing with both shows the same doubled black arch). `renderer.enabled = false` did not last, most likely undone by the game's check of what is in view (not traced in its code). The originals now get a see-through material instead, as the ring's other parts do.
+- **Bridges:** town and field each have one per gate, 5 degrees and about 0.65 m in height apart at the south gate. The town's (`m01g10-m-0/-1`) turn with their gate; the field's (two parts of `d22_04-m`) are hidden, its lamps stay.
+- **Castle fog:** `CastleMist.Tick` takes a map number and the land's place; in a town it looks through the kept pieces, lays the bank in field coordinates, drawn at queue 22970 to 22972, before the chimney smoke. It appears as the camera climbs.
+
+### His two questions (2026-12-31)
+- **The other way round: Farebury's real town on the field's live map,** in place of the photo laid over it. Should work the same way: hold `m01.unity3d` while he is in town, copy its models, set them down on the field by the exact place. Kept models take the light of the hour (`Tint`), so the town would need no photos per time of day; the photo stays as the fallback until he has visited the town. Claude suggested doing this before "all times of day in one go", as it may make that step unnecessary; he decides.
+- **Inside/outside of buildings:** rooms are separate maps, possible in the same way (the town seen round a room), but little use on a map; fits Seamless Haacks better.
 
 ## Later idea: no visible loading between town and field (cloudhaacker, 2026-12-31; not started)
 

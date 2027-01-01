@@ -116,7 +116,7 @@ namespace DualScreenBridge
         }
 
         // Every frame of the town's flight: the light once, and the game's fog away as the camera climbs, as on the field.
-        internal static void InTown(Camera seen, float up)
+        internal static void InTown(Camera seen, float up, int map)
         {
             if (!lent || seen == null) return;
             if (!lentLight)
@@ -127,13 +127,16 @@ namespace DualScreenBridge
                 lightAt = Time.unscaledTime;
             }
             float a = Mathf.Clamp01((up - 25f) / 55f);
-            FogLift.On(seen, a * a * (3f - 2f * a));
+            a = a * a * (3f - 2f * a);
+            FogLift.On(seen, a);
+            CastleMist.Tick(a, light, map, root.transform);
         }
 
         internal static void Return()
         {
             if (!lent) return;
             lent = false;
+            CastleMist.Off();
             if (root == null) return;
             root.SetActive(false);
             root.transform.position = Vector3.zero; root.transform.rotation = Quaternion.identity; root.transform.localScale = Vector3.one;

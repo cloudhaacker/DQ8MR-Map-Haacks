@@ -32,11 +32,25 @@ namespace DualScreenBridge
         private static int scans, logs, looked;
 
         // From FieldFill.Tick, every frame of a flight over the field. strength 0..1: how far the flight picture has faded in.
-        internal static void Tick(float strength, Color light)
+        // 0.24.1: in a town (town = its map, place = how the field lies there) the same over the kept pieces of the field.
+        private static int town;
+        internal static void Tick(float strength, Color light, int inTown = 0, Transform place = null)
         {
             if (failed) return;
             try
             {
+                if (town != inTown)
+                {
+                    Clear(); town = inTown;
+                    // In a town before its chimney smoke (23000), by the queue alone; on the field after everything.
+                    for (int k = 0; k < Layers; k++) if (mats[k] != null) mats[k].renderQueue = Queue(k);
+                }
+                if (root != null)
+                {
+                    root.transform.position = place != null ? place.position : Vector3.zero;
+                    root.transform.rotation = place != null ? place.rotation : Quaternion.identity;
+                    root.transform.localScale = place != null ? place.localScale : Vector3.one;
+                }
                 if (strength <= 0f) { Off(); return; }
                 foreach (Sheet s in sheets) if (s.From == null) { Clear(); break; }                  // the land was loaded anew
                 if (Time.unscaledTime >= nextScan && todo.Count == 0 && (sheets.Count == 0 ? scans < 8 : scans < 3)) Scan();
@@ -59,6 +73,8 @@ namespace DualScreenBridge
                 MelonLogger.Msg("castle clouds: switched off (" + (e.InnerException ?? e).Message + ")");
             }
         }
+
+        private static int Queue(int layer) { return town != 0 ? 22970 + layer : 4000; }
 
         internal static void Off()
         {
@@ -92,13 +108,13 @@ namespace DualScreenBridge
             var rest = new List<Renderer>();
             foreach (MeshRenderer r in UnityEngine.Object.FindObjectsOfType<MeshRenderer>())
             {
-                if (!r.enabled || r.gameObject.layer == 5 || r.gameObject.layer >= 30 || r.name.StartsWith("MapHaacks") || r.name.StartsWith("_UIDrawCall") || seen.Contains(r.GetInstanceID())) continue;
+                if (!r.enabled || r.gameObject.layer == 5 || r.gameObject.layer >= 30 || r.name.StartsWith("MapHaacks_") != (town != 0) || r.name.StartsWith("MapHaacks") && town == 0 || r.name.StartsWith("_UIDrawCall") || seen.Contains(r.GetInstanceID())) continue;
                 Vector3 size = r.bounds.size;
                 if (Mathf.Max(size.x, size.z) < 15f || size.y < 5f || size.x > 400f || size.z > 400f) continue;
                 Material m = r.sharedMaterial;
                 MeshFilter f = r.GetComponent<MeshFilter>();
                 if (m == null || m.renderQueue < 2450 || f == null || f.sharedMesh == null || f.sharedMesh.vertexCount > 200) continue;
-                string n = r.name.ToLowerInvariant();
+                string n = r.name.Replace("MapHaacks_", "").ToLowerInvariant();
                 if (n.Contains("sky") || n.StartsWith("back") || n.Contains("farthest") || n.StartsWith("sea")) continue;
                 if (Faces(r)) todo.Add(r); else rest.Add(r);
             }
@@ -178,6 +194,8 @@ namespace DualScreenBridge
             }
             if (!purple || sheets.Count >= 40) return;
 
+            Bounds there;
+            if (town != 0 && TownOnField.Kept.FieldBox(r, out there)) b = there;             // the bank is laid in the field's coordinates
             sheets.Add(new Sheet { From = r, At = b, Tint = new Color((float)(sr / sa), (float)(sg / sa), (float)(sb / sa)) });
         }
 
@@ -210,7 +228,7 @@ namespace DualScreenBridge
                     var tex = new Texture2D(Size, Size, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
                     tex.LoadRawTextureData(Whole(painted[k]));
                     tex.Apply(true, true);
-                    mats[k] = new Material(Shader.Find("Sprites/Default")) { hideFlags = HideFlags.HideAndDontSave, mainTexture = tex, renderQueue = 4000 };
+                    mats[k] = new Material(Shader.Find("Sprites/Default")) { hideFlags = HideFlags.HideAndDontSave, mainTexture = tex, renderQueue = Queue(k) };
                 }
                 Lay();
             }
@@ -262,10 +280,10 @@ namespace DualScreenBridge
                     qr.sharedMaterial = mats[k];
                     qr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                     qr.receiveShadows = false;
-                    qr.sortingOrder = 60 + k;
+                    qr.sortingOrder = town != 0 ? 0 : 60 + k;
                     q.transform.SetParent(root.transform, false);
                     float part = across * (1f - k * 0.13f), way = k * 2.4f, off = k == 0 ? 0f : across * 0.04f;
-                    q.transform.position = new Vector3(at.At.center.x + Mathf.Cos(way) * off, at.At.max.y + 6f + k * 7f, at.At.center.z + Mathf.Sin(way) * off);
+                    q.transform.localPosition = new Vector3(at.At.center.x + Mathf.Cos(way) * off, at.At.max.y + 6f + k * 7f, at.At.center.z + Mathf.Sin(way) * off);
                     q.transform.localScale = new Vector3(part, part, 1f);
                     at.Flat[k] = q.transform;
                 }
