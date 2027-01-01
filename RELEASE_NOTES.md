@@ -2,6 +2,11 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.33.0 (test build)
+
+- Chests on the live map are about twice as big from far and a little smaller close up. Their size is an option in the settings file (LiveMapChestSize).
+- The land trial: the ground left of the town after Farebury no longer flickers, and the land laid under it no longer stands above its hollows.
+
 ## 0.32.0 (test build)
 
 - Chests on the live map are bigger and stay on their spot when you turn or tip the view.

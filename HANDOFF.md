@@ -8,7 +8,7 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-31): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("Map Haacks 0.22.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.32.0 (answers to his test of 0.31.0; built, untested in game) on top of 0.31.0 (chests on the live map) and 0.30.0 (other towns in a town's view, faster self-loading, hands in caves; built, untested in game) on top of 0.29.0 (tested 2027-01-01: m02 looks right in its own view and on the field, self-loading works), MapCamera 0.7.3.
+- Versions: Map Haacks 0.33.0 (bigger chests, flicker by the new town; built, untested in game) on top of 0.32.0 (tested 2027-01-01: "everything was much better", chests stay on their spots, land round both towns while walking 8.6 ms a frame) (other towns in a town's view, faster self-loading, hands in caves; built, untested in game) on top of 0.29.0 (tested 2027-01-01: m02 looks right in its own view and on the field, self-loading works), MapCamera 0.7.3.
 - Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: he plays on to the next town (log + gates.txt from there); meanwhile the real outer walls in town, and all times of day in one go; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
@@ -1659,6 +1659,16 @@ Log 27-01-01_14-03-58. Settled by him: the painted map lines up well with the ne
 - **Nothing outside the new town while walking:** it had no painted land round it (TownLand needs an entry in `Places`, Farebury only). The kept real land now stands round both towns while he walks (`Walk`, set mode 3): as in the flight, but the town keeps its own gates, lawn and banks, and the field's walls of that town stay off. Option "land round towns" switches it. One log line after 30 s gives the frame time. Farebury's painted land gives way to it.
 - **Closer:** down to 10 m of ground in the picture's height, never nearer than 24 m; the middle of the picture follows the land's height close up (`FieldFill.GroundAt` from drape.raw, good to some 4 m), or the camera would sink into hills.
 - **Asked for before the land is there:** the hero draws his map until 16 blocks (town) or half of them (field) are there, 7 s at most, then the flight goes up and the rest fills in; a line says "Land still loading: 31 of 58". The map key skips the scene. On the field the game itself needs about 22 s for all 58 after a start.
+
+## Map Haacks 0.33.0: bigger chests, the flicker by the new town (2027-01-01, built, untested in game)
+
+Log 27-01-01_16-39-08.
+
+- **Chests still much too small:** his wish: nearer to the painted map's size (not quite), and they may shrink as he zooms in. Now 7.4% of the screen's height from far, 5.6% close up (were 3.2% from far); the picture has a margin, the chest itself is two thirds of that. Option `LiveMapChestSize` (0.4 to 3); with MapCamera Ctrl+. / Ctrl+, on the live map change it. Ask him which number he settled on and make it the built-in one.
+- **Ground left of the new town flickered, on the field's map and from inside the town:** a slip in the game's own town file. Grass layer (`g24_jikasa`) and shade (`g24kage`) lie at exactly the same height there (gap 0.000 over 3800 square metres); on the right they are 1 cm apart, as in the field's blocks. None of the shaders has a depth offset. `Gates.Lifts` raises the layers 2 to 6 cm, in the town itself (`LiftTown`, through the glued models' root) and in the kept copy. Ruled out by measuring: cliffs of the lowered land, the two-triangle filler patch by the gate (buried), neighbouring blocks.
+- **Lowered land stood above the village's hollows** (2300 square metres, up to 5.5 m, found while looking): its grass now lies 7 m deeper than its cliffs (`PutBack`), which leaves about 250.
+- **The town's own far mountains weren't left out after coming back** (0 instead of 6 pieces in the log): looked for before they were loaded. Tried again each second until found.
+- Offline tools for this in the workspace only: pairs of surfaces closer than 25 cm, by material.
 
 ## Later idea: no visible loading between town and field (cloudhaacker, 2026-12-31; not started)
 

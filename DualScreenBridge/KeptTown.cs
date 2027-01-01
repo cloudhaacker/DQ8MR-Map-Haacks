@@ -173,10 +173,13 @@ namespace DualScreenBridge
                 // The same places as in the town's flight (Join): one for the town, one for each half of a gate, one for each bridge.
                 Node(t, "town", Vector3.zero, Vector3.zero, 0f, 1f);
                 foreach (Half h in t.Fit.Halves) { Node(t, h.Name, h.From, h.To, h.Turn, 0.985f); Node(t, h.Bridge, h.From, h.To, h.Turn, 1f); }
+                foreach (Lift l in t.Fit.Lifts) if (t.Root.transform.Find("MapHaacksNode " + LiftName(l.Up)) == null) Node(t, LiftName(l.Up), Vector3.zero, Vector3.up * l.Up, 0f, 1f);
                 t.Gates = new GameObject("MapHaacksGates").transform;
                 t.Gates.SetParent(t.Root.transform, false);
                 towns[code] = copying = t;
             }
+
+            private static string LiftName(float up) { return "up" + Mathf.RoundToInt(up * 100f); }
 
             private static void Node(KeptPlace town, string name, Vector3 from, Vector3 to, float turned, float size)
             {
@@ -209,6 +212,8 @@ namespace DualScreenBridge
                     string node = "town";
                     foreach (Half h in t.Fit.Halves)
                         if (r.name == h.Bridge) node = h.Bridge; else if (r.transform.parent != null && r.transform.parent.name == h.Name) node = h.Name;
+                    float up = Up(t.Fit, r);
+                    if (up > 0f) node = LiftName(up);
                     Piece q = Clone(r, t.Root.transform.Find("MapHaacksNode " + node), t.Code + " " + node);
                     done++;
                     if (q == null) continue;
@@ -323,7 +328,7 @@ namespace DualScreenBridge
                         return true;
                     }
                     if (t.Fit.Halves.Length > 0 && q.Name == FieldBridges) Put(q.Go, group[0], NoBridges(q.Mats), q.Glued);
-                    if (Array.IndexOf(t.Fit.Back, q.Name) >= 0) { Put(q.Go, group[2], q.Mats, q.Glued); q.Go.SetActive(true); return true; }
+                    if (Array.IndexOf(t.Fit.Back, q.Name) >= 0) { PutBack(q); q.Go.SetActive(true); return true; }
                 }
                 return false;
             }

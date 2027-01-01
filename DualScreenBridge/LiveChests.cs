@@ -116,6 +116,18 @@ namespace DualScreenBridge
             try
             {
                 if (!Pictures()) return;
+                if (MapKey.Hovering && MapKey.DevTools && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)))
+                {
+                    int step = Input.GetKeyDown(KeyCode.Period) ? 1 : Input.GetKeyDown(KeyCode.Comma) ? -1 : 0;
+                    if (step != 0)
+                    {
+                        float to = Mathf.Clamp(Mathf.Round(MapKey.liveChestSizePref.Value * 10f + step) / 10f, 0.4f, 3f);
+                        MapKey.liveChestSizePref.Value = to;
+                        MelonPreferences.Save();
+                        string text = "Chests on the live map: size " + to.ToString("0.0", CultureInfo.InvariantCulture);
+                        MelonLogger.Msg(text); FieldPhoto.Say(text + "  (Ctrl+. bigger, Ctrl+, smaller)", 3f);
+                    }
+                }
                 bool show = MapKey.Hovering && MapChests.ModePref() != 0 && MapKey.FlyCamera != null;
                 alpha = Mathf.MoveTowards(alpha, show ? 1f : 0f, Time.unscaledDeltaTime * (show ? 3f : 8f));
                 marks.Clear();
@@ -152,8 +164,10 @@ namespace DualScreenBridge
             Color was = GUI.color;
             foreach (Mark m in marks)
             {
-                // They follow the zoom, but less than the land does: readable from far, never in the way close up.
-                float size = Mathf.Clamp(h * 0.058f * Mathf.Pow(100f / m.Screen.z, 0.5f), h * 0.032f, h * 0.13f);
+                // 0.33.0 (cloudhaacker): nearly as big as on the painted map when the whole land is in view, and a little smaller close up. The
+                // picture has a margin: the chest itself is about two thirds of this.
+                float far = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(Mathf.Log(40f), Mathf.Log(500f), Mathf.Log(Mathf.Max(1f, m.Screen.z))));
+                float size = h * Mathf.Lerp(0.056f, 0.074f, far) * Mathf.Clamp(MapKey.liveChestSizePref.Value, 0.4f, 3f);
                 float x = m.Screen.x * w, y = (1f - m.Screen.y) * h, wide = size * 0.95f, flat = wide * Mathf.Lerp(0.22f, 0.8f, down);
                 GUI.color = new Color(1f, 1f, 1f, alpha * (m.Open ? 0.3f : 0.5f));
                 GUI.DrawTexture(new Rect(x - wide / 2f, y - flat / 2f, wide, flat), shadow, ScaleMode.StretchToFill, true);

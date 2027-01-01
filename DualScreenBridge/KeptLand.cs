@@ -22,7 +22,7 @@ namespace DualScreenBridge
     {
         internal static partial class Kept
         {
-            private sealed class Piece { public GameObject Go; public int Cord; public Bounds Box; public string Town = "", Name = ""; public bool Glued; public Material[] Mats; }
+            private sealed class Piece { public GameObject Go; public int Cord; public Bounds Box; public string Town = "", Name = ""; public bool Glued; public Material[] Mats, Hard; public GameObject Deep; }
             private sealed class Job { public int Cord; public List<Renderer> Todo; public int Next, From; public bool Self; public Bounds[] Boxes; public string Name; }
 
             private const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
@@ -41,7 +41,9 @@ namespace DualScreenBridge
             // stand up to a metre apart and its south gate is turned 5 degrees more on the field (measured at the towers' tops, both halves fit
             // to a millimetre). The field's two gates are one model and move as one; the town's halves are copied and turned to meet them.
             private sealed class Half { public string Name, Bridge; public Vector3 From, To; public float Turn; }
-            private sealed class Gates { public float Turn; public Vector3 Shift; public Half[] Halves = new Half[0]; public string Ground = ""; public string[] Gone = new string[0], Back = new string[0]; public Regex Hide; public float Under = Lower; public int Map; }
+            private sealed class Gates { public float Turn; public Vector3 Shift; public Half[] Halves = new Half[0]; public string Ground = ""; public string[] Gone = new string[0], Back = new string[0]; public Regex Hide; public float Under = Lower; public int Map; public Lift[] Lifts = new Lift[0]; }
+            // 0.33.0: a layer of the town's ground that is lifted a little. Parent: only under that one (two pieces share a name).
+            private sealed class Lift { public string Name, Parent; public float Up; }
             private static readonly Dictionary<string, Gates> gateFit = new Dictionary<string, Gates>
             {
                 { "m01", new Gates { Map = 1, Turn = -0.542f, Shift = new Vector3(0.4354f, 0f, 0.5322f), Ground = "m01g01-m", Gone = new[] { "m1_02____n1", "m1_12____n1" }, Halves = new[] {
@@ -51,9 +53,90 @@ namespace DualScreenBridge
                 // blocks g_24 and g_25 (same corners to a centimetre, which also gives its exact place), but with room made for the village: the
                 // pond, the stream, the sunken paths. So those two stand in for the field's own, which goes 4 m down and only fills what
                 // the village's version lacks at the edges. Its far mountains, its piece of f_25 and its signpost are the field's anyway.
-                { "m02", new Gates { Map = 25, Under = 0.1f, Back = new[] { "g24_01-m1", "sakug24", "g25_01-m1" }, Hide = new Regex("^(null29|f_11|p01_m02g03)$") } },
+                { "m02", new Gates { Map = 25, Under = 0.1f, Back = new[] { "g24_01-m1", "sakug24", "g25_01-m1" }, Hide = new Regex("^(null29|f_11|p01_m02g03)$"),
+                    // The game's own slip: left of the gate as he comes in, the grass and the shade on it lie at exactly the same height
+                    // (0.000 over 3800 square metres) and take turns as the camera moves; on the right the shade is 1 cm up. Nothing else in the
+                    // town has these materials, so the layers can be moved without tearing others along.
+                    Lifts = new[] {
+                        new Lift { Name = "g24_jikasa", Up = 0.02f }, new Lift { Name = "g25_jikasa", Up = 0.02f },
+                        new Lift { Name = "michig24", Up = 0.04f }, new Lift { Name = "michi2_4", Up = 0.04f }, new Lift { Name = "michi2_6", Up = 0.04f },
+                        new Lift { Name = "g24kage", Up = 0.06f }, new Lift { Name = "g25_ji", Parent = "g25_jikasa", Up = 0.06f } } } },
             };
             private const float BackDown = 4f;
+            // 0.33.0: its grass lies 7 m deeper still: 4 m down it stood up to 5.5 m above the village's own hollows.
+            private const float DeepDown = 7f;
+            private static readonly Regex soft = new Regex(@"^f01g01_(01|13|22|27|28|29|30|38)_");
+            private static Transform deep;
+
+            private static void PutBack(Piece q)
+            {
+                if (q.Deep == null && q.Glued && q.Hard == null)
+                {
+                    var mats = new Material[q.Mats.Length];
+                    q.Hard = (Material[])q.Mats.Clone();
+                    int n = 0;
+                    for (int i = 0; i < mats.Length; i++)
+                    {
+                        Material m = q.Mats[i];
+                        if (m == null || !soft.IsMatch(Plain(m.name))) { mats[i] = Nothing(); continue; }
+                        string key = "deep|" + m.GetInstanceID();
+                        Material c;
+                        if (!copies.TryGetValue(key, out c) || c == null) copies[key] = c = new Material(m) { hideFlags = HideFlags.HideAndDontSave, renderQueue = m.renderQueue };
+                        mats[i] = c; q.Hard[i] = Nothing(); n++;
+                    }
+                    if (n > 0)
+                    {
+                        q.Deep = UnityEngine.Object.Instantiate(q.Go, q.Go.transform, false);
+                        q.Deep.name = "MapHaacksDeep_" + q.Name;
+                        q.Deep.transform.localPosition = Vector3.zero; q.Deep.transform.localRotation = Quaternion.identity; q.Deep.transform.localScale = Vector3.one;
+                        MeshRenderer r = q.Deep.GetComponent<MeshRenderer>();
+                        glueRoot.SetValue(r, deep, null);
+                        r.sharedMaterials = mats;
+                        r.sortingOrder = q.Go.GetComponent<MeshRenderer>().sortingOrder;
+                    }
+                }
+                if (q.Deep != null) q.Deep.SetActive(true);
+                Put(q.Go, group[2], q.Hard != null ? q.Hard : q.Mats, q.Glued);
+            }
+
+            private static float Up(Gates fit, Renderer r)
+            {
+                if (fit != null) foreach (Lift l in fit.Lifts) if (r.name == l.Name && (l.Parent == null || r.transform.parent != null && r.transform.parent.name == l.Parent)) return l.Up;
+                return 0f;
+            }
+
+            // The same in the town itself, once it is all there. Gone with the town's own models when he leaves.
+            private static readonly Dictionary<float, Transform> liftRoots = new Dictionary<float, Transform>();
+            private static Renderer lifted;
+            private static float liftAt;
+            private static void LiftTown(int here)
+            {
+                Gates fit;
+                if (lifted != null || Time.unscaledTime < liftAt) return;
+                liftAt = Time.unscaledTime + 1f;
+                if (!gateFit.TryGetValue(Code(here) ?? "", out fit) || fit.Lifts.Length == 0) return;
+                Ready();
+                if (glueRoot == null) return;
+                var found = new List<Renderer>();
+                foreach (MeshRenderer r in UnityEngine.Object.FindObjectsOfType<MeshRenderer>())
+                    if (r.isPartOfStaticBatch && !r.name.StartsWith("MapHaacks") && Up(fit, r) > 0f) found.Add(r);
+                if (found.Count < fit.Lifts.Length) return;
+                foreach (Renderer r in found)
+                {
+                    float up = Up(fit, r);
+                    Transform t, was = glueRoot.GetValue(r, null) as Transform;
+                    if (!liftRoots.TryGetValue(up, out t) || t == null)
+                    {
+                        liftRoots[up] = t = new GameObject("MapHaacksLift").transform;
+                        UnityEngine.Object.DontDestroyOnLoad(t.gameObject);
+                    }
+                    if (was != null) { t.position = was.position; t.rotation = was.rotation; t.localScale = was.lossyScale; }
+                    t.position = (was != null ? was.position : Vector3.zero) + Vector3.up * up;
+                    glueRoot.SetValue(r, t, null);
+                }
+                lifted = found[0];
+                Say(found.Count + " layers of the town's ground lifted 2 to 6 cm, so they don't flicker");
+            }
             private static readonly HashSet<string> backs = Backs();
             private static HashSet<string> Backs() { var all = new HashSet<string>(); foreach (Gates g in gateFit.Values) foreach (string n in g.Back) all.Add(n); return all; }
 
@@ -125,7 +208,7 @@ namespace DualScreenBridge
                         FieldPhoto.Say("Kept land: " + what + "  (" + kept.Count + " of the field's pieces here; Ctrl+F1 changes)" + (!Whole ? "\nWalk about on the field until it says that all are kept" : ""), 6f);
                         Say("mode " + mode + ", " + what);
                     }
-                    if (town) CollectTown(here);
+                    if (town) { LiftTown(here); CollectTown(here); }
                     if (town || Home1(here)) SelfLoad(here);
                     bool fly = MapKey.TownFlight && MapKey.FlyCamera != null;
                     bool walk = !fly && !MapKey.Busy && mode == 2 && Enough && MapKey.townLandPref.Value && !FieldPhoto.UsingLand && GameApi.HeroTransform() != null;
@@ -144,6 +227,7 @@ namespace DualScreenBridge
                         Join(here);
                         lent = false; lendAt = 0f;
                     }
+                    else if (joinAgain && Time.unscaledTime >= joinAt) Join(here);
                     if (setMode == 2 && !lent && Time.unscaledTime >= lendAt)
                     {
                         lendAt = Time.unscaledTime + 0.5f;
@@ -176,6 +260,7 @@ namespace DualScreenBridge
                     Tint(); tintAt = now + 15f;
                     if (layFit != null && layFit.Halves.Length == 0) Join(here);
                 }
+                else if (joinAgain && now >= joinAt) Join(here);
                 else if (now >= tintAt) { tintAt = now + 15f; Tint(); }              // the day goes on
                 if (walkFrames < 0) return;
                 walkSum += Time.unscaledDeltaTime; walkFrames++;
@@ -320,6 +405,7 @@ namespace DualScreenBridge
                     UnityEngine.Object.DontDestroyOnLoad(root);
                     root.SetActive(false);
                     for (int i = 0; i < 3; i++) { group[i] = new GameObject("MapHaacksKept" + i).transform; group[i].SetParent(root.transform, false); }
+                    deep = new GameObject("MapHaacksKeptDeep").transform; deep.SetParent(group[2], false); deep.localPosition = new Vector3(0f, -DeepDown, 0f);
                     glueRoot = typeof(Renderer).GetProperty("staticBatchRootTransform", Any);
                     if (glueRoot == null) Say("Unity's switch for moving glued models is missing; they are left out");
                 }
@@ -423,17 +509,20 @@ namespace DualScreenBridge
             {
                 foreach (KeptPlace t in towns.Values) { t.On = false; if (t.Root != null) t.Root.SetActive(false); }
                 foreach (Transform g in group) { g.localPosition = Vector3.zero; g.localRotation = Quaternion.identity; g.localScale = Vector3.one; }
-                foreach (Piece q in pieces) Put(q.Go, group[0], q.Mats, q.Glued);
+                foreach (Piece q in pieces) { if (q.Deep != null) q.Deep.SetActive(false); Put(q.Go, group[0], q.Mats, q.Glued); }
                 setFor = int.MinValue; setMode = -1;
             }
 
             // The town's halves of the gates meet the field's, and its lawn outside the walls gets the field's grass. Part puts all back.
+            private static bool joinAgain;
+            private static float joinAt;
             private static void Join(int here)
             {
                 Gates fit;
                 if (!gateFit.TryGetValue(Code(here) ?? "", out fit)) return;
                 Part();
                 int copied = 0, lawn = 0, hidden = 0;
+                joinAt = Time.unscaledTime + 1f;
                 if (block == null) block = new MaterialPropertyBlock();
                 foreach (MeshRenderer r in UnityEngine.Object.FindObjectsOfType<MeshRenderer>())
                 {
@@ -478,7 +567,8 @@ namespace DualScreenBridge
                     lawns.Add(new KeyValuePair<Renderer, Material[]>(r, before));
                     r.sharedMaterials = mats;
                 }
-                if (flights < 8) Say(copied + " pieces of the town's gates and bridges turned to meet the field's (" + fit.Halves.Length * 4 + " expected); " + lawn + " parts of its own lawn and banks and " + hidden + " pieces of its own far surroundings left out");
+                joinAgain = setMode >= 2 && fit.Hide != null && hidden == 0;          // 0.32.0: he came back and they weren't loaded yet
+                if (flights < 8 && !joinAgain) Say(copied + " pieces of the town's gates and bridges turned to meet the field's (" + fit.Halves.Length * 4 + " expected); " + lawn + " parts of its own lawn and banks and " + hidden + " pieces of its own far surroundings left out");
             }
 
             private static void Mask(Renderer r)
@@ -601,7 +691,7 @@ namespace DualScreenBridge
                     show = layMode >= 2 && hits < 9;
                     if (show) layLand++;
                     if (layFit != null && layFit.Halves.Length > 0 && q.Name == FieldBridges) Put(q.Go, group[0], NoBridges(q.Mats), q.Glued);
-                    if (layFit != null && Array.IndexOf(layFit.Back, q.Name) >= 0) Put(q.Go, group[2], q.Mats, q.Glued);
+                    if (layFit != null && Array.IndexOf(layFit.Back, q.Name) >= 0) PutBack(q);
                 }
                 if (q.Go.activeSelf != show) q.Go.SetActive(show);
             }
