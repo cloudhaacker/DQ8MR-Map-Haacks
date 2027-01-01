@@ -615,7 +615,7 @@ namespace DualScreenBridge
                 Vector2 f = ToField(place, at.x, at.z);
                 foreach (Sheet s in new[] { wide, walk, fly })
                 {
-                    bool on = !Kept.ShowsAll && (s != fly || a > 0f);            // the real land and sea are there
+                    bool on = !Kept.ShowsAll && !Kept.Outside && (s != fly || a > 0f);            // the real land and sea are there
                     if (on)
                     {
                         s.Go.transform.position = new Vector3(0f, lift, 0f);

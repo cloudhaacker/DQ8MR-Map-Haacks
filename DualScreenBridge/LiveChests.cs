@@ -33,16 +33,31 @@ namespace DualScreenBridge
             if (places != null) return;
             places = new Dictionary<string, List<Chest>>();
             if (!File.Exists(ListFile)) return;
-            foreach (string line in File.ReadAllLines(ListFile))
+            string[] lines = File.ReadAllLines(ListFile);
+            if (lines.Length == 0 || lines[0] != Head) return;      // 0.31.0's held the chests of the whole world
+            foreach (string line in lines)
             {
                 string[] p = line.Trim().Split(' ');
                 float x, y, z; int flag;
                 if (p.Length != 5 || p[0].StartsWith("#") || !int.TryParse(p[1], out flag) || !Number(p[2], out x) || !Number(p[3], out y) || !Number(p[4], out z)) continue;
                 List<Chest> list;
                 if (!places.TryGetValue(p[0], out list)) places[p[0]] = list = new List<Chest>();
-                list.Add(new Chest { Flag = flag, At = new Vector3(x, y, z) });
+                { list.Add(new Chest { Flag = flag, At = new Vector3(x, y, z) }); flags.Add(flag); }
             }
         }
+
+        private const string Head = "# 2: place, number of the chest's flag in the save, where it stands (Map Haacks writes this)";
+        private static readonly HashSet<int> flags = new HashSet<int>();
+        internal static bool Knows(int flag) { try { Load(); } catch (Exception e) { Fail(e); } return flags.Contains(flag); }
+
+        // The game knows how high a field chest stands only once its block is loaded near him; until then its list says 0, and the emblem slid
+        // about over the land as the camera turned (0.31.0, cloudhaacker). These are measured on the first continent's own land, by flag. What
+        // the game says when he comes near counts for more, here and on the other continents.
+        private static readonly Dictionary<int, float> heights = new Dictionary<int, float>
+        {
+            { 1900, 29.93f }, { 1901, 30.16f }, { 1902, 33.10f }, { 1903, 35.74f }, { 1904, 35.53f }, { 1905, 27.08f }, { 1907, 35.89f },
+            { 1934, 28.45f }, { 1935, 11.44f }, { 1936, 25.05f }, { 1937, 30.23f }, { 1938, 21.61f }, { 1939, 2.96f },
+        };
 
         private static bool Number(string s, out float f) { return float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out f); }
 
@@ -53,15 +68,26 @@ namespace DualScreenBridge
             try
             {
                 Load();
-                List<Chest> old;
-                // Never fewer: some of a place's parts come in late, and a chest can be away for a part of the story.
-                if (places.TryGetValue(place, out old) && old.Count >= found.Count) return;
-                places[place] = new List<Chest>(found);
+                List<Chest> list;
+                if (!places.TryGetValue(place, out list)) places[place] = list = new List<Chest>();
+                int added = 0, moved = 0;
+                foreach (Chest c0 in found)
+                {
+                    Chest c = c0;
+                    bool told = Mathf.Abs(c.At.y) > 0.01f;
+                    float y;
+                    if (!told && heights.TryGetValue(c.Flag, out y)) c.At.y = y;
+                    int i = list.FindIndex(o => o.Flag == c.Flag);
+                    // Never fewer: some of a place's parts come in late, and a chest can be away for a part of the story.
+                    if (i < 0) { list.Add(c); flags.Add(c.Flag); added++; }
+                    else if (told && (list[i].At - c.At).sqrMagnitude > 0.1f) { list[i] = c; moved++; }
+                }
+                if (added + moved == 0) return;
                 nextFlags = 0f;
-                var lines = new List<string> { "# place, number of the chest's flag in the save, where it stands (Map Haacks writes this)" };
+                var lines = new List<string> { Head };
                 foreach (var kv in places) foreach (Chest c in kv.Value) lines.Add(string.Format(CultureInfo.InvariantCulture, "{0} {1} {2:0.00} {3:0.00} {4:0.00}", kv.Key, c.Flag, c.At.x, c.At.y, c.At.z));
                 File.WriteAllLines(ListFile, lines.ToArray());
-                MelonLogger.Msg("live chests: " + found.Count + " of " + place + " written down");
+                MelonLogger.Msg("live chests: " + place + ": " + added + " new, " + moved + " put right, " + list.Count + " in all");
             }
             catch (Exception e) { Fail(e); }
         }
@@ -127,7 +153,7 @@ namespace DualScreenBridge
             foreach (Mark m in marks)
             {
                 // They follow the zoom, but less than the land does: readable from far, never in the way close up.
-                float size = Mathf.Clamp(h * 0.036f * Mathf.Pow(100f / m.Screen.z, 0.65f), h * 0.017f, h * 0.11f);
+                float size = Mathf.Clamp(h * 0.058f * Mathf.Pow(100f / m.Screen.z, 0.5f), h * 0.032f, h * 0.13f);
                 float x = m.Screen.x * w, y = (1f - m.Screen.y) * h, wide = size * 0.95f, flat = wide * Mathf.Lerp(0.22f, 0.8f, down);
                 GUI.color = new Color(1f, 1f, 1f, alpha * (m.Open ? 0.3f : 0.5f));
                 GUI.DrawTexture(new Rect(x - wide / 2f, y - flat / 2f, wide, flat), shadow, ScaleMode.StretchToFill, true);

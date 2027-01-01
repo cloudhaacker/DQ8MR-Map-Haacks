@@ -101,6 +101,7 @@ namespace DualScreenBridge
         // map press in a new place showed no chests. Rebuilt on arrival and every 3 s after (field blocks load as the hero
         // walks; parts can appear late).
         private static float nextBuild;
+        private static readonly Dictionary<string, int> cords = new Dictionary<string, int>();      // field chests: the block each stands in
         private static int builtCount = -1;
 
         private static bool LoadOwn()
@@ -150,7 +151,10 @@ namespace DualScreenBridge
                         string name = GameApi.GetField(box, null, "m_kanri_str") as string;
                         object t = name != null ? GameApi.Invoke(treasures, null, "GetTreasure", name) : null;
                         if ((bool)hasContentsM.Invoke(null, new[] { t }) && (bool)fieldBuiltM.Invoke(null, new[] { box, worldArg }))
+                        {
                             list.Add(NewMarker(name, (Vector3)GameApi.GetField(box, null, "m_pos"), null, null));
+                            cords[name] = Convert.ToInt32(GameApi.GetField(box, null, "area_cord"));
+                        }
                     }
                     node = GameApi.Invoke(node, null, "GetNext");
                 }
@@ -237,8 +241,9 @@ namespace DualScreenBridge
             step = "chests";
             var found = new List<Spot>();
             var live = new List<LiveChests.Chest>();
-            string place = TownOnField.Kept.PlaceName(mapNo, dqi == 2, fieldish);
-            int noTreasure = 0, noPlace = 0;
+            string placeHere = TownOnField.Kept.PlaceName(mapNo, dqi == 2, fieldish);
+            int noTreasure = 0, noPlace = 0, unseen = 0;
+            List<int> land = fieldish ? TownOnField.Kept.Blocks() : null;
             foreach (object m in markers)
             {
                 object t = treasures != null ? GameApi.Invoke(treasures, null, "GetTreasure", nameF.GetValue(m) as string) : null;
@@ -250,18 +255,27 @@ namespace DualScreenBridge
                 int flag = Convert.ToInt32(GameApi.GetField(t, null, "save_flag"));
                 bool opened = flag >= 0 && scenario != null && (bool)GameApi.Invoke(scenario, null, "GetTreasureFlag", flag);
                 step = "chest place";
+                string place = placeHere;
                 Vector3 pos = (Vector3)whereM.Invoke(null, new[] { m });
+                // 0.32.0 (cloudhaacker): only on continents he has been to. The game's list holds those of the whole world.
+                if (fieldish)
+                {
+                    int cord;
+                    bool here = land.Count > 0 && cords.TryGetValue(nameF.GetValue(m) as string, out cord) && land.Contains(cord);
+                    if (!here && !LiveChests.Knows(flag)) { unseen++; continue; }
+                    if (!here) place = null;
+                }
                 if (place != null) live.Add(new LiveChests.Chest { Flag = flag, At = new Vector3(-pos.x * 0.05f, pos.y * 0.05f, pos.z * 0.05f) });
                 if (opened && mode != 2) continue;
                 Vector2 mu; bool w;
                 if (!MapGeo.MuNow(pos, hero, out mu, out w)) { noPlace++; continue; }
                 found.Add(new Spot { Mu = mu, Open = opened });
             }
-            LiveChests.Learn(place, live);
+            LiveChests.Learn(placeHere, live);
             spots.Clear();
             spots.AddRange(found);
-            string line = string.Format("map chests: {0} chest(s) on map {1} ({2} listed, {3} unknown, {4} off this map's picture; MR minimap chests {5})",
-                found.Count, mapNo, markers.Count, noTreasure, noPlace, MrMode() == 0 ? "off" : "on");
+            string line = string.Format("map chests: {0} chest(s) on map {1} ({2} listed, {3} unknown, {4} off this map's picture, {6} on land not visited yet; MR minimap chests {5})",
+                found.Count, mapNo, markers.Count, noTreasure, noPlace, MrMode() == 0 ? "off" : "on", unseen);
             if (line != lastLog && logs < 20) { logs++; lastLog = line; MelonLogger.Msg(line); }
         }
 

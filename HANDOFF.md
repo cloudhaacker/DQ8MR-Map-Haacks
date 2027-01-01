@@ -8,7 +8,7 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-31): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("Map Haacks 0.22.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.31.0 (chests on the live map; built, untested in game) on top of 0.30.0 (other towns in a town's view, faster self-loading, hands in caves; built, untested in game) on top of 0.29.0 (tested 2027-01-01: m02 looks right in its own view and on the field, self-loading works), MapCamera 0.7.3.
+- Versions: Map Haacks 0.32.0 (answers to his test of 0.31.0; built, untested in game) on top of 0.31.0 (chests on the live map) and 0.30.0 (other towns in a town's view, faster self-loading, hands in caves; built, untested in game) on top of 0.29.0 (tested 2027-01-01: m02 looks right in its own view and on the field, self-loading works), MapCamera 0.7.3.
 - Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: he plays on to the next town (log + gates.txt from there); meanwhile the real outer walls in town, and all times of day in one go; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
@@ -1648,6 +1648,17 @@ His logs 27-01-01_11-11-34 and 11-22-04, tour map25-112107. Self-loading worked 
 ### Before the first public release (cloudhaacker, 2027-01-01)
 
 People ask under his test videos. He wants, before release: these markers and what else is lined up, then the choices of how the map opens (Standard / Hero's map / Fly-up) and of the map itself (painted / HD / live; see 0.18.1).
+
+## Map Haacks 0.32.0: answers to his test of 0.31.0 (2027-01-01, built, untested in game)
+
+Log 27-01-01_14-03-58. Settled by him: the painted map lines up well with the new town; he likes the live map's camera.
+
+- **Chests drifted with pitch and turn:** the game's list gives field chests height 0 until their block is near him. `LiveChests.heights` holds the real ones for the first continent's 13 that aren't at sea level, measured offline on the blocks' own land (three the game knew itself: 30.16 and 27.08 the same, 35.50 against 35.53). Coming near one corrects it (also on other continents, where nothing is measured yet: those drift until he has been near).
+- **Chests all over the sea, and on land not visited on the painted map:** the list holds the whole world (88). Now only those whose `area_cord` is among the blocks of the continent he is on (14), plus those written down on earlier continents. chests_seen.txt begins with "# 2"; the older file is ignored. The minimap is as it was.
+- **Too small:** 3.2% to 13% of the screen's height (was 1.7 to 11).
+- **Nothing outside the new town while walking:** it had no painted land round it (TownLand needs an entry in `Places`, Farebury only). The kept real land now stands round both towns while he walks (`Walk`, set mode 3): as in the flight, but the town keeps its own gates, lawn and banks, and the field's walls of that town stay off. Option "land round towns" switches it. One log line after 30 s gives the frame time. Farebury's painted land gives way to it.
+- **Closer:** down to 10 m of ground in the picture's height, never nearer than 24 m; the middle of the picture follows the land's height close up (`FieldFill.GroundAt` from drape.raw, good to some 4 m), or the camera would sink into hills.
+- **Asked for before the land is there:** the hero draws his map until 16 blocks (town) or half of them (field) are there, 7 s at most, then the flight goes up and the rest fills in; a line says "Land still loading: 31 of 58". The map key skips the scene. On the field the game itself needs about 22 s for all 58 after a start.
 
 ## Later idea: no visible loading between town and field (cloudhaacker, 2026-12-31; not started)
 

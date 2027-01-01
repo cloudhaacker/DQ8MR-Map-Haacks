@@ -83,11 +83,14 @@ namespace DualScreenBridge
             private static float next, listAt, sum;
             private static int mode = 2, setFor = int.MinValue, setMode = -1, first, frames, logs, flights;
             private static bool failed, patched, shown, told, world, said, relay, lent;      // relay: a town has arrived during the flight
-            private static float lendAt;
+            private static float lendAt, tintAt, walkSum;
+            private static bool outside;            // 0.32.0: laid round the town while he walks about in it
+            private static int walkFrames;
             private static long before;
 
             // The land sheets give way to it.
             internal static bool Shown { get { return shown; } }
+            internal static bool Outside { get { return outside; } }
             internal static bool ShowsAll { get { return shown && setMode == 2; } }
             internal static bool WantsAll { get { return !failed && Now == 2 && MapKey.DevTools; } }
             // All the land only when all of it is there, or there would be holes round the town.
@@ -124,7 +127,11 @@ namespace DualScreenBridge
                     }
                     if (town) CollectTown(here);
                     if (town || Home1(here)) SelfLoad(here);
-                    if (!town || mode == 0 || pieces.Count == 0 || !MapKey.TownFlight || MapKey.FlyCamera == null) { Hide(); return; }
+                    bool fly = MapKey.TownFlight && MapKey.FlyCamera != null;
+                    bool walk = !fly && !MapKey.Busy && mode == 2 && Enough && MapKey.townLandPref.Value && !FieldPhoto.UsingLand && GameApi.HeroTransform() != null;
+                    if (!town || mode == 0 || pieces.Count == 0 || !fly && !walk) { Hide(); return; }
+                    if (walk) { if (shown) Hide(); Walk(here); return; }
+                    if (outside) { outside = false; Part(); }
                     if (!shown || setFor != here || setMode != Now || relay)
                     {
                         bool begins = !shown;
@@ -154,8 +161,31 @@ namespace DualScreenBridge
                 }
             }
 
+            // 0.32.0 (cloudhaacker: nothing stood outside the new town): the same land as in the flight, all the time. The town itself stays as the
+            // game has it; only its own far mountains and the like give way, where the field has the real ones.
+            private static void Walk(int here)
+            {
+                float now = Time.unscaledTime;
+                if (!outside || setFor != here || setMode != Walking || relay)
+                {
+                    Part();
+                    outside = true;
+                    SetDown(here);
+                    relay = false;
+                    root.SetActive(true);
+                    Tint(); tintAt = now + 15f;
+                    if (layFit != null && layFit.Halves.Length == 0) Join(here);
+                }
+                else if (now >= tintAt) { tintAt = now + 15f; Tint(); }              // the day goes on
+                if (walkFrames < 0) return;
+                walkSum += Time.unscaledDeltaTime; walkFrames++;
+                if (walkSum > 30f) { Say(string.Format(CultureInfo.InvariantCulture, "walking in town with the land outside: {0:0.0} ms a frame", walkSum * 1000f / walkFrames)); walkFrames = -1; }
+            }
+            private const int Walking = 3;
+
             internal static void Hide()
             {
+                if (outside) { outside = false; Part(); if (root != null) root.SetActive(false); }
                 if (!shown) return;
                 shown = false;
                 FieldFill.Return();
@@ -298,7 +328,7 @@ namespace DualScreenBridge
             private static void Copy()
             {
                 Ready();
-                bool flying = shown && setFor == selfHere;          // 0.30.0: straight into the picture
+                bool flying = (shown || outside) && setFor == selfHere;          // 0.30.0: straight into the picture
                 if (setFor != int.MinValue && !flying) Home();
                 for (int done = 0; done < 30 && job.Next < job.Todo.Count; job.Next++)
                 {
@@ -364,7 +394,7 @@ namespace DualScreenBridge
                     int queue;
                     if (queues == null || !queues.TryGetValue(Plain(m.name), out queue)) queue = m.renderQueue;
                     string key = m.name.Replace(" (Instance)", "") + "|" + (m.shader != null ? m.shader.GetInstanceID() : 0) + "|" + (m.HasProperty("_MainTex") && m.mainTexture != null ? m.mainTexture.GetInstanceID() : 0) + "|" + queue + "|" + set;
-                    if (!copies.TryGetValue(key, out c) || c == null) { copies[key] = c = new Material(m) { hideFlags = HideFlags.HideAndDontSave, renderQueue = queue }; if (shown || onField) TintOne(c); }
+                    if (!copies.TryGetValue(key, out c) || c == null) { copies[key] = c = new Material(m) { hideFlags = HideFlags.HideAndDontSave, renderQueue = queue }; if (shown || outside || onField) TintOne(c); }
                     mats[i] = c;
                 }
                 q.Mats = mats;
@@ -408,7 +438,7 @@ namespace DualScreenBridge
                 foreach (MeshRenderer r in UnityEngine.Object.FindObjectsOfType<MeshRenderer>())
                 {
                     if (r == null || r.name.StartsWith("MapHaacks")) continue;                 // switched off too: TownOutside does that to the bridges
-                    if (setMode == 2 && Within(r.transform, fit.Hide))
+                    if (setMode >= 2 && Within(r.transform, fit.Hide))
                     {
                         Mask(r); hidden++;
                         continue;
@@ -527,7 +557,7 @@ namespace DualScreenBridge
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 layCode = Code(here) ?? "";
                 if (!gateFit.TryGetValue(layCode, out layFit)) layFit = null;
-                layMode = Now; layLand = layWalls = layInside = 0;
+                layMode = outside ? Walking : Now; layLand = layWalls = layInside = 0;
                 int noShader = 0, noPicture = 0;
                 foreach (var kv in copies)
                 {
@@ -536,7 +566,7 @@ namespace DualScreenBridge
                 }
                 // 0.30.0: the other towns stand out there too, as on the field; until now the field's small models did (cloudhaacker).
                 string others = "";
-                if (layMode == 2) foreach (KeptPlace t in towns.Values) if (t.Code != layCode && CanStand(t)) { Stand(t); others += " " + t.Code; }
+                if (layMode >= 2) foreach (KeptPlace t in towns.Values) if (t.Code != layCode && CanStand(t)) { Stand(t); others += " " + t.Code; }
                 foreach (Piece q in pieces) LayOne(q);
                 // Farebury's ring is 10 high and the town's own wall 10.75; the gates' fronts go up to 11.75. A touch wider than the town, or
                 // faces of both lie in one plane and flicker.
@@ -555,7 +585,7 @@ namespace DualScreenBridge
                 if (q.Town.Length > 0 && q.Town == layCode)
                 {
                     // Where the town is whole by itself the field's small model of it stays away.
-                    show = layFit == null || layFit.Halves.Length > 0;
+                    show = layMode != Walking && (layFit == null || layFit.Halves.Length > 0);
                     if (show) layWalls++;
                     int n;
                     Put(q.Go, group[1], wallParts.TryGetValue(q.Name, out n) ? GateParts(q.Mats, n) : q.Mats, q.Glued);
@@ -564,11 +594,11 @@ namespace DualScreenBridge
                 else
                 {
                     int hits = 0;
-                    if (layMode == 2 && layPic != null)
+                    if (layMode >= 2 && layPic != null)
                         for (int k = 0; k < 9; k++)
                             if (InTown(layPic, layPlace, Mathf.Lerp(q.Box.min.x, q.Box.max.x, (k % 3) * 0.5f), Mathf.Lerp(q.Box.min.z, q.Box.max.z, (k / 3) * 0.5f))) hits++;
                     if (hits == 9) layInside++;
-                    show = layMode == 2 && hits < 9;
+                    show = layMode >= 2 && hits < 9;
                     if (show) layLand++;
                     if (layFit != null && layFit.Halves.Length > 0 && q.Name == FieldBridges) Put(q.Go, group[0], NoBridges(q.Mats), q.Glued);
                     if (layFit != null && Array.IndexOf(layFit.Back, q.Name) >= 0) Put(q.Go, group[2], q.Mats, q.Glued);
@@ -686,7 +716,7 @@ namespace DualScreenBridge
             {
                 FieldFill.Return(); Part(); ClearTowns();
                 LetGo();
-                shown = false; job = null; told = world = relay = false;
+                shown = outside = false; job = null; told = world = relay = false;
                 if (root != null) UnityEngine.Object.Destroy(root);
                 root = null;
                 foreach (Material m in copies.Values) if (m != null) UnityEngine.Object.Destroy(m);

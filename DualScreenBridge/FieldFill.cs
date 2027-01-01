@@ -317,6 +317,16 @@ namespace DualScreenBridge
             return true;
         }
 
+        // 0.32.0: how high the land is at a spot of the view, to within a few metres (trees count). False: not known here.
+        internal static bool GroundAt(ref Vector3 spot)
+        {
+            if (drape == null || root == null || !lent && GameApi.MapNo() != MapGeo.FieldMap) return false;
+            Vector3 at = root.transform.InverseTransformPoint(spot);
+            at.y = Drape(at.x, at.z);
+            spot = root.transform.TransformPoint(at);
+            return true;
+        }
+
         private static bool Sea(float x, float z)
         {
             int i = Mathf.FloorToInt((landX - x) / landCell), j = Mathf.FloorToInt((z - landZ) / landCell);

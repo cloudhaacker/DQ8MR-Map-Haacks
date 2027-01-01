@@ -678,7 +678,7 @@ namespace DualScreenBridge
             };
             map = null; mapNext = 0; seaPic = null; tall = null;
             turned = false; watchFrom = Time.unscaledTime;
-            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.31.0";
+            string dir = Dir + ".new", version = "game " + Application.version + ", Map Haacks 0.32.0";
             paint = p; painted = null;
             step = Step.Painting;
             new Thread(delegate ()
@@ -803,6 +803,7 @@ namespace DualScreenBridge
         public static List<int> All()
         {
             var list = new List<int>();
+            if (table == null && Prepare() != null) return list;
             object cache = Static("fieldmap_cache_world_id");
             int world = cache != null ? Convert.ToInt32(cache) : 0;
             if (world <= 0) { object id = Get(Get(Static("FldMapInfo"), "AreaInfo"), "world_id"); world = id != null ? Convert.ToInt32(id) : 0; }

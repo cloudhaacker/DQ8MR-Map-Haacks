@@ -2,6 +2,14 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.32.0 (test build)
+
+- Chests on the live map are bigger and stay on their spot when you turn or tip the view.
+- Chests show only on continents you have been to, on the live map and the painted one.
+- The land trial: the real land stands round the towns while you walk about in them too.
+- The live map zooms in closer.
+- If you open the live map while the land is still loading, the hero draws his map meanwhile (a few seconds at most, the map key skips it), and a line says how much is there.
+
 ## 0.31.0 (test build)
 
 - Chests on the live map: a small chest floats over each one, grey and open once you have opened it. From a town you also see those out on the land, and the other way round for towns you have visited. The chest option (off, unopened only, all) applies here too.

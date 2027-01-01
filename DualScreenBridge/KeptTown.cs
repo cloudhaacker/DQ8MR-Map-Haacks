@@ -66,6 +66,47 @@ namespace DualScreenBridge
                 return continent = c != null ? Convert.ToString(c.GetType().GetProperty("mapName").GetValue(c, null)) : null;
             }
 
+            // The blocks of the continent he is on; empty while the game doesn't say.
+            private static readonly List<int> blocks = new List<int>();
+            private static float blocksAt;
+            internal static List<int> Blocks()
+            {
+                if (Time.unscaledTime < blocksAt) return blocks;
+                blocksAt = Time.unscaledTime + 3f;
+                blocks.Clear();
+                try { if (GameApi.MapNo() == MapGeo.FieldMap) blocks.AddRange(FieldBlocks.All()); } catch (Exception) { }
+                return blocks;
+            }
+
+            // ---- how much of the land is there (0.32.0), for the scene with his hands and the line on the live map ----
+            private static float countAt;
+            private static int have, total;
+            internal static bool Arriving(out int there, out int of)
+            {
+                if (Time.unscaledTime >= countAt)
+                {
+                    countAt = Time.unscaledTime + 0.25f;
+                    have = total = 0;
+                    try
+                    {
+                        if (GameApi.MapNo() == MapGeo.FieldMap)
+                        {
+                            Transform t;
+                            if (FieldBlocks.On) foreach (int c in Blocks()) { total++; if (kept.Contains(c) && !fieldOff && towns.Count > 0 || FieldBlocks.Built(c, out t)) have++; }
+                        }
+                        else if (!failed && MapKey.DevTools && mode == 2 && (Whole || names.Count > 0 && !selfOff)) { total = all.Count; have = Mathf.Min(kept.Count, total); }
+                    }
+                    catch (Exception) { total = 0; }
+                }
+                there = have; of = total;
+                return total > 0 && have < total;
+            }
+            // Enough of it to look at: in a town what lies round it, on the field (the game loads that itself) half.
+            internal static bool Waiting
+            {
+                get { int h, n; return Arriving(out h, out n) && h < (GameApi.MapNo() == MapGeo.FieldMap ? n / 2 : Mathf.Min(16, n)); }
+            }
+
             // Where a place's own metres lie in the view that is open now. False: that place isn't in this view.
             internal static bool PlaceOf(string place, out Matrix4x4 to)
             {

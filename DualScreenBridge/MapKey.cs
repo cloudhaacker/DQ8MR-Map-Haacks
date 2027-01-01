@@ -421,7 +421,10 @@ namespace DualScreenBridge
             riseFrom = gamePose;
             Show(gamePose);
             string area = geo.Kind == "dungeon" ? "dungeon" + GameApi.MapNo() : geo.Key;      // a cave once, whatever the floor
-            if (!geo.World && (scenesAgain || !PlaceMemory.Mapped(area))) { scenesAgain = false; BeginMapping(area); }
+            // 0.32.0 (cloudhaacker): also when the live map is asked for before the land is there. He draws until it is, or for a few seconds.
+            waitLand = live && TownOnField.Kept.Waiting;
+            bool firstTime = !geo.World && (scenesAgain || !PlaceMemory.Mapped(area));
+            if (firstTime || waitLand) { if (!geo.World) scenesAgain = false; mappingNew = firstTime; BeginMapping(area); }
             if (!live) OpenGameMap();   // the game builds its map while we fly
         }
 
@@ -431,20 +434,20 @@ namespace DualScreenBridge
         private const float MapPace = 1.45f, DrawTime = 1f, MapMost = 7f;
         private static CamPose riseFrom;
         private static bool scenesAgain;                    // Ctrl+F3, with MapCamera installed: to look at the scene again
-        private static bool holding;
+        private static bool holding, waitLand, mappingNew;
         private static float mapK, mapBegan, drawFrom;
         private static RenderTexture page;
         private static Material pageInk;
 
         private static void BeginMapping(string area)
         {
-            PlaceMemory.SetMapped(area);
+            if (!geo.World) PlaceMemory.SetMapped(area);
             try
             {
                 HeroLook.Begin();
                 mapK = 0f; mapBegan = Time.unscaledTime; drawFrom = -1f; holding = true;
                 state = State.Mapping;
-                MelonLogger.Msg("map key: " + area + " isn't mapped yet: the hero maps it first");
+                MelonLogger.Msg("map key: " + area + " " + (mappingNew ? "isn't mapped yet: the hero maps it first" : "is still loading: the hero draws until it is there"));
             }
             catch (Exception e) { EndMapping(); MelonLogger.Msg("map key: no mapping scene: " + (e.InnerException ?? e).Message); }
         }
@@ -458,15 +461,18 @@ namespace DualScreenBridge
             {
                 mapK = Mathf.Min(HeroLook.There, mapK + dt * MapPace);
                 PlaceMemory.Picture pic = PlaceMemory.GetPicture(geo.PictureKey);
-                Texture draw = pic != null && !live ? pic.Tex : TownOnField.PhotoOf(GameApi.MapNo());
-                if (draw != null && drawFrom < 0f && mapK >= HeroLook.There * 0.8f) drawFrom = now;
-                DrawPage(draw, drawFrom < 0f ? 0f : (now - drawFrom) / DrawTime);
+                Texture draw = pic != null && (!live || geo.World) ? pic.Tex : TownOnField.PhotoOf(GameApi.MapNo());
+                if ((draw != null || waitLand) && drawFrom < 0f && mapK >= HeroLook.There * 0.8f) drawFrom = now;
+                bool still = waitLand && TownOnField.Kept.Waiting;
+                float drawnSoFar = drawFrom < 0f ? 0f : (now - drawFrom) / DrawTime;
+                if (still) { drawFrom = drawFrom < 0f ? drawFrom : Mathf.Max(drawFrom, now - DrawTime * 0.7f); drawnSoFar = Mathf.Min(drawnSoFar, 0.7f); }      // the last part when it is there
+                DrawPage(draw, drawnSoFar);
                 float h = Screen.height * HandPose.V[6], w = h * 4f / 3f;
                 HeroLook.HoldStill();
                 HeroLook.Show(mapK, page, new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h), flyCam, gamePose);
                 RenderOurs(backdropGo != null && backdropGo.activeSelf);
                 cur = CamPose.Of(flyCam);
-                return mapK < HeroLook.There || drawFrom < 0f || now - drawFrom < DrawTime + 0.35f;
+                return mapK < HeroLook.There || drawFrom < 0f || still || now - drawFrom < DrawTime + 0.35f;
             }
             catch (Exception e) { MelonLogger.Msg("map key: mapping scene: " + (e.InnerException ?? e).Message); return false; }
         }
@@ -526,7 +532,7 @@ namespace DualScreenBridge
         internal static bool Live { get { return live && state != State.Idle; } }
         internal static bool Hovering { get { return live && state == State.Hover; } }
         private static Vector3 hoverPan;
-        private static float hoverZoom = 1f, hoverWant = 1f, hoverTurn, hoverTurnWant, hoverTip, hoverTipWant;
+        private static float hoverZoom = 1f, hoverWant = 1f, hoverTurn, hoverTurnWant, hoverTip, hoverTipWant, hoverRise;
         private static int hoverMap;
 
         // Something went wrong: the game gets its keys and its view back.
@@ -599,7 +605,7 @@ namespace DualScreenBridge
         // the field and towns each for themselves, also after a restart. R3 / C goes back to the first.
         private const float WholeContinent = 1600f;
         private static bool zoomChanged;
-        private static float LiveZoom(bool field) { return Mathf.Clamp((field ? liveFieldPref : liveTownPref).Value, 0.3f, 100f); }
+        private static float LiveZoom(bool field) { return Mathf.Clamp((field ? liveFieldPref : liveTownPref).Value, 0.02f, 100f); }
         private static void KeepZoom(bool field, float zoom) { (field ? liveFieldPref : liveTownPref).Value = zoom; zoomChanged = true; }
         private static void SaveZoom() { if (!zoomChanged) return; zoomChanged = false; try { MelonPreferences.Save(); } catch (Exception) { } }
 
@@ -614,6 +620,7 @@ namespace DualScreenBridge
         private static CamPose Hover(float dt)
         {
             CamPose p = geo.Meet(shown);
+            if (dt <= 0f && state != State.Hover) hoverRise = 0f;
             // The spot of the ground in the middle of the picture, and how far off it is.
             Vector3 way = p.Rot * new Vector3(p.M02 / p.M00, p.M12 / p.M11, 1f);
             float along = way.y < -0.05f ? (geo.Hero.y - p.Pos.y) / way.y : 100f;
@@ -637,7 +644,7 @@ namespace DualScreenBridge
                 if (tipped != 0f) hoverTipWant = Mathf.Clamp(Mathf.Max(hoverTipWant, flattest) + tipped, flattest, steepest);
                 // 0.26.0: out to the whole continent from the field and from a town alike (half the picture's height, in metres).
                 float most = Mathf.Max(2f, WholeContinent * p.M11 / Mathf.Max(1f, along));
-                hoverWant = Mathf.Clamp(hoverWant * Mathf.Exp(-closer * 1.1f * dt), geo.World ? 0.3f : 0.35f, geo.World || TownOnField.Kept.WantsAll ? most : 1.7f);       // a town alone: no further out than its picture holds
+                hoverWant = Mathf.Clamp(hoverWant * Mathf.Exp(-closer * 1.1f * dt), Mathf.Max(5f * p.M11, 24f) / Mathf.Max(1f, along), geo.World || TownOnField.Kept.WantsAll ? most : 1.7f);       // a town alone: no further out than its picture holds
                 bool zoomed = Mathf.Abs(closer) > 0.05f;
                 if (Input.GetKeyDown(KeyCode.C) || Pad.Pressed(Pad.R3) && ButtonIndex() != Pad.R3)
                 {
@@ -667,11 +674,18 @@ namespace DualScreenBridge
                     hoverPan = new Vector3(to.x - mid.x, 0f, to.z - mid.z);
                 }
                 else hoverPan = Vector3.ClampMagnitude(hoverPan, 120f);
+                // 0.32.0 (cloudhaacker: closer to the towns): close up the middle of the picture lies on the land there, not at his own height, or
+                // the camera would end up inside a hill. From further out it doesn't matter.
+                Vector3 ground = mid + hoverPan;
+                float rise = 0f;
+                if (FieldFill.GroundAt(ref ground)) { rise = ground.y - mid.y; rise = Mathf.Sign(rise) * Mathf.Max(0f, Mathf.Abs(rise) - 3f); }
+                hoverRise = Mathf.Lerp(hoverRise, rise * Mathf.Clamp01((450f - along * hoverZoom) / 250f), 1f - Mathf.Exp(-dt * 4f));
             }
+            mid.y += hoverRise;
             Quaternion all = Quaternion.AngleAxis(hoverTurn, Vector3.up) * Quaternion.AngleAxis(hoverTip, right);
             p.Rot = all * p.Rot;
             p.Pos = mid + hoverPan - all * way * along * hoverZoom;
-            p.Pos.y = Mathf.Max(p.Pos.y, geo.Hero.y + 8f);
+            p.Pos.y = Mathf.Max(p.Pos.y, mid.y + 6f);
             return p;
         }
 
@@ -1500,7 +1514,10 @@ namespace DualScreenBridge
             if (state == State.Hover && tourAt < 0 || state == State.Mapping)
             {
                 var style = new GUIStyle(GUI.skin.label) { fontSize = Mathf.Max(11, Screen.height / 55), alignment = TextAnchor.LowerCenter };
-                string say = state == State.Mapping ? "New area: mapping it for the first time. This happens once in each area.     " + keyPref.Value + " / " + buttonPref.Value + ": skip" : "Left stick / WASD: move     Right stick / QE RF / right mouse: look round     Triggers / wheel: zoom     R3 / C: as at first     " + keyPref.Value + " / " + buttonPref.Value + ": close";
+                int landHere = 0, landAll = 0;
+                bool coming = live && TownOnField.Kept.Arriving(out landHere, out landAll);
+                string say = state == State.Mapping ? (mappingNew ? "New area: mapping it for the first time. This happens once in each area." : "Drawing the map while the land loads.") + "     " + keyPref.Value + " / " + buttonPref.Value + ": skip" : "Left stick / WASD: move     Right stick / QE RF / right mouse: look round     Triggers / wheel: zoom     R3 / C: as at first     " + keyPref.Value + " / " + buttonPref.Value + ": close";
+                if (coming) say = "Land still loading: " + landHere + " of " + landAll + "     " + say;
                 var line = new Rect(0f, 0f, Screen.width, Screen.height * 0.985f);
                 GUI.color = Color.white;
                 style.normal.textColor = new Color(0f, 0f, 0f, 0.8f);
