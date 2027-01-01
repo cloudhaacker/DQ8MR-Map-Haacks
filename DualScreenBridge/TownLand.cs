@@ -147,7 +147,7 @@ namespace DualScreenBridge
 
             private static bool Begin()
             {
-                place = Places()[map];
+                if (!Exact(map, out place)) place = Places()[map];
                 Vector2 mid = ToField(place, 0f, 0f);
                 x0 = mid.x - Across / 2f; z0 = mid.y - Across / 2f;
                 CultureInfo c = CultureInfo.InvariantCulture;
