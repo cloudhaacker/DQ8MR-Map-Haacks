@@ -21,19 +21,21 @@ namespace DualScreenBridge
     {
         internal static class Kept
         {
-            private sealed class Piece { public GameObject Go, Foot; public Bounds Box; public string Town = "", Name = ""; public bool Glued; public Material[] Mats; }
+            private sealed class Piece { public GameObject Go, Ring; public Bounds Box; public string Town = "", Name = ""; public bool Glued; public Material[] Mats; }
             private sealed class Job { public int Cord; public List<Renderer> Todo; public int Next, From; }
 
             private const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
             // The field's ground lies up to half a metre above the town's in its hollows (measured in the game's files), so the land goes this
-            // much lower; a second copy of the walls, a touch smaller, goes down with it, or there would be a gap under them.
+            // much lower and the walls are stretched down to it. Up to 0.23.3 a second copy of the walls stood there, lower and a touch
+            // smaller: from afar the two took turns, and the walls seemed to jump up and down (cloudhaacker).
             private const float Lower = 0.65f;
-            private static readonly Transform[] group = new Transform[3];       // the land, the walls, the walls' feet
+            private static readonly Transform[] group = new Transform[3];       // the land, the gates, the ring of walls
             private static PropertyInfo glueRoot;
+            private static Material nothing;                    // for the parts of a model that are not to show
             private static readonly Regex effects = new Regex("smork|kemuri|^fire|flame|lightling|lightring", RegexOptions.IgnoreCase);
             private static readonly Regex townModel = new Regex(@"^p01_f01(m\d\d)");
             // The town's model on the field holds walls, gates, houses and roofs in one; of Farebury's nine parts the first five are the walls.
-            private static readonly Dictionary<string, int> wallParts = new Dictionary<string, int> { { "f01m01_01-m0", 5 } };
+            private static readonly Dictionary<string, int> wallParts = new Dictionary<string, int> { { "f01m01_01-m0", 5 } };      // the last of them is the ring
             private static readonly List<Piece> pieces = new List<Piece>();
             private static readonly List<int> kept = new List<int>();
             private static readonly Dictionary<int, float> seen = new Dictionary<int, float>();
@@ -50,6 +52,7 @@ namespace DualScreenBridge
             private static long before;
 
             // The land sheets give way to it.
+            internal static bool Shown { get { return shown; } }
             internal static bool ShowsAll { get { return shown && setMode == 2; } }
             internal static bool WantsAll { get { return !failed && Now == 2 && MapKey.DevTools; } }
             // All the land only when all of it is there, or there would be holes round the town.
@@ -292,8 +295,8 @@ namespace DualScreenBridge
                 foreach (Transform g in group) { g.localPosition = Vector3.zero; g.localRotation = Quaternion.identity; g.localScale = Vector3.one; }
                 foreach (Piece q in pieces)
                 {
-                    if (q.Foot != null) UnityEngine.Object.Destroy(q.Foot);
-                    q.Foot = null;
+                    if (q.Ring != null) UnityEngine.Object.Destroy(q.Ring);
+                    q.Ring = null;
                     Put(q.Go, 0, q.Mats, q.Glued);
                 }
                 setFor = int.MinValue; setMode = -1;
@@ -304,7 +307,7 @@ namespace DualScreenBridge
                 if (go.transform.parent != group[g]) go.transform.SetParent(group[g], false);
                 MeshRenderer r = go.GetComponent<MeshRenderer>();
                 if (glued) glueRoot.SetValue(r, group[g], null);
-                if (r.sharedMaterials.Length != mats.Length) r.sharedMaterials = mats;
+                r.sharedMaterials = mats;
             }
 
             // Which copies show round this town, and where they go: the town's place on the field the other way round.
@@ -329,13 +332,23 @@ namespace DualScreenBridge
                     if (q.Town == code)
                     {
                         show = true; walls++;
-                        Material[] mats = q.Mats;
                         int n;
-                        if (wallParts.TryGetValue(q.Name, out n) && n < mats.Length) { mats = new Material[n]; Array.Copy(q.Mats, mats, n); }
-                        Put(q.Go, 1, mats, q.Glued);
-                        q.Foot = UnityEngine.Object.Instantiate(q.Go, group[2], false);
-                        q.Foot.name = q.Go.name;
-                        Put(q.Foot, 2, mats, q.Glued);
+                        if (wallParts.TryGetValue(q.Name, out n) && n <= q.Mats.Length)
+                        {
+                            // The gates and the ring apart: the ring is lower than the town's own wall and gets stretched more.
+                            var ring = new Material[n];
+                            if (nothing == null) nothing = new Material(Shader.Find("Sprites/Default")) { hideFlags = HideFlags.HideAndDontSave, color = new Color(0f, 0f, 0f, 0f), renderQueue = 4990 };
+                            for (int i = 0; i < n - 1; i++) ring[i] = nothing;
+                            ring[n - 1] = q.Mats[n - 1];
+                            q.Ring = UnityEngine.Object.Instantiate(q.Go, group[2], false);
+                            q.Ring.name = q.Go.name;
+                            q.Ring.SetActive(true);
+                            Put(q.Ring, 2, ring, q.Glued);
+                            var gates = new Material[n - 1];
+                            Array.Copy(q.Mats, gates, n - 1);
+                            Put(q.Go, 1, gates, q.Glued);
+                        }
+                        else Put(q.Go, 1, q.Mats, q.Glued);
                     }
                     else
                     {
@@ -349,21 +362,26 @@ namespace DualScreenBridge
                     }
                     if (q.Go.activeSelf != show) q.Go.SetActive(show);
                 }
-                Lay(group[0], p, 1f, Lower);
-                Lay(group[1], p, 1f, 0f);
-                Lay(group[2], p, 0.997f, Lower);
+                // Farebury's ring is 10 high and the town's own wall 10.75; the gates' fronts go up to 11.75. A touch wider than the town, or
+                // faces of both lie in one plane and flicker.
+                Lay(group[0], p, 1f, 1f);
+                Lay(group[1], p, 1.003f, (11.75f + Lower) / 11.75f);
+                Lay(group[2], p, 1.003f, (10.75f + Lower) / 10f);
                 setFor = here; setMode = now;
                 Say(string.Format(CultureInfo.InvariantCulture, "town {0}, mode {1}: {2} wall pieces and {3} land pieces of {4} from {5} blocks set down in {6} ms; {7} inside the town left out; {8} materials, {9} without a shader, {10} without a picture", here, now, walls, land, pieces.Count, kept.Count, watch.ElapsedMilliseconds, inside, copies.Count, noShader, noPicture));
             }
 
-            // The field's coordinates into the town's: less the offset, turned by R, shrunk by S. Smaller: towards the town's middle.
-            private static void Lay(Transform g, Place p, float smaller, float lower)
+            // The field's coordinates into the town's: less the offset, turned by R, shrunk by S. Wider from the town's middle, taller from the
+            // ground, and all of it Lower down.
+            private static void Lay(Transform g, Place p, float wider, float taller)
             {
                 Quaternion turn = Quaternion.Euler(0f, p.R, 0f);
                 Vector3 mid = new Vector3(8f, 0f, -30f);
-                g.localScale = Vector3.one * (smaller / p.S);
+                g.localScale = new Vector3(wider, taller, wider) / p.S;
                 g.localRotation = turn;
-                g.localPosition = mid * (1f - smaller) + turn * new Vector3(-p.Tx, 0f, -p.Tz) * (smaller / p.S) + Vector3.up * (-p.Ty * smaller / p.S - lower);
+                Vector3 at = mid * (1f - wider) + turn * new Vector3(-p.Tx, 0f, -p.Tz) * (wider / p.S);
+                at.y = -p.Ty * taller / p.S - Lower;
+                g.localPosition = at;
             }
 
             // The game gives its map models a tint by the hour, one of three by the material's name. Ours get the ones the town has now.

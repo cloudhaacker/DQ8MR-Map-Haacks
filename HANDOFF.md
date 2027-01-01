@@ -8,7 +8,7 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-31): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("Map Haacks 0.22.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.23.3 (the kept land with its textures, shaders, sea and far peaks; built, untested in game) on top of 0.23.2 (tested with the photo tour: everything stands in the right place, but black and grey), MapCamera 0.7.3.
+- Versions: Map Haacks 0.23.4 (walls no longer jump) on top of 0.23.3 (the kept land with its textures, shaders, sea and far peaks); both built, untested in game, on top of 0.23.2 (tested with the photo tour: everything stands in the right place, but black and grey), MapCamera 0.7.3.
 - Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: he plays on to the next town (log + gates.txt from there); meanwhile the real outer walls in town, and all times of day in one go; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
@@ -1544,6 +1544,12 @@ His photo tour, four screenshots and the log of 0.23.2: walls, gates, land and t
 - Starts with all the land; until all 58 blocks are kept it shows the walls only. The log line of each set-down counts materials without a shader or picture: both should be 0.
 - Seen in an offline drawing: the town's own grass by the gates is a darker green than the field's, so two patches show.
 - With only the walls a dark strip can show at the foot of the wall where the land sheet stops. Left alone, as all the land replaces it.
+
+## Map Haacks 0.23.4: the jumping walls (2026-12-31, built, untested in game)
+
+His remark on 0.23.2: the walls and gates kept popping up and down by themselves, and the walls didn't reach the top. Likely causes, from the code and the game's files (not seen in motion): the second, lower copy of the walls (their "feet") and the first took turns being in front; and 41 of 380 wall faces lay in one plane with faces of the town's own. The field's ring of walls is 10 high, the town's wall 10.75.
+- One copy only, in two groups: gates (parts 0 to 3 and the doors) and ring (part 4; its other parts get a see-through material). Both go 0.65 down and are stretched: the ring up to 10.75, the gates' fronts keep 11.75. Both 0.3% wider than the town.
+- The camera's near limit goes up with its height whenever kept pieces show, not only with all the land, for finer depth.
 
 ## Later idea: no visible loading between town and field (cloudhaacker, 2026-12-31; not started)
 
