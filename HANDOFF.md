@@ -8,7 +8,7 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-31): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("Map Haacks 0.22.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.27.0 (limits for the live map's camera; built, untested in game) on top of 0.26.0 (tested 2027-01-01: "worked really good", bridges, paths and zoom), MapCamera 0.7.3.
+- Versions: Map Haacks 0.28.0 (the land and the town load by themselves; built, untested in game) on top of 0.27.0 (camera limits; no detailed result from him yet, "let's start on the next one"), MapCamera 0.7.3.
 - Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: he plays on to the next town (log + gates.txt from there); meanwhile the real outer walls in town, and all times of day in one go; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
@@ -1599,6 +1599,20 @@ His result for 0.26.0: worked really well, ready to move on. Log: the field's fl
 - **Place:** the middle of the picture stays within the continent's rectangle (`FieldFill.OnLand`), from the field and from a town.
 - All three numbers (18, 70, and where it starts and ends) are Claude's choice, to be tuned to his liking.
 - Of the agreed order, 1 (land) and 3 (camera) are built, 2 (times of day) isn't needed where the real town stands. Open: the next towns (`gateFit`, `exact`), the files loaded by the mod itself after a restart, markers on the live map.
+
+## Map Haacks 0.28.0: loading by itself (2027-01-01, built, untested in game)
+
+Order agreed with him: (1) loading by itself, (2) the next towns, (3) markers on the live map.
+- **What (`KeptLoad.cs`):** in a town with a known place all files of the land are loaded one after the other, on the field the town's own file. So no walking about and visiting after every start. A real visit replaces the town's copy (`townRaw`), since the story can change a town.
+- **How:** through the game's own `App.assetManager.LoadSceneAsync` / `LoadDataAsync`, so the game finds the file in its list later (Unity can't open one file twice). Path `map/f01/<block>_f.unity3d`, scene name `<block>`; `map/m01/m01.unity3d`, scene `m01`. Then `SceneManager.LoadSceneAsync(name, Additive)`; in `sceneLoaded` the root is switched off, so `MapSource.Start` (hands the block to the game), colliders and the rest never act. The scene handle is taken right after the call and checked; only that scene is ever touched.
+- `App.OnSceneLoadedCallback` mends broken shaders on every scene load and comes before ours (subscribed earlier).
+- `RenderQueueChanger` / `RenderQueueSetter` set the drawing order in `Start`, which never comes: read by reflection and given to our copies (`Queues`), the game's materials stay as they are.
+- **The scene is emptied, not unloaded:** the glued model of a block lies in the scene's own file part. The game doesn't unload its block scenes either (`AssetAccessor.UnloadScene` is empty).
+- **Which files:** `field_sub.fldmap_table` is only filled when the field loads, and the story swaps some blocks (`GetBlockFileName`). So the list is written on the field when all of it was kept and seen there (`land_world01.txt`: number and name), and read in towns. On the field each block's name is compared with the kept one; a changed one is copied anew (`Forget`).
+- Only when he can walk freely for 2 s, not in the map, fights or scenes. Leaving the place in the middle puts the scene away. Any surprise switches only this part off ("loading by itself switched off: ...").
+- The field picture's tiles load in the town too (`FillHere`).
+- To read in the log: "the land loaded by itself: N files in X s, longest frame meanwhile Y ms".
+- Not yet: interiors (a save in a church starts loading once he steps outside into the town).
 
 ## Later idea: no visible loading between town and field (cloudhaacker, 2026-12-31; not started)
 

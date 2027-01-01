@@ -45,7 +45,7 @@ namespace DualScreenBridge
             {
                 if (!read) Read();
                 if (tiles.Count == 0) return;
-                if (GameApi.MapNo() == MapGeo.FieldMap && next < tiles.Count && (Time.frameCount & 1) == 0) LoadOne();
+                if (next < tiles.Count && (Time.frameCount & 1) == 0 && (GameApi.MapNo() == MapGeo.FieldMap || TownOnField.Kept.FillHere)) LoadOne();
                 if (root == null) return;
                 if (want && MapKey.DevTools) Keys();
                 bool show = want && !hiddenByKey && seen != null;

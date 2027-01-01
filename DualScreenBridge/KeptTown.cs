@@ -42,7 +42,7 @@ namespace DualScreenBridge
             {
                 string detail, code = Code(here);
                 Gates fit;
-                if (townDone && townCode == code || !gateFit.TryGetValue(code ?? "", out fit) || MapKey.Busy || shown) return;
+                if (townDone && townCode == code && !townRaw || !gateFit.TryGetValue(code ?? "", out fit) || MapKey.Busy || shown) return;
                 float now = Time.unscaledTime;
                 if (townTodo != null) { CopyTown(fit); return; }
                 if (now < townAt) return;
@@ -54,12 +54,17 @@ namespace DualScreenBridge
                 if (todo == null || todo.Count == 0) return;
                 if (!patched) Patch();
                 if (!Hold(from)) throw new Exception("the town's file can't be kept open");
+                StartTown(code, here, from, todo, fit);
+            }
+
+            private static void StartTown(string code, int map, Transform from, List<Renderer> todo, Gates fit)
+            {
                 Ready();
                 ClearTown();
                 townRoot = new GameObject("MapHaacksKeptTown");
                 UnityEngine.Object.DontDestroyOnLoad(townRoot);
                 townRoot.SetActive(false);
-                townTodo = todo; townNext = 0; townCode = code; townMap = here;
+                townTodo = todo; townNext = 0; townCode = code; townMap = map;
                 townTodo.RemoveAll(r => { for (Transform t = r.transform; t != null && t != from; t = t.parent) if (townEffects.IsMatch(t.name)) return true; return false; });
                 // The same places as in the town's flight (Join): one for the town, one for each half of a gate, one for each bridge.
                 Node("town", Vector3.zero, Vector3.zero, 0f, 1f);
@@ -115,7 +120,7 @@ namespace DualScreenBridge
             {
                 OffField();
                 if (townRoot != null) UnityEngine.Object.Destroy(townRoot);
-                townRoot = null; gatesNode = null; townTodo = null; townDone = false; townCode = ""; townMap = int.MinValue;
+                townRoot = null; gatesNode = null; townTodo = null; townDone = townRaw = false; townCode = ""; townMap = int.MinValue;
                 townPieces.Clear();
             }
 

@@ -10,6 +10,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Reflection;
 using System.Text.RegularExpressions;
 using MelonLoader;
@@ -22,7 +23,7 @@ namespace DualScreenBridge
         internal static partial class Kept
         {
             private sealed class Piece { public GameObject Go; public int Cord; public Bounds Box; public string Town = "", Name = ""; public bool Glued; public Material[] Mats; }
-            private sealed class Job { public int Cord; public List<Renderer> Todo; public int Next, From; }
+            private sealed class Job { public int Cord; public List<Renderer> Todo; public int Next, From; public bool Self; public Bounds[] Boxes; public string Name; }
 
             private const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
             // The field's ground lies up to half a metre above the town's in its hollows (measured in the game's files), so the land goes this
@@ -90,9 +91,11 @@ namespace DualScreenBridge
                 try
                 {
                     int here = GameApi.MapNo();
-                    if (here == MapGeo.FieldMap) { Hide(); Field(); Collect(); return; }
+                    if (here != selfHere) Leave();
+                    if (here == MapGeo.FieldMap) { Hide(); Field(); Collect(); SelfLoad(here); return; }
                     OffField();
-                    Abandon(); seen.Clear();
+                    if (job != null && !job.Self) Abandon();
+                    seen.Clear();
                     Place p;
                     bool town = here > 0 && Exact(here, out p);
                     if (town && Input.GetKeyDown(KeyCode.F1) && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) && !MapKey.Busy)
@@ -102,7 +105,7 @@ namespace DualScreenBridge
                         FieldPhoto.Say("Kept land: " + what + "  (" + kept.Count + " of the field's pieces here; Ctrl+F1 changes)" + (!Whole ? "\nWalk about on the field until it says that all are kept" : ""), 6f);
                         Say("mode " + mode + ", " + what);
                     }
-                    if (town) CollectTown(here);
+                    if (town) { CollectTown(here); SelfLoad(here); }
                     if (!town || mode == 0 || pieces.Count == 0 || !MapKey.TownFlight || MapKey.FlyCamera == null) { Hide(); return; }
                     if (!shown)
                     {
@@ -167,6 +170,7 @@ namespace DualScreenBridge
                     if (sea == null || sea.Count == 0) return;
                     if (before == 0) before = Memory();
                     Component c = area.GetComponent("UnityWorldArea");
+                    worldName = Convert.ToString(c.GetType().GetProperty("mapName").GetValue(c, null));
                     if (!HoldFile(Get(Get(c, "resourceAccessor"), "loader")) || !HoldFile(Get(Get(c, "accessor"), "loader"))) throw new Exception("the continent's shared file can't be kept open");
                     job = new Job { Cord = Sea, Todo = sea, From = pieces.Count };
                     return;
@@ -174,7 +178,15 @@ namespace DualScreenBridge
                 foreach (int cord in all)
                 {
                     Transform from;
-                    if (kept.Contains(cord) || !FieldBlocks.Built(cord, out from)) continue;
+                    if (kept.Contains(cord) && verified.Contains(cord)) continue;
+                    if (!FieldBlocks.Built(cord, out from)) continue;
+                    string name = BlockName(from), was;
+                    if (kept.Contains(cord))
+                    {
+                        if (!keptNames.TryGetValue(cord, out was) || was == name) { keptNames[cord] = name; verified.Add(cord); continue; }
+                        Say("the story has changed " + was + " to " + name);
+                        Forget(cord);
+                    }
                     // A moment for the game to finish it: it fades new blocks in.
                     float since;
                     if (!seen.TryGetValue(cord, out since)) { seen[cord] = now; continue; }
@@ -183,10 +195,16 @@ namespace DualScreenBridge
                     if (todo == null) { seen[cord] = now; continue; }
                     if (before == 0) before = Memory();
                     if (!Hold(from)) throw new Exception("the block's file can't be kept open");
-                    job = new Job { Cord = cord, Todo = todo, From = pieces.Count };
+                    job = new Job { Cord = cord, Todo = todo, From = pieces.Count, Name = name };
                     return;
                 }
-                if (!told && kept.Count == all.Count) { told = true; Report("all of this continent kept"); }
+                if (!told && kept.Count == all.Count && verified.Count >= all.Count) { Report("all of this continent kept"); told = true; WriteList(); }
+            }
+
+            private static string BlockName(Transform block)
+            {
+                Component c = block.GetComponent("UnityMap");
+                return c != null ? Path.GetFileName(Convert.ToString(c.GetType().GetProperty("mapName").GetValue(c, null))) : "";
             }
 
             private const int Sea = -7;
@@ -264,14 +282,18 @@ namespace DualScreenBridge
                     if (q == null) continue;
                     done++;
                     q.Cord = job.Cord;
+                    if (job.Boxes != null) q.Box = job.Boxes[job.Next];
                     pieces.Add(q);
                 }
                 if (job.Next < job.Todo.Count) return;
                 setFor = int.MinValue; setMode = -1;
                 if (job.Cord == Sea) { world = true; Say("the continent's shared file, sea and far peaks kept: " + (pieces.Count - job.From) + " pieces"); job = null; return; }
                 kept.Add(job.Cord);
+                keptNames[job.Cord] = job.Name;
+                if (!job.Self) verified.Add(job.Cord);
+                bool self = job.Self;
                 job = null;
-                if (kept.Count == 9) { Report("nine blocks kept"); FieldPhoto.Say("Kept land: 9 pieces of the field kept, enough for the town's walls", 4f); }
+                if (kept.Count == 9) { Report("nine blocks kept"); if (!self) FieldPhoto.Say("Kept land: 9 pieces of the field kept, enough for the town's walls", 4f); }
                 else if (kept.Count == all.Count) FieldPhoto.Say("Kept land: all " + all.Count + " pieces of this continent kept", 4f);
             }
 
@@ -312,8 +334,10 @@ namespace DualScreenBridge
                     if (mats[i] == null) continue;
                     // The game has an own material for every piece; the same ones share a copy here, which draws faster.
                     Material c, m = mats[i];
-                    string key = m.name.Replace(" (Instance)", "") + "|" + (m.shader != null ? m.shader.GetInstanceID() : 0) + "|" + (m.HasProperty("_MainTex") && m.mainTexture != null ? m.mainTexture.GetInstanceID() : 0) + "|" + m.renderQueue + "|" + set;
-                    if (!copies.TryGetValue(key, out c) || c == null) copies[key] = c = new Material(m) { hideFlags = HideFlags.HideAndDontSave };
+                    int queue;
+                    if (queues == null || !queues.TryGetValue(Plain(m.name), out queue)) queue = m.renderQueue;
+                    string key = m.name.Replace(" (Instance)", "") + "|" + (m.shader != null ? m.shader.GetInstanceID() : 0) + "|" + (m.HasProperty("_MainTex") && m.mainTexture != null ? m.mainTexture.GetInstanceID() : 0) + "|" + queue + "|" + set;
+                    if (!copies.TryGetValue(key, out c) || c == null) copies[key] = c = new Material(m) { hideFlags = HideFlags.HideAndDontSave, renderQueue = queue };
                     mats[i] = c;
                 }
                 q.Mats = mats;
@@ -613,6 +637,7 @@ namespace DualScreenBridge
             private static void Drop()
             {
                 FieldFill.Return(); Part(); ClearTown();
+                LetGo();
                 shown = false; job = null; told = world = false;
                 if (root != null) UnityEngine.Object.Destroy(root);
                 root = null;

@@ -2,6 +2,10 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.28.0 (test build)
+
+- The land trial: the land and the town load by themselves after a restart, once you have been on the field with this version and all of it was kept.
+
 ## 0.27.0 (test build)
 
 - The live map's camera: free up close, and looking more from above the further out you zoom. Your own angle comes back when you zoom in. It can't wander off over the sea any more.
