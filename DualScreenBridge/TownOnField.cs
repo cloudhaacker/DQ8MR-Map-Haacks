@@ -1306,7 +1306,7 @@ namespace DualScreenBridge
             {
                 GameObject go;
                 sheets.TryGetValue(kv.Key, out go);
-                if (!want)
+                if (!want || Kept.ShowsTown(kv.Key))          // 0.25.0: the real town stands there
                 {
                     if (go != null && go.activeSelf) go.SetActive(false);
                     ShowFieldTown(kv.Key, true);

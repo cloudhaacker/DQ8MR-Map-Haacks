@@ -2,6 +2,11 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.25.0 (test build)
+
+- Trial, only with Map Haacks Camera installed: after a visit, the real Farebury stands on the field's live map instead of its picture, and the real land shows all over the continent. Ctrl+F1 on the field switches it off and on.
+- The tops of Farebury's gates are no longer doubled.
+
 ## 0.24.1 (test build)
 
 - The land trial: Farebury's gates should no longer flicker, each has one straight bridge, and the castle's purple fog shows from town too.

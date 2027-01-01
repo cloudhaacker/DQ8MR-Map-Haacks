@@ -19,9 +19,9 @@ namespace DualScreenBridge
 {
     internal static partial class TownOnField
     {
-        internal static class Kept
+        internal static partial class Kept
         {
-            private sealed class Piece { public GameObject Go, Ring; public Bounds Box; public string Town = "", Name = ""; public bool Glued; public Material[] Mats; }
+            private sealed class Piece { public GameObject Go; public int Cord; public Bounds Box; public string Town = "", Name = ""; public bool Glued; public Material[] Mats; }
             private sealed class Job { public int Cord; public List<Renderer> Todo; public int Next, From; }
 
             private const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
@@ -90,7 +90,8 @@ namespace DualScreenBridge
                 try
                 {
                     int here = GameApi.MapNo();
-                    if (here == MapGeo.FieldMap) { Hide(); Collect(); return; }
+                    if (here == MapGeo.FieldMap) { Hide(); Field(); Collect(); return; }
+                    OffField();
                     Abandon(); seen.Clear();
                     Place p;
                     bool town = here > 0 && Exact(here, out p);
@@ -101,6 +102,7 @@ namespace DualScreenBridge
                         FieldPhoto.Say("Kept land: " + what + "  (" + kept.Count + " of the field's pieces here; Ctrl+F1 changes)" + (!Whole ? "\nWalk about on the field until it says that all are kept" : ""), 6f);
                         Say("mode " + mode + ", " + what);
                     }
+                    if (town) CollectTown(here);
                     if (!town || mode == 0 || pieces.Count == 0 || !MapKey.TownFlight || MapKey.FlyCamera == null) { Hide(); return; }
                     if (!shown)
                     {
@@ -237,7 +239,9 @@ namespace DualScreenBridge
                 job = null;
             }
 
-            private static void Copy()
+            private const int OnTheField = int.MinValue + 1;        // setFor: laid out by KeptTown
+
+            private static void Ready()
             {
                 if (root == null)
                 {
@@ -248,53 +252,18 @@ namespace DualScreenBridge
                     glueRoot = typeof(Renderer).GetProperty("staticBatchRootTransform", Any);
                     if (glueRoot == null) Say("Unity's switch for moving glued models is missing; they are left out");
                 }
+            }
+
+            private static void Copy()
+            {
+                Ready();
                 if (setFor != int.MinValue) Home();
                 for (int done = 0; done < 30 && job.Next < job.Todo.Count; job.Next++)
                 {
-                    Renderer r = job.Todo[job.Next];
-                    MeshFilter f = r != null ? r.GetComponent<MeshFilter>() : null;
-                    if (f == null || f.sharedMesh == null) continue;
+                    Piece q = Clone(job.Todo[job.Next], group[0]);
+                    if (q == null) continue;
                     done++;
-                    var q = new Piece { Box = r.bounds, Name = r.name, Glued = r.isPartOfStaticBatch };
-                    for (Transform t = r.transform; t != null; t = t.parent) { Match m = townModel.Match(t.name); if (m.Success) { q.Town = m.Groups[1].Value; break; } }
-                    if (q.Glued)
-                    {
-                        // 0.23.1: most of a block is glued into one big model. Which part of it a piece is can't be read, but a copy of the piece
-                        // itself knows it, and the whole can be moved by the root it is given (0.23.0 left these out: black round the town).
-                        if (glueRoot == null) continue;
-                        q.Go = UnityEngine.Object.Instantiate(r.gameObject, group[0], false);
-                        Strip(q.Go);
-                        glueRoot.SetValue(q.Go.GetComponent<MeshRenderer>(), group[0], null);
-                    }
-                    else
-                    {
-                        q.Go = new GameObject();
-                        q.Go.AddComponent<MeshFilter>().sharedMesh = f.sharedMesh;
-                        q.Go.AddComponent<MeshRenderer>();
-                        q.Go.transform.SetParent(group[0], false);
-                        q.Go.layer = r.gameObject.layer;
-                    }
-                    q.Go.name = "MapHaacks_" + r.name;
-                    Transform at = q.Go.transform;
-                    at.localPosition = r.transform.position; at.localRotation = r.transform.rotation; at.localScale = r.transform.lossyScale;
-                    MeshRenderer own = q.Go.GetComponent<MeshRenderer>();
-                    Material[] mats = r.sharedMaterials;
-                    for (int i = 0; i < mats.Length; i++)
-                    {
-                        if (mats[i] == null) continue;
-                        // The game has an own material for every piece; the same ones share a copy here, which draws faster.
-                        Material c, m = mats[i];
-                        string key = m.name.Replace(" (Instance)", "") + "|" + (m.shader != null ? m.shader.GetInstanceID() : 0) + "|" + (m.HasProperty("_MainTex") && m.mainTexture != null ? m.mainTexture.GetInstanceID() : 0) + "|" + m.renderQueue;
-                        if (!copies.TryGetValue(key, out c) || c == null) copies[key] = c = new Material(m) { hideFlags = HideFlags.HideAndDontSave };
-                        mats[i] = c;
-                    }
-                    q.Mats = mats;
-                    own.sharedMaterials = mats;
-                    own.enabled = true;
-                    own.SetPropertyBlock(null);                 // the tint of that hour; Tint sets the town's
-                    own.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                    own.receiveShadows = false;
-                    own.sortingOrder = r.sortingOrder;
+                    q.Cord = job.Cord;
                     pieces.Add(q);
                 }
                 if (job.Next < job.Todo.Count) return;
@@ -304,6 +273,54 @@ namespace DualScreenBridge
                 job = null;
                 if (kept.Count == 9) { Report("nine blocks kept"); FieldPhoto.Say("Kept land: 9 pieces of the field kept, enough for the town's walls", 4f); }
                 else if (kept.Count == all.Count) FieldPhoto.Say("Kept land: all " + all.Count + " pieces of this continent kept", 4f);
+            }
+
+            // A plain copy of one piece: model and materials.
+            private static Piece Clone(Renderer r, Transform into)
+            {
+                MeshFilter f = r != null ? r.GetComponent<MeshFilter>() : null;
+                if (f == null || f.sharedMesh == null) return null;
+                var q = new Piece { Box = r.bounds, Name = r.name, Glued = r.isPartOfStaticBatch };
+                for (Transform t = r.transform; t != null; t = t.parent) { Match m = townModel.Match(t.name); if (m.Success) { q.Town = m.Groups[1].Value; break; } }
+                if (q.Glued)
+                {
+                    // 0.23.1: most of a block is glued into one big model. Which part of it a piece is can't be read, but a copy of the piece
+                    // itself knows it, and the whole can be moved by the root it is given (0.23.0 left these out: black round the town).
+                    if (glueRoot == null) return null;
+                    q.Go = UnityEngine.Object.Instantiate(r.gameObject, into, false);
+                    Strip(q.Go);
+                    glueRoot.SetValue(q.Go.GetComponent<MeshRenderer>(), into, null);
+                }
+                else
+                {
+                    q.Go = new GameObject();
+                    q.Go.AddComponent<MeshFilter>().sharedMesh = f.sharedMesh;
+                    q.Go.AddComponent<MeshRenderer>();
+                    q.Go.transform.SetParent(into, false);
+                    q.Go.layer = r.gameObject.layer;
+                }
+                q.Go.name = "MapHaacks_" + r.name;
+                Transform at = q.Go.transform;
+                at.localPosition = r.transform.position; at.localRotation = r.transform.rotation; at.localScale = r.transform.lossyScale;
+                MeshRenderer own = q.Go.GetComponent<MeshRenderer>();
+                Material[] mats = r.sharedMaterials;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    if (mats[i] == null) continue;
+                    // The game has an own material for every piece; the same ones share a copy here, which draws faster.
+                    Material c, m = mats[i];
+                    string key = m.name.Replace(" (Instance)", "") + "|" + (m.shader != null ? m.shader.GetInstanceID() : 0) + "|" + (m.HasProperty("_MainTex") && m.mainTexture != null ? m.mainTexture.GetInstanceID() : 0) + "|" + m.renderQueue;
+                    if (!copies.TryGetValue(key, out c) || c == null) copies[key] = c = new Material(m) { hideFlags = HideFlags.HideAndDontSave };
+                    mats[i] = c;
+                }
+                q.Mats = mats;
+                own.sharedMaterials = mats;
+                own.enabled = true;
+                own.SetPropertyBlock(null);                 // the tint of that hour; Tint sets the town's
+                own.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                own.receiveShadows = false;
+                own.sortingOrder = r.sortingOrder;
+                return q;
             }
 
             // Only the model stays: no scripts (they never ran: the copy is made switched off), no collision, no children.
@@ -321,12 +338,7 @@ namespace DualScreenBridge
             private static void Home()
             {
                 foreach (Transform g in group) { g.localPosition = Vector3.zero; g.localRotation = Quaternion.identity; g.localScale = Vector3.one; }
-                foreach (Piece q in pieces)
-                {
-                    if (q.Ring != null) UnityEngine.Object.Destroy(q.Ring);
-                    q.Ring = null;
-                    Put(q.Go, 0, q.Mats, q.Glued);
-                }
+                foreach (Piece q in pieces) Put(q.Go, group[0], q.Mats, q.Glued);
                 setFor = int.MinValue; setMode = -1;
             }
 
@@ -337,12 +349,11 @@ namespace DualScreenBridge
                 if (!gateFit.TryGetValue(Code(here) ?? "", out fit)) return;
                 Part();
                 int copied = 0, lawn = 0;
-                Texture grass = null;
-                if (setMode == 2) foreach (var kv in copies) if (kv.Key.StartsWith(FieldGrass) && kv.Value != null && kv.Value.mainTexture != null) { grass = kv.Value.mainTexture; break; }
+                Texture grass = setMode == 2 ? Grass() : null;
                 if (block == null) block = new MaterialPropertyBlock();
                 foreach (MeshRenderer r in UnityEngine.Object.FindObjectsOfType<MeshRenderer>())
                 {
-                    if (r == null || !r.enabled || r.name.StartsWith("MapHaacks")) continue;
+                    if (r == null || r.name.StartsWith("MapHaacks")) continue;                 // switched off too: TownOutside does that to the bridges
                     Transform up = r.transform.parent;
                     foreach (Half h in fit.Halves)
                     {
@@ -374,7 +385,7 @@ namespace DualScreenBridge
                         r.sharedMaterials = none; copied++;
                         break;
                     }
-                    if (grass == null) continue;
+                    if (grass == null || !r.enabled) continue;
                     Material[] mats = r.sharedMaterials;
                     Material[] before = null;
                     for (int i = 0; i < mats.Length; i++)
@@ -399,6 +410,29 @@ namespace DualScreenBridge
                 lawnMats.Clear();
             }
 
+            // 0.25.0: only the gates of the field's town model. The ring of walls (the fifth part) had a copy of its own since 0.23.4; in the game
+            // that copy never drew the walls but the gates' wooden tops a second time, 1.4 m too high (his screenshots, matched offline; why is
+            // not known). The town's own walls are whole from outside.
+            private static Material[] GateParts(Material[] own, int walls)
+            {
+                var gates = new Material[Mathf.Min(walls - 1, own.Length)];
+                Array.Copy(own, gates, gates.Length);
+                return gates;
+            }
+
+            private static Material[] NoBridges(Material[] own)
+            {
+                var rest = (Material[])own.Clone();
+                for (int i = 0; i < rest.Length; i++) if (rest[i] != null && bridgeParts.Contains(Plain(rest[i].name))) rest[i] = Nothing();
+                return rest;
+            }
+
+            private static Texture Grass()
+            {
+                foreach (var kv in copies) if (kv.Key.StartsWith(FieldGrass) && kv.Value != null && kv.Value.mainTexture != null) return kv.Value.mainTexture;
+                return null;
+            }
+
             private static Material Nothing()
             {
                 if (nothing == null) nothing = new Material(Shader.Find("Sprites/Default")) { name = "MapHaacksNothing", hideFlags = HideFlags.HideAndDontSave, color = new Color(0f, 0f, 0f, 0f), renderQueue = 4990 };
@@ -415,11 +449,11 @@ namespace DualScreenBridge
                 return false;
             }
 
-            private static void Put(GameObject go, int g, Material[] mats, bool glued)
+            private static void Put(GameObject go, Transform into, Material[] mats, bool glued)
             {
-                if (go.transform.parent != group[g]) go.transform.SetParent(group[g], false);
+                if (go.transform.parent != into) go.transform.SetParent(into, false);
                 MeshRenderer r = go.GetComponent<MeshRenderer>();
-                if (glued) glueRoot.SetValue(r, group[g], null);
+                if (glued) glueRoot.SetValue(r, into, null);
                 r.sharedMaterials = mats;
             }
 
@@ -446,21 +480,7 @@ namespace DualScreenBridge
                     {
                         show = true; walls++;
                         int n;
-                        if (wallParts.TryGetValue(q.Name, out n) && n <= q.Mats.Length)
-                        {
-                            // The gates and the ring apart: the ring is lower than the town's own wall and gets stretched more.
-                            var ring = new Material[n];
-                            for (int i = 0; i < n - 1; i++) ring[i] = Nothing();
-                            ring[n - 1] = q.Mats[n - 1];
-                            q.Ring = UnityEngine.Object.Instantiate(q.Go, group[2], false);
-                            q.Ring.name = q.Go.name;
-                            q.Ring.SetActive(true);
-                            Put(q.Ring, 2, ring, q.Glued);
-                            var gates = new Material[n - 1];
-                            Array.Copy(q.Mats, gates, n - 1);
-                            Put(q.Go, 1, gates, q.Glued);
-                        }
-                        else Put(q.Go, 1, q.Mats, q.Glued);
+                        Put(q.Go, group[1], wallParts.TryGetValue(q.Name, out n) ? GateParts(q.Mats, n) : q.Mats, q.Glued);
                     }
                     else
                     {
@@ -473,9 +493,7 @@ namespace DualScreenBridge
                         if (show) land++;
                         if (q.Name == FieldBridges && gateFit.ContainsKey(code ?? ""))
                         {
-                            var rest = (Material[])q.Mats.Clone();
-                            for (int i = 0; i < rest.Length; i++) if (rest[i] != null && bridgeParts.Contains(Plain(rest[i].name))) rest[i] = Nothing();
-                            Put(q.Go, 0, rest, q.Glued);
+                            Put(q.Go, group[0], NoBridges(q.Mats), q.Glued);
                         }
                     }
                     if (q.Go.activeSelf != show) q.Go.SetActive(show);
@@ -486,16 +504,20 @@ namespace DualScreenBridge
                 Gates fit;
                 if (gateFit.TryGetValue(code ?? "", out fit))
                 {
-                    // The gates stand on the town's own ground at its height: no stretching, or the halves don't meet.
-                    Quaternion more = Quaternion.Euler(0f, fit.Turn, 0f), turn = Quaternion.Euler(0f, p.R, 0f);
-                    group[1].localScale = Vector3.one / p.S;
-                    group[1].localRotation = more * turn;
-                    group[1].localPosition = more * (turn * new Vector3(-p.Tx, -p.Ty, -p.Tz) / p.S) + fit.Shift;
+                    LayGates(group[1], p, fit);
                 }
                 else Lay(group[1], p, 1.003f, (11.75f + Lower) / 11.75f);
-                Lay(group[2], p, 1.003f, (10.75f + Lower) / 10f);
                 setFor = here; setMode = now;
                 Say(string.Format(CultureInfo.InvariantCulture, "town {0}, mode {1}: {2} wall pieces and {3} land pieces of {4} from {5} blocks set down in {6} ms; {7} inside the town left out; {8} materials, {9} without a shader, {10} without a picture", here, now, walls, land, pieces.Count, kept.Count, watch.ElapsedMilliseconds, inside, copies.Count, noShader, noPicture));
+            }
+
+            // The gates stand on the town's own ground at its height: no stretching, or the halves don't meet.
+            private static void LayGates(Transform g, Place p, Gates fit)
+            {
+                Quaternion more = Quaternion.Euler(0f, fit.Turn, 0f), turn = Quaternion.Euler(0f, p.R, 0f);
+                g.localScale = Vector3.one / p.S;
+                g.localRotation = more * turn;
+                g.localPosition = more * (turn * new Vector3(-p.Tx, -p.Ty, -p.Tz) / p.S) + fit.Shift;
             }
 
             // The field's coordinates into the town's: less the offset, turned by R, shrunk by S. Wider from the town's middle, taller from the
@@ -593,7 +615,7 @@ namespace DualScreenBridge
 
             private static void Drop()
             {
-                FieldFill.Return(); Part();
+                FieldFill.Return(); Part(); ClearTown();
                 shown = false; job = null; told = world = false;
                 if (root != null) UnityEngine.Object.Destroy(root);
                 root = null;

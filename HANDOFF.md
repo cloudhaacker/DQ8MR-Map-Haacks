@@ -8,7 +8,7 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-31): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("Map Haacks 0.22.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.24.1 (gates no longer doubled, one bridge per gate, castle fog from town; built, untested in game) on top of 0.24.0 (tested 2026-12-31: mountains, coast, grass and chimney smoke good, walls still; gates flickered), MapCamera 0.7.3.
+- Versions: Map Haacks 0.25.0 (the real Farebury and the kept land on the field's live map, gate tops no longer doubled; built, untested in game) on top of 0.24.1 (tested 2026-12-31: "like 90% perfect", gates and bridges stand still and straight), MapCamera 0.7.3.
 - Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: he plays on to the next town (log + gates.txt from there); meanwhile the real outer walls in town, and all times of day in one go; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
@@ -1570,6 +1570,17 @@ His result for 0.24.0: map, mountains, coast and chimney smoke good, walls stay 
 ### His two questions (2026-12-31)
 - **The other way round: Farebury's real town on the field's live map,** in place of the photo laid over it. Should work the same way: hold `m01.unity3d` while he is in town, copy its models, set them down on the field by the exact place. Kept models take the light of the hour (`Tint`), so the town would need no photos per time of day; the photo stays as the fallback until he has visited the town. Claude suggested doing this before "all times of day in one go", as it may make that step unnecessary; he decides.
 - **Inside/outside of buildings:** rooms are separate maps, possible in the same way (the town seen round a room), but little use on a map; fits Seamless Haacks better.
+
+## Map Haacks 0.25.0: the real Farebury on the field (2026-12-31, built, untested in game)
+
+His result for 0.24.1: about 90% perfect; the tops of the gates are still doubled. He agreed to do Farebury on the field before the times of day.
+- **Gate tops:** his screenshot, redrawn offline from the same camera, matches the gates' wooden tops drawn a second time with the ring of walls' stretch (1.14, so 1.4 m too high and 1 m inward). That ring copy (since 0.23.4) never showed the walls in the game at all; why its last part draws the tops is not known. It is gone: only the gates are taken from the field's town model, the town's own walls are whole from outside.
+- **Bridges:** on the first opening of a visit only 6 of 8 pieces were turned: `TownOutside` had switched the town's bridges off. `Join` now takes switched-off pieces too.
+- **The town on the field (`KeptTown.cs`):** in the town its file is held (`Hold`) and its pieces copied, 30 a frame, people, smoke, fire and the fountain's splashes left out. On the field's flight `townRoot` stands where the town's own flight has it relative to the land (the inverse of `Lay`, 0.65 up), with the kept gates under it, both halves joined, the town's bridges, field grass on the lawn. The field's own town model and bridges get the see-through material, looked for every second. The photo sheet is off for that town (`Sheets`), and stays the fallback when it isn't kept.
+- **Kept land on the field too:** pieces of blocks the game has not built show during the flight (`FillLand`, every 0.3 s; 2.5 s after a block is built its copy goes). First step to the live map from anywhere on the continent.
+- Needs in one session: the blocks round Farebury kept (walk outside) and a visit to the town. Ctrl+F1 on the field: on/off. After a restart he has to visit again; loading the files itself is still to do.
+- Light: kept models take the tint the game's own pieces have at that moment, so no town photos per time of day where this works. To check: evening and night, lamps and lit windows.
+- **Map hands:** his question whether it works together with them. The hands scene and the flight are separate steps and this only shows during the live flight, so it should; not tested together.
 
 ## Later idea: no visible loading between town and field (cloudhaacker, 2026-12-31; not started)
 

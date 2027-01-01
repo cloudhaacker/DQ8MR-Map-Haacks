@@ -73,6 +73,7 @@ namespace DualScreenBridge
                     patch.transform.position = new Vector3(0f, height + extra + 0.5f, 0f);
                     if (a <= 0f) show = false;
                     Strays(a > 0.6f);
+                    if (TownOnField.Kept.LandOnField && !cover.activeSelf) cover.SetActive(true);      // the kept land's flat corners over the sea
                     CastleMist.Tick(a, light);
                 }
                 else { Strays(false); CastleMist.Off(); if (!want) queueSet = false; }

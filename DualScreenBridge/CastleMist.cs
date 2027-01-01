@@ -108,7 +108,7 @@ namespace DualScreenBridge
             var rest = new List<Renderer>();
             foreach (MeshRenderer r in UnityEngine.Object.FindObjectsOfType<MeshRenderer>())
             {
-                if (!r.enabled || r.gameObject.layer == 5 || r.gameObject.layer >= 30 || r.name.StartsWith("MapHaacks_") != (town != 0) || r.name.StartsWith("MapHaacks") && town == 0 || r.name.StartsWith("_UIDrawCall") || seen.Contains(r.GetInstanceID())) continue;
+                if (!r.enabled || r.gameObject.layer == 5 || r.gameObject.layer >= 30 || (r.name.StartsWith("MapHaacks") ? !r.name.StartsWith("MapHaacks_") : town != 0) || r.name.StartsWith("_UIDrawCall") || seen.Contains(r.GetInstanceID())) continue;
                 Vector3 size = r.bounds.size;
                 if (Mathf.Max(size.x, size.z) < 15f || size.y < 5f || size.x > 400f || size.z > 400f) continue;
                 Material m = r.sharedMaterial;
@@ -195,7 +195,7 @@ namespace DualScreenBridge
             if (!purple || sheets.Count >= 40) return;
 
             Bounds there;
-            if (town != 0 && TownOnField.Kept.FieldBox(r, out there)) b = there;             // the bank is laid in the field's coordinates
+            if (r.name.StartsWith("MapHaacks_") && TownOnField.Kept.FieldBox(r, out there)) b = there;             // the bank is laid in the field's coordinates
             sheets.Add(new Sheet { From = r, At = b, Tint = new Color((float)(sr / sa), (float)(sg / sa), (float)(sb / sa)) });
         }
 
