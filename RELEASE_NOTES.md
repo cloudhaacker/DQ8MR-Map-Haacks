@@ -2,6 +2,13 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.30.0 (test build)
+
+- Caves: the hero no longer vanishes while he maps a cave for the first time.
+- The land trial: from one town's live map you now see the real other towns you have visited, not small models of them.
+- The land trial: loading after a restart is quicker, starts with what is nearest, and goes on while the live map is open.
+- The live map no longer stops for a few seconds in those towns when the time of day has changed.
+
 ## 0.29.0 (test build)
 
 - The land trial: the town after Farebury gets the same treatment, in its own live map and on the field's. Both towns can stand on the field at once.

@@ -5,8 +5,8 @@
 // open files: the game finds them there when it needs them itself (opening one file twice is an error in Unity).
 //
 // One file holds one scene. It is loaded beside the game's, switched off in the same moment it arrives (before anything of it is drawn, has
-// run its first step or can be bumped into), copied piece by piece, and emptied. Nothing happens in the map, in fights, in
-// scenes or while the game changes places.
+// run its first step or can be bumped into), copied piece by piece, and emptied. Nothing happens in fights, in scenes or while the
+// game changes places. Since 0.30.0 it goes on while the live map is open, the nearest land first, and starts inside houses too.
 //
 // Which files make up a continent the game knows only after the field was loaded once, and some change with the story. So the list is written
 // down on the field (land_world01.txt) each time all of it has been kept.
@@ -15,6 +15,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using MelonLoader;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -94,13 +95,14 @@ namespace DualScreenBridge
             {
                 float now = Time.unscaledTime;
                 string detail;
-                bool free = !MapKey.Busy && !shown && !onField && !FieldPhoto.UsingLand && !GameApi.InBattle() && GameApi.PlayerFree(out detail);
+                // 0.30.0: also while the live map is open, so a wait there isn't a wait for nothing.
+                bool free = !FieldPhoto.UsingLand && !GameApi.InBattle() && (MapKey.Live && !MapKey.IsRising || !MapKey.Busy && !shown && !onField && GameApi.PlayerFree(out detail));
                 if (!free) freeSince = now;
                 if (step != Step.Idle && free) worst = Mathf.Max(worst, Time.unscaledDeltaTime);
                 switch (step)
                 {
                     case Step.Idle:
-                        if (!free || now - freeSince < 2f || now < nextAt) return;
+                        if (!free || now - freeSince < 0.5f || now < nextAt) return;
                         selfHere = here;
                         if (!Next(here)) nextAt = now + 2f;
                         return;
@@ -128,29 +130,25 @@ namespace DualScreenBridge
                             Say(string.Format(CultureInfo.InvariantCulture, "the land loaded by itself: {0} files in {1:0} s, longest frame meanwhile {2:0} ms; Unity's memory {3} MB", selfBlocks, now - selfBegan, worst * 1000f, Memory()));
                         return;
                     case Step.Closing:
-                        step = Step.Idle; nextAt = now + 0.15f;
+                        step = Step.Idle; nextAt = 0f;
+                        if (free && !Next(here)) nextAt = now + 2f;
                         return;
                 }
             }
 
+            // The places on the first continent that aren't towns with a known spot: the houses' insides and the first cave. All towns with
+            // a known place lie on that continent too. Anywhere else the land would load for nothing.
+            private static readonly Regex firstLand = new Regex(@"^(m0[123]|d01)");
+            private static bool Home1(int here) { string c = here > 0 ? Code(here) : null; return !string.IsNullOrEmpty(c) && firstLand.IsMatch(c); }
+
             // What is still missing here. False: nothing.
             private static bool Next(int here)
             {
-                if (here == MapGeo.FieldMap)
-                {
-                    // The land there comes from the game itself (Collect). Then the town's own file, if he hasn't been in the town yet.
-                    if (!Whole || copying != null || job != null || fieldOff) return false;
-                    foreach (var kv in gateFit)
-                    {
-                        // Only towns he has been to: the map must not show more than he knows.
-                        if (towns.ContainsKey(kv.Key) || !exact.ContainsKey(kv.Key) || !Been(kv.Key)) continue;
-                        townFile = kv.Key;
-                        return Begin(Town, kv.Key, "map/" + kv.Key + "/" + kv.Key + ".unity3d");
-                    }
-                    return false;
-                }
-                if (mode != 2 || Whole) return false;
-                if (!ReadList("world01"))                               // all the towns with a known place lie on the first continent
+                if (job != null || copying != null) return false;
+                if (here == MapGeo.FieldMap) return world && !fieldOff && NextTown("");     // the land there comes from the game itself (Collect)
+                if (mode != 2) return false;
+                if (Whole) return NextTown(Code(here));
+                if (!ReadList("world01"))
                 {
                     if (!listTold) { listTold = true; Say("the land isn't known yet: it loads by itself once he has been on the field and all of it was kept"); }
                     return false;
@@ -158,33 +156,70 @@ namespace DualScreenBridge
                 if (selfBegan == 0f)
                 {
                     selfBegan = Time.unscaledTime; worst = 0f;
-                    FieldPhoto.Say("Loading the land round the town by itself", 4f);
+                    FieldPhoto.Say("Loading the land by itself", 4f);
                 }
                 if (!world) return Begin(Sea, worldName, "map/f01/" + worldName + "res.unity3d", "map/f01/" + worldName + ".unity3d");
-                foreach (int cord in all)
+                // The nearest first; the towns he knows once the land round him is there.
+                if (kept.Count >= 16 && NextTown(Code(here))) return true;
+                var left = new List<KeyValuePair<float, int>>();
+                Place p;
+                bool near = Exact(here, out p);
+                for (int i = 0; i < all.Count; i++)
                 {
                     string n;
-                    if (kept.Contains(cord) || !names.TryGetValue(cord, out n)) continue;
-                    return Begin(cord, n, "map/f01/" + n + "_f.unity3d");
+                    if (!kept.Contains(all[i]) && names.TryGetValue(all[i], out n)) left.Add(new KeyValuePair<float, int>(near ? Far(n, p) : i, all[i]));
+                }
+                if (left.Count == 0) return false;
+                left.Sort((a, b) => a.Key.CompareTo(b.Key));
+                // The next few files are opened meanwhile.
+                for (int i = 1; i < left.Count && i < 5; i++) Open("map/f01/" + names[left[i].Value] + "_f.unity3d");
+                string name = names[left[0].Value];
+                return Begin(left[0].Value, name, "map/f01/" + name + "_f.unity3d");
+            }
+
+            private static bool NextTown(string own)
+            {
+                foreach (var kv in gateFit)
+                {
+                    // Only towns he has been to: the map must not show more than he knows.
+                    if (kv.Key == own || towns.ContainsKey(kv.Key) || !exact.ContainsKey(kv.Key) || !Been(kv.Key)) continue;
+                    townFile = kv.Key;
+                    return Begin(Town, kv.Key, "map/" + kv.Key + "/" + kv.Key + ".unity3d");
                 }
                 return false;
             }
 
-            private static bool Begin(int cord, string name, params string[] paths)
+            // A block's name says where it is: g_24 lies round -2000,-800, 200 m for each letter and number.
+            private static readonly Regex blockAt = new Regex(@"^([a-z])_(\d+)");
+            private static float Far(string name, Place p)
             {
-                if (!patched) Patch();
-                if (before == 0) before = Memory();
+                Match m = blockAt.Match(name);
+                if (!m.Success) return 1e9f;
+                float x = 2800f - 200f * int.Parse(m.Groups[2].Value), z = -2000f + 200f * (m.Groups[1].Value[0] - 'a');
+                return (new Vector2(x, z) - new Vector2(p.Tx, p.Tz)).sqrMagnitude;
+            }
+
+            private static bool Open(string path)
+            {
+                if (opened.ContainsKey(path)) return true;
                 object manager = GameApi.Invoke(null, GameApi.Find("App"), "get_assetManager");
                 if (manager == null) return false;
+                MethodInfo open = manager.GetType().GetMethod(path.EndsWith("res.unity3d") ? "LoadDataAsync" : "LoadSceneAsync", Any, null, new[] { typeof(string), typeof(bool) }, null);
+                object file = open != null ? open.Invoke(manager, new object[] { path, false }) : null;
+                if (file == null || !HoldFile(Get(file, "loader"))) throw new Exception("can't open " + path);
+                opened[path] = file;
+                return true;
+            }
+
+            private static bool Begin(int cord, string name, params string[] paths)
+            {
+                if (!patched) Patch();              // before anything is opened
+                if (before == 0) before = Memory();
                 opening.Clear();
                 foreach (string path in paths)
                 {
                     opening.Add(path);
-                    if (opened.ContainsKey(path)) continue;
-                    MethodInfo open = manager.GetType().GetMethod(path.EndsWith("res.unity3d") ? "LoadDataAsync" : "LoadSceneAsync", Any, null, new[] { typeof(string), typeof(bool) }, null);
-                    object file = open != null ? open.Invoke(manager, new object[] { path, false }) : null;
-                    if (file == null || !HoldFile(Get(file, "loader"))) throw new Exception("can't open " + path);
-                    opened[path] = file;
+                    if (!Open(path)) return false;
                 }
                 sceneCord = cord; sceneName = name; unwanted = false;
                 step = Step.Opening; stepAt = Time.unscaledTime;

@@ -164,7 +164,7 @@ namespace DualScreenBridge
                 if (tried.Contains(key) || !OutdoorTown()) return;
                 // 0.22.0: a photo for every time of day, each taken the first time the map opens there at that time.
                 Pic have = Load(map);
-                if (have != null && (band < 0 || have.Band == band || !settled)) return;
+                if (have != null && (band < 0 || have.Band == band || !settled || Kept.Stands(map))) return;      // 4.6 s of standing still for a photo that the real town has replaced
                 tried.Add(key);
                 Capture(map);
                 Pic made;
@@ -1306,7 +1306,7 @@ namespace DualScreenBridge
             {
                 GameObject go;
                 sheets.TryGetValue(kv.Key, out go);
-                if (!want || Kept.ShowsTown(kv.Key))          // 0.25.0: the real town stands there
+                if (!want || Kept.ShowsTown(kv.Key) || Kept.Coming(kv.Key))          // 0.25.0: the real town stands there
                 {
                     if (go != null && go.activeSelf) go.SetActive(false);
                     ShowFieldTown(kv.Key, true);

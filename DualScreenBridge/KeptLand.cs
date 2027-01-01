@@ -82,7 +82,8 @@ namespace DualScreenBridge
             private static List<int> all = new List<int>();
             private static float next, listAt, sum;
             private static int mode = 2, setFor = int.MinValue, setMode = -1, first, frames, logs, flights;
-            private static bool failed, patched, shown, told, world, said;
+            private static bool failed, patched, shown, told, world, said, relay, lent;      // relay: a town has arrived during the flight
+            private static float lendAt;
             private static long before;
 
             // The land sheets give way to it.
@@ -91,7 +92,9 @@ namespace DualScreenBridge
             internal static bool WantsAll { get { return !failed && Now == 2 && MapKey.DevTools; } }
             // All the land only when all of it is there, or there would be holes round the town.
             private static bool Whole { get { return world && all.Count > 0 && kept.Count >= all.Count; } }
-            private static int Now { get { return mode == 2 && !Whole ? 1 : mode; } }
+            // 0.30.0: or when it is on its way by itself, the nearest first: what isn't there yet is painted meanwhile.
+            private static bool Enough { get { return Whole || world && names.Count > 0 && !selfOff && kept.Count >= 9; } }
+            private static int Now { get { return mode == 2 && !Enough ? 1 : mode; } }
 
             internal static int Mode { get { return mode; } }
             internal static void SetMode(int m) { if (m == mode) return; Hide(); mode = m; }
@@ -119,20 +122,26 @@ namespace DualScreenBridge
                         FieldPhoto.Say("Kept land: " + what + "  (" + kept.Count + " of the field's pieces here; Ctrl+F1 changes)" + (!Whole ? "\nWalk about on the field until it says that all are kept" : ""), 6f);
                         Say("mode " + mode + ", " + what);
                     }
-                    if (town) { CollectTown(here); SelfLoad(here); }
+                    if (town) CollectTown(here);
+                    if (town || Home1(here)) SelfLoad(here);
                     if (!town || mode == 0 || pieces.Count == 0 || !MapKey.TownFlight || MapKey.FlyCamera == null) { Hide(); return; }
-                    if (!shown)
+                    if (!shown || setFor != here || setMode != Now || relay)
                     {
-                        if (setFor != here || setMode != Now) SetDown(here);
-                        Tint();
+                        bool begins = !shown;
+                        if (!begins) { FieldFill.Return(); Part(); }
+                        if (setFor != here || setMode != Now || relay) SetDown(here);
+                        relay = false;
                         root.SetActive(true);
-                        shown = true; sum = 0f; frames = 0; flights++;
+                        if (begins) { shown = true; sum = 0f; frames = 0; flights++; }
+                        Tint();
                         Join(here);
-                        if (setMode == 2)
-                        {
-                            bool lent = FieldFill.Lend(group[0].position, group[0].rotation, group[0].localScale.x);
-                            if (flights < 8) Say("the field's painted gaps " + (lent ? "filled here too" : "can't be filled: its picture isn't all loaded"));
-                        }
+                        lent = false; lendAt = 0f;
+                    }
+                    if (setMode == 2 && !lent && Time.unscaledTime >= lendAt)
+                    {
+                        lendAt = Time.unscaledTime + 0.5f;
+                        lent = FieldFill.Lend(group[0].position, group[0].rotation, group[0].localScale.x);
+                        if (flights < 8) Say("the field's painted gaps " + (lent ? "filled here too" : "can't be filled yet: its picture isn't all loaded"));
                     }
                     FieldFill.InTown(MapKey.FlyCamera, MapKey.FlyCamera.transform.position.y, here);
                     sum += Time.unscaledDeltaTime; frames++;
@@ -289,7 +298,8 @@ namespace DualScreenBridge
             private static void Copy()
             {
                 Ready();
-                if (setFor != int.MinValue) Home();
+                bool flying = shown && setFor == selfHere;          // 0.30.0: straight into the picture
+                if (setFor != int.MinValue && !flying) Home();
                 for (int done = 0; done < 30 && job.Next < job.Todo.Count; job.Next++)
                 {
                     Piece q = Clone(job.Todo[job.Next], group[0], "");
@@ -298,15 +308,18 @@ namespace DualScreenBridge
                     q.Cord = job.Cord;
                     if (job.Boxes != null) q.Box = job.Boxes[job.Next];
                     pieces.Add(q);
+                    if (flying) LayOne(q);
                 }
                 if (job.Next < job.Todo.Count) return;
-                setFor = int.MinValue; setMode = -1;
+                if (!flying) { setFor = int.MinValue; setMode = -1; }
                 if (job.Cord == Sea) { world = true; Say("the continent's shared file, sea and far peaks kept: " + (pieces.Count - job.From) + " pieces"); job = null; return; }
                 kept.Add(job.Cord);
                 keptNames[job.Cord] = job.Name;
                 if (!job.Self) verified.Add(job.Cord);
                 bool self = job.Self;
                 job = null;
+                if (flying && !relay) foreach (KeptPlace t in towns.Values) if (t.Done && !t.On && t.Code != layCode && CanStand(t)) relay = true;
+                if (flying && Whole) relay = true;                  // the castle's clouds are looked for again, and all of it laid down once more
                 if (kept.Count == 9) { Report("nine blocks kept"); if (!self) FieldPhoto.Say("Kept land: 9 pieces of the field kept, enough for the town's walls", 4f); }
                 else if (kept.Count == all.Count) FieldPhoto.Say("Kept land: all " + all.Count + " pieces of this continent kept", 4f);
             }
@@ -351,7 +364,7 @@ namespace DualScreenBridge
                     int queue;
                     if (queues == null || !queues.TryGetValue(Plain(m.name), out queue)) queue = m.renderQueue;
                     string key = m.name.Replace(" (Instance)", "") + "|" + (m.shader != null ? m.shader.GetInstanceID() : 0) + "|" + (m.HasProperty("_MainTex") && m.mainTexture != null ? m.mainTexture.GetInstanceID() : 0) + "|" + queue + "|" + set;
-                    if (!copies.TryGetValue(key, out c) || c == null) copies[key] = c = new Material(m) { hideFlags = HideFlags.HideAndDontSave, renderQueue = queue };
+                    if (!copies.TryGetValue(key, out c) || c == null) { copies[key] = c = new Material(m) { hideFlags = HideFlags.HideAndDontSave, renderQueue = queue }; if (shown || onField) TintOne(c); }
                     mats[i] = c;
                 }
                 q.Mats = mats;
@@ -378,6 +391,7 @@ namespace DualScreenBridge
 
             private static void Home()
             {
+                foreach (KeptPlace t in towns.Values) { t.On = false; if (t.Root != null) t.Root.SetActive(false); }
                 foreach (Transform g in group) { g.localPosition = Vector3.zero; g.localRotation = Quaternion.identity; g.localScale = Vector3.one; }
                 foreach (Piece q in pieces) Put(q.Go, group[0], q.Mats, q.Glued);
                 setFor = int.MinValue; setMode = -1;
@@ -503,56 +517,63 @@ namespace DualScreenBridge
             }
 
             // Which copies show round this town, and where they go: the town's place on the field the other way round.
+            private static Place layPlace; private static Pic layPic; private static Gates layFit; private static string layCode = ""; private static int layMode, layLand, layWalls, layInside;
+
             private static void SetDown(int here)
             {
-                Place p;
-                Exact(here, out p);
-                Pic pic;
-                if (!pics.TryGetValue(here, out pic) || pic == null) pic = Load(here);
+                Exact(here, out layPlace);
+                if (!pics.TryGetValue(here, out layPic) || layPic == null) layPic = Load(here);
                 if (setFor != int.MinValue) Home();
                 var watch = System.Diagnostics.Stopwatch.StartNew();
-                string code = Code(here);
-                Gates fit;
-                if (!gateFit.TryGetValue(code ?? "", out fit)) fit = null;
-                int land = 0, walls = 0, inside = 0, now = Now, noShader = 0, noPicture = 0;
+                layCode = Code(here) ?? "";
+                if (!gateFit.TryGetValue(layCode, out layFit)) layFit = null;
+                layMode = Now; layLand = layWalls = layInside = 0;
+                int noShader = 0, noPicture = 0;
                 foreach (var kv in copies)
                 {
                     if (kv.Value == null || kv.Value.shader == null || !kv.Value.shader.isSupported) noShader++;
                     else if (!kv.Key.Contains("|0|") && kv.Value.HasProperty("_MainTex") && kv.Value.mainTexture == null) noPicture++;
                 }
-                foreach (Piece q in pieces)
-                {
-                    bool show;
-                    if (q.Town == code)
-                    {
-                        // Where the town is whole by itself the field's small model of it stays away.
-                        show = fit == null || fit.Halves.Length > 0;
-                        if (show) walls++;
-                        int n;
-                        Put(q.Go, group[1], wallParts.TryGetValue(q.Name, out n) ? GateParts(q.Mats, n) : q.Mats, q.Glued);
-                    }
-                    else
-                    {
-                        int hits = 0;
-                        if (now == 2 && pic != null)
-                            for (int k = 0; k < 9; k++)
-                                if (InTown(pic, p, Mathf.Lerp(q.Box.min.x, q.Box.max.x, (k % 3) * 0.5f), Mathf.Lerp(q.Box.min.z, q.Box.max.z, (k / 3) * 0.5f))) hits++;
-                        if (hits == 9) inside++;
-                        show = now == 2 && hits < 9;
-                        if (show) land++;
-                        if (fit != null && fit.Halves.Length > 0 && q.Name == FieldBridges) Put(q.Go, group[0], NoBridges(q.Mats), q.Glued);
-                        if (fit != null && Array.IndexOf(fit.Back, q.Name) >= 0) Put(q.Go, group[2], q.Mats, q.Glued);
-                    }
-                    if (q.Go.activeSelf != show) q.Go.SetActive(show);
-                }
+                // 0.30.0: the other towns stand out there too, as on the field; until now the field's small models did (cloudhaacker).
+                string others = "";
+                if (layMode == 2) foreach (KeptPlace t in towns.Values) if (t.Code != layCode && CanStand(t)) { Stand(t); others += " " + t.Code; }
+                foreach (Piece q in pieces) LayOne(q);
                 // Farebury's ring is 10 high and the town's own wall 10.75; the gates' fronts go up to 11.75. A touch wider than the town, or
                 // faces of both lie in one plane and flicker.
-                Lay(group[0], p, 1f, 1f, fit != null ? fit.Under : Lower);
-                Lay(group[2], p, 1f, 1f, BackDown);
-                if (fit != null) LayGates(group[1], p, fit);
-                else Lay(group[1], p, 1.003f, (11.75f + Lower) / 11.75f);
-                setFor = here; setMode = now;
-                Say(string.Format(CultureInfo.InvariantCulture, "town {0}, mode {1}: {2} wall pieces and {3} land pieces of {4} from {5} blocks set down in {6} ms; {7} inside the town left out; {8} materials, {9} without a shader, {10} without a picture", here, now, walls, land, pieces.Count, kept.Count, watch.ElapsedMilliseconds, inside, copies.Count, noShader, noPicture));
+                float under = layFit != null ? layFit.Under : Lower;
+                Lay(group[0], layPlace, 1f, 1f, under);
+                Lay(group[2], layPlace, 1f, 1f, under + BackDown);
+                if (layFit != null) LayGates(group[1], layPlace, layFit);
+                else Lay(group[1], layPlace, 1.003f, (11.75f + Lower) / 11.75f);
+                setFor = here; setMode = layMode;
+                if (flights < 30) Say(string.Format(CultureInfo.InvariantCulture, "town {0}, mode {1}: {2} wall pieces and {3} land pieces of {4} from {5} blocks set down in {6} ms; {7} inside the town left out; {8} materials, {9} without a shader, {10} without a picture; other towns:{11}", here, layMode, layWalls, layLand, pieces.Count, kept.Count, watch.ElapsedMilliseconds, layInside, copies.Count, noShader, noPicture, others.Length > 0 ? others : " none"));
+            }
+
+            private static void LayOne(Piece q)
+            {
+                bool show;
+                if (q.Town.Length > 0 && q.Town == layCode)
+                {
+                    // Where the town is whole by itself the field's small model of it stays away.
+                    show = layFit == null || layFit.Halves.Length > 0;
+                    if (show) layWalls++;
+                    int n;
+                    Put(q.Go, group[1], wallParts.TryGetValue(q.Name, out n) ? GateParts(q.Mats, n) : q.Mats, q.Glued);
+                }
+                else if (ByTown(q)) { layLand++; return; }
+                else
+                {
+                    int hits = 0;
+                    if (layMode == 2 && layPic != null)
+                        for (int k = 0; k < 9; k++)
+                            if (InTown(layPic, layPlace, Mathf.Lerp(q.Box.min.x, q.Box.max.x, (k % 3) * 0.5f), Mathf.Lerp(q.Box.min.z, q.Box.max.z, (k / 3) * 0.5f))) hits++;
+                    if (hits == 9) layInside++;
+                    show = layMode == 2 && hits < 9;
+                    if (show) layLand++;
+                    if (layFit != null && layFit.Halves.Length > 0 && q.Name == FieldBridges) Put(q.Go, group[0], NoBridges(q.Mats), q.Glued);
+                    if (layFit != null && Array.IndexOf(layFit.Back, q.Name) >= 0) Put(q.Go, group[2], q.Mats, q.Glued);
+                }
+                if (q.Go.activeSelf != show) q.Go.SetActive(show);
             }
 
             // The gates stand on the town's own ground at its height: no stretching, or the halves don't meet.
@@ -579,6 +600,15 @@ namespace DualScreenBridge
 
             // The game gives its map models a tint by the hour, one of three by the material's name. Ours get the ones the town has now.
             private static int Kind(string material) { return material.IndexOf("__c0") >= 0 ? 1 : material.IndexOf("__t") >= 0 ? 2 : 0; }
+
+            private static Color[] tintNow;
+            private static void TintOne(Material m)
+            {
+                if (tintNow == null || m == null || !m.HasProperty("_TintColor")) return;
+                Color c = tintNow[Kind(m.name)];
+                c.a = m.GetColor("_TintColor").a;
+                m.SetColor("_TintColor", c);
+            }
 
             private static void Tint()
             {
@@ -607,13 +637,8 @@ namespace DualScreenBridge
                     foreach (var kv in votes[k]) if (kv.Value > best) { best = kv.Value; tint[k] = kv.Key; }
                     said += string.Format(CultureInfo.InvariantCulture, " {0:0.00},{1:0.00},{2:0.00} (x{3})", tint[k].r, tint[k].g, tint[k].b, best);
                 }
-                foreach (Material m in copies.Values)
-                {
-                    if (m == null || !m.HasProperty("_TintColor")) continue;
-                    Color c = tint[Kind(m.name)];
-                    c.a = m.GetColor("_TintColor").a;
-                    m.SetColor("_TintColor", c);
-                }
+                tintNow = tint;
+                foreach (Material m in copies.Values) TintOne(m);
                 if (flights < 8) Say("tint of the town now:" + said);
             }
 
@@ -661,7 +686,7 @@ namespace DualScreenBridge
             {
                 FieldFill.Return(); Part(); ClearTowns();
                 LetGo();
-                shown = false; job = null; told = world = false;
+                shown = false; job = null; told = world = relay = false;
                 if (root != null) UnityEngine.Object.Destroy(root);
                 root = null;
                 foreach (Material m in copies.Values) if (m != null) UnityEngine.Object.Destroy(m);

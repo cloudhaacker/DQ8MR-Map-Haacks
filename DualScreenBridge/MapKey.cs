@@ -185,6 +185,7 @@ namespace DualScreenBridge
                 case State.Idle:
                     PlaceMemory.Pump();
                     WatchArrival(now);
+                    if (DevTools && Input.GetKeyDown(KeyCode.F3) && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))) { scenesAgain = true; FieldPhoto.Say("The hero maps the next town or cave again, once  (Ctrl+F3)", 4f); }
                     if (Pressed() && CanOpen()) Begin();
                     break;
 
@@ -420,7 +421,7 @@ namespace DualScreenBridge
             riseFrom = gamePose;
             Show(gamePose);
             string area = geo.Kind == "dungeon" ? "dungeon" + GameApi.MapNo() : geo.Key;      // a cave once, whatever the floor
-            if (!geo.World && !PlaceMemory.Mapped(area)) BeginMapping(area);
+            if (!geo.World && (scenesAgain || !PlaceMemory.Mapped(area))) { scenesAgain = false; BeginMapping(area); }
             if (!live) OpenGameMap();   // the game builds its map while we fly
         }
 
@@ -429,6 +430,7 @@ namespace DualScreenBridge
         // drawing comes from. The map key or Esc goes straight up. ----
         private const float MapPace = 1.45f, DrawTime = 1f, MapMost = 7f;
         private static CamPose riseFrom;
+        private static bool scenesAgain;                    // Ctrl+F3, with MapCamera installed: to look at the scene again
         private static bool holding;
         private static float mapK, mapBegan, drawFrom;
         private static RenderTexture page;
@@ -1364,7 +1366,8 @@ namespace DualScreenBridge
         private static bool HoldFieldOff(object __instance)
         {
             if (fieldPass || BridgeMod.Map.Owns(__instance)) return true;
-            if (state != State.Rising && state != State.Meeting && state != State.Blending && state != State.FadingIn) return true;
+            // 0.30.0: Mapping too. In a cave the game's map opens behind the hands scene and took the hero and the cave away (cloudhaacker).
+            if (state != State.Mapping && state != State.Rising && state != State.Meeting && state != State.Blending && state != State.FadingIn) return true;
             heldField = __instance as UnityEngine.Object;
             MelonLogger.Msg("map key: the game's field stays drawn until the map has taken over");
             return false;

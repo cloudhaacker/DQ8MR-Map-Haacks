@@ -8,7 +8,7 @@ Read this first when picking the project up in a new session.
 ## START HERE (2026-12-31): first public test release
 
 Newest work first. Read this block, then the last two sections of this file ("Map Haacks 0.22.0" and "Next steps"); go to older sections only when needed.
-- Versions: Map Haacks 0.29.0 (the next town, several towns kept at once) on top of 0.28.0 (loading by itself) and 0.27.0 (camera limits). All three built, untested in game: his last session (log 27-01-01_00-10-29) still ran 0.26.0, which worked, MapCamera 0.7.3.
+- Versions: Map Haacks 0.30.0 (other towns in a town's view, faster self-loading, hands in caves; built, untested in game) on top of 0.29.0 (tested 2027-01-01: m02 looks right in its own view and on the field, self-loading works), MapCamera 0.7.3.
 - Goal: each player's game makes the filled field map from its own files, so the download holds no game art. Works in game for the first continent since 0.16.0. Next: he plays on to the next town (log + gates.txt from there); meanwhile the real outer walls in town, and all times of day in one go; the order is in "Next steps" at the end.
 - Work branch: `field-picture` (cloudhaacker allowed pushing test builds there, 2026-12-28). Merging into main only when he says so.
 - Needed from cloudhaacker in a new chat: his Managed and MelonLoader zips (see the build scripts) and the latest `Field_blocks_*.png`. Pictures made from the game's art stay out of this repo; ask before pushing.
@@ -1614,7 +1614,7 @@ Order agreed with him: (1) loading by itself, (2) the next towns, (3) markers on
 - To read in the log: "the land loaded by itself: N files in X s, longest frame meanwhile Y ms".
 - Not yet: interiors (a save in a church starts loading once he steps outside into the town).
 
-## Map Haacks 0.29.0: the next town, m02 (2027-01-01, built, untested in game)
+## Map Haacks 0.29.0: the next town, m02 (2027-01-01, tested: works)
 
 Everything about m02 (map 25) comes from the game's files, drawn offline; nothing of it has been seen in game yet.
 
@@ -1624,6 +1624,18 @@ Everything about m02 (map 25) comes from the game's files, drawn offline; nothin
 - Several kept towns at once: `KeptPlace` in `towns` replaces the single-town statics. The field's small models are found by the parent `p01_f01mXX`, not by the piece's own name (the sails are called `kaza01`).
 - After a restart only towns he has visited with 0.29+ load on the field (`UserData/DualScreenBridge/towns_seen.txt`; m01 always), so the map never shows more than he knows.
 - Expected leftover: a strip of meadow where a bit of river should be, on the east side.
+
+## Map Haacks 0.30.0: answers to his test of 0.29.0 (2027-01-01, built, untested in game)
+
+His logs 27-01-01_11-11-34 and 11-22-04, tour map25-112107. Self-loading worked after a restart: 59 files in 37 s, 20 of them standing still because the live map was open; longest frame 101 ms.
+
+- **The new town looked like the old picture from Farebury:** in a town's view the other towns were the field's small models. Kept towns now stand there too. Their roots hang under `group[0]` (field coordinates), so one `Stand` and one `ByTown` serve the field and every town.
+- **"The live map wouldn't load for a second":** 4.6 s for a photo of the town at a new hour. Not taken any more where the real town stands (`Kept.Stands`); the first photo of a town still is (its outline says which pieces of the land lie inside).
+- **Farebury was the overhead picture until loaded:** the sheet no longer shows for a visited town that is on its way (`Kept.Coming`), and the towns now load in towns too, after the 16 nearest blocks.
+- **Loading:** nearest blocks first (place from the block's name), the next four files opened meanwhile, no pause between blocks, goes on while the live map is open and drops each block straight into the picture (`LayOne`), from nine blocks on with the painted land under what is missing (`Enough`). Also starts inside houses of m01 to m03 and in d01.
+- **Keeping it from run to run:** not possible as such; the models have to be in the graphics memory each run, and the game's own files are already the quickest source. What is kept is the list of files and the towns seen.
+- **Hands scene in caves:** the hero and the cave vanished because the game's map, opening behind it, ran GUIMap.FieldOff; `HoldFieldOff` held that back in every flight state but Mapping. Towns use the live map, which never opens the game's, so only caves showed it. Ctrl+F3 (MapCamera installed): the next map in a town or cave plays the scene again.
+- **Left over in m02, seen in the tour and matched offline:** (1) the gorge west of the village has a green lid, about 25 triangles of the town's `obj28`, material `m02g01____n1__s1`; (2) a few flat green triangles behind the fence by the church, same model, `f01g01_21____n1__s1`, no texture coordinates of their own. Both are parts of the one glued model, which Unity can't read or cut at run time (`m_IsReadable` false, no keep flags). Cutting them out means reading the model from the game's file ourselves. Not started.
 
 ## Later idea: no visible loading between town and field (cloudhaacker, 2026-12-31; not started)
 
