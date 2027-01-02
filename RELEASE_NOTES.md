@@ -2,6 +2,12 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.35.0 (test build)
+
+- New option "Map opens with": Standard (it simply opens), Hero's map (over the hero's shoulder, at the map in his hands, and into it) or Fly-up. Each closes the same way.
+- Shops and chests on the live map have a white outline, and the shops are a little bigger.
+- The land by the second town: no more gaps along its fence, and a proper cliff where its land ended in the air over the river.
+
 ## 0.34.0 (test build)
 
 - Shops, inns, churches, bars and wells stand on the live map now, by their doors, in every town you have been to. They fade away when you zoom far out. Options > Chests and shops switches them off.

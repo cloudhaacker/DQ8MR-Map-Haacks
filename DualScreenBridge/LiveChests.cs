@@ -119,7 +119,8 @@ namespace DualScreenBridge
                 LiveShops.Picture(0);
                 if (MapKey.Hovering && MapKey.DevTools && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)))
                 {
-                    int step = Input.GetKeyDown(KeyCode.Period) ? 1 : Input.GetKeyDown(KeyCode.Comma) ? -1 : 0;
+                    // 0.35.0: plus and minus as well; "Ctrl+Shift+." was read as plus (cloudhaacker).
+                    int step = Input.GetKeyDown(KeyCode.Period) || Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus) || Input.GetKeyDown(KeyCode.Plus) ? 1 : Input.GetKeyDown(KeyCode.Comma) || Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus) ? -1 : 0;
                     if (step != 0)
                     {
                         bool shop = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
@@ -128,7 +129,7 @@ namespace DualScreenBridge
                         size.Value = to;
                         MelonPreferences.Save();
                         string text = (shop ? "Shops" : "Chests") + " on the live map: size " + to.ToString("0.0", CultureInfo.InvariantCulture);
-                        MelonLogger.Msg(text); FieldPhoto.Say(text + "  (Ctrl+. bigger, Ctrl+, smaller; with Shift: the shops)", 3f);
+                        MelonLogger.Msg(text); FieldPhoto.Say(text + "  (Ctrl and plus or minus; with Shift: the shops)", 3f);
                     }
                 }
                 bool show = MapKey.Hovering && (MapChests.ModePref() != 0 || MapKey.liveShopsPref.Value) && MapKey.FlyCamera != null;
@@ -185,12 +186,13 @@ namespace DualScreenBridge
                 // 0.33.0 (cloudhaacker): nearly as big as on the painted map when the whole land is in view, and a little smaller close up. The
                 // picture has a margin: the chest itself is about two thirds of this.
                 float far = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(Mathf.Log(40f), Mathf.Log(500f), Mathf.Log(Mathf.Max(1f, m.Screen.z))));
-                float size = h * Mathf.Lerp(0.056f, 0.074f, far) * Mathf.Clamp(m.Shop != null ? MapKey.liveShopSizePref.Value : MapKey.liveChestSizePref.Value, 0.4f, 3f), a = alpha * m.Alpha;
+                float size = h * Mathf.Lerp(0.056f, 0.074f, far) * Mathf.Clamp(m.Shop != null ? MapKey.liveShopSizePref.Value * 1.1f : MapKey.liveChestSizePref.Value, 0.4f, 3f), a = alpha * m.Alpha;
                 float x = m.Screen.x * w, y = (1f - m.Screen.y) * h, wide = size * 0.95f, flat = wide * Mathf.Lerp(0.22f, 0.8f, down);
                 GUI.color = new Color(1f, 1f, 1f, a * (m.Open ? 0.3f : 0.5f));
                 GUI.DrawTexture(new Rect(x - wide / 2f, y - flat / 2f, wide, flat), shadow, ScaleMode.StretchToFill, true);
                 GUI.color = new Color(1f, 1f, 1f, a);
-                GUI.DrawTexture(new Rect(x - size / 2f, y - size * 1.02f, size, size), m.Shop != null ? m.Shop : m.Open ? open : shut, ScaleMode.StretchToFill, true);
+                float room = size * Halo.Room / ChestModel.Size;
+                GUI.DrawTexture(new Rect(x - size / 2f - room, y - size * 1.02f - room, size + 2f * room, size + 2f * room), m.Shop != null ? m.Shop : m.Open ? open : shut, ScaleMode.StretchToFill, true);
             }
             GUI.color = was;
         }
@@ -204,12 +206,12 @@ namespace DualScreenBridge
                 drawing = true;
                 new System.Threading.Thread(delegate ()
                 {
-                    try { drawn = new[] { ChestModel.Rgba(false), ChestModel.Rgba(true) }; }
+                    try { drawn = new[] { Halo.Add(ChestModel.Rgba(false), ChestModel.Size, 0.95f), Halo.Add(ChestModel.Rgba(true), ChestModel.Size, 0.45f) }; }
                     catch (Exception e) { MelonLogger.Msg("live chests: drawing the chest failed: " + e.Message); }
                 }) { IsBackground = true, Priority = System.Threading.ThreadPriority.BelowNormal }.Start();
                 return false;
             }
-            open = Make(drawn[1], ChestModel.Size);
+            open = Make(drawn[1], ChestModel.Size + 2 * Halo.Room);
             const int n = 64;
             var soft = new byte[n * n * 4];
             for (int y = 0; y < n; y++)
@@ -219,7 +221,7 @@ namespace DualScreenBridge
                     soft[(y * n + x) * 4 + 3] = (byte)(255f * a * a * (3f - 2f * a));
                 }
             shadow = Make(soft, n);
-            shut = Make(drawn[0], ChestModel.Size);
+            shut = Make(drawn[0], ChestModel.Size + 2 * Halo.Room);
             return true;
         }
 

@@ -150,14 +150,14 @@ namespace DualScreenBridge
                 drawing = true;
                 new System.Threading.Thread(delegate ()
                 {
-                    try { for (int i = 0; i < ShopModel.Kinds; i++) { byte[] b = ShopModel.Rgba(i); lock (drawn) drawn[i] = b; } }
+                    try { for (int i = 0; i < ShopModel.Kinds; i++) { byte[] b = Halo.Add(ShopModel.Rgba(i), ShopModel.Size, 0.95f); lock (drawn) drawn[i] = b; } }
                     catch (Exception e) { MelonLogger.Msg("live shops: drawing the emblems failed: " + e.Message); }
                 }) { IsBackground = true, Priority = System.Threading.ThreadPriority.BelowNormal }.Start();
                 return null;
             }
             byte[] done;
             lock (drawn) { done = drawn[kind]; drawn[kind] = null; }
-            return done == null ? null : pics[kind] = LiveChests.Make(done, ShopModel.Size);
+            return done == null ? null : pics[kind] = LiveChests.Make(done, ShopModel.Size + 2 * Halo.Room);
         }
     }
 }

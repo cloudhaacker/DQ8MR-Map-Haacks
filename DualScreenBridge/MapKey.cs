@@ -15,6 +15,9 @@ namespace DualScreenBridge
     internal static class MapKey
     {
         internal static MelonPreferences_Entry<string> keyPref, buttonPref;
+        // 0.35.0 (cloudhaacker): how the map opens: 0 it simply does, 1 over the hero's shoulder at the map in his hands, 2 the fly-up.
+        internal static MelonPreferences_Entry<int> opensPref;
+        internal static int Opens { get { return opensPref == null ? 2 : Mathf.Clamp(opensPref.Value, 0, 2); } }
         internal static MelonPreferences_Entry<bool> flyPref, hideUiPref, townPhotosPref, debugPref;
         // 0.14.0: diagnostics only with DebugLog on; town photos switchable; the placement keys only with MapCamera (our dev tool).
         internal static bool Debug { get { return debugPref != null && debugPref.Value; } }
@@ -35,7 +38,7 @@ namespace DualScreenBridge
         }
         internal static MelonPreferences_Entry<float> secondsPref, heightPref;
 
-        private enum State { Idle, Rising, Meeting, Blending, FadingIn, Open, Gathering, FadingOut, Falling, Hover, Mapping }
+        private enum State { Idle, Rising, Meeting, Blending, FadingIn, Open, Gathering, FadingOut, Falling, Hover, Mapping, HoverOut, HandsClosing, HandsOut }
         private static State state = State.Idle;
         internal static bool IsRising { get { return state == State.Rising || state == State.Mapping; } }
         internal static bool KeyPressed { get { return Pressed(); } }
@@ -71,7 +74,8 @@ namespace DualScreenBridge
             keyPref = cat.CreateEntry("MapKey", "N", null, "Keyboard key that opens and closes the map (M is Masterpiece Reborn's minimap key)", false, false, null);
             buttonPref = cat.CreateEntry("MapButton", "Select", null, "Controller button for the map: Select, L3, R3 or None", false, false, null);
             hideUiPref = cat.CreateEntry("MapButtonHidesUi", false, null, "Let Select also do Masterpiece Reborn's Hide/Show UI (off: Select only opens the map)", false, false, null);
-            flyPref = cat.CreateEntry("FlyAway", true, null, "Camera flies up into the map and back down", false, false, null);
+            flyPref = cat.CreateEntry("FlyAway", true, null, "Up to 0.34.0; now MapOpensWith", true, false, null);
+            opensPref = cat.CreateEntry("MapOpensWith", 2, null, "How the map opens and closes: 0 standard (it simply opens), 1 the hero's map (over his shoulder, at the map in his hands), 2 fly-up", false, false, null);
             secondsPref = cat.CreateEntry("FlySeconds", 1.1f, null, "How long the flight up (and back down) takes", false, false, null);
             heightPref = cat.CreateEntry("FlyHeightHeroHeights", 60f, null, "On the field, how much ground the camera shows when the map takes over, in hero heights", false, false, null);
             settlePref = cat.CreateEntry("MapSettleSeconds", 0.7f, null, "Only without Masterpiece Reborn's full-width map: how long the game's map gets to appear before the crossfade", false, false, null);
@@ -126,6 +130,12 @@ namespace DualScreenBridge
                 feel.Value = 4;
                 MelonPreferences.Save();
             }
+            if (feel.Value < 5)
+            {
+                if (!flyPref.Value) opensPref.Value = 0;
+                feel.Value = 5;
+                MelonPreferences.Save();
+            }
             townPhotosPref = cat.CreateEntry("TownPhotos", true, null, "Each town's photo shown in place on the field during the fly-up (towns that have a placement), and what lies outside the walls left out of the town fly-up", false, false, null);
             debugPref = cat.CreateEntry("DebugLog", false, null, "Extra lines in the MelonLoader log and test files (town outline pictures, gates.txt), for bug reports and for lining up new towns", false, false, null);
             chestsPref = cat.CreateEntry("MapChests", 2, null, "Chests on the full-width map: 0 off, 1 unopened only, 2 all (opened ones grey). Separate from Masterpiece Reborn's minimap chests", false, false, null);
@@ -136,7 +146,7 @@ namespace DualScreenBridge
             PatchHideShow();
             PatchClose();
             EnsureOverlay();   // also draws the chests on the map when the fly-away is off
-            MelonLogger.Msg("map key: " + keyPref.Value + " / " + buttonPref.Value + (flyPref.Value ? ", fly-away on" : ", fly-away off"));
+            MelonLogger.Msg("map key: " + keyPref.Value + " / " + buttonPref.Value + ", opens with " + new[] { "standard", "the hero's map", "the fly-up" }[Opens]);
         }
 
         private static int ButtonIndex()
@@ -185,6 +195,7 @@ namespace DualScreenBridge
             TownOnField.Tick();
             float dt = Time.unscaledDeltaTime, fly = Mathf.Max(0.1f, secondsPref.Value);
             float now = Time.unscaledTime;
+            stillAlpha = Mathf.MoveTowards(stillAlpha, stillTo, dt / StillFade);
             switch (state)
             {
                 case State.Idle:
@@ -196,7 +207,25 @@ namespace DualScreenBridge
 
                 case State.Mapping:
                     Track(dt);
-                    if (!TickMapping(dt)) { riseFrom = cur; state = State.Rising; t = 0f; }
+                    if (live && Gone()) { stillTo = 0f; EndFlight(); state = State.Idle; break; }
+                    if (!TickMapping(dt))
+                    {
+                        if (byHands) IntoTheMap(); else { riseFrom = cur; state = State.Rising; t = 0f; }
+                    }
+                    break;
+
+                case State.HoverOut:                        // standard: the live map fades away
+                    alpha -= dt / 0.25f;
+                    if (alpha <= 0f || Gone()) { EndFlight(); state = State.Idle; }
+                    break;
+
+                case State.HandsClosing:
+                    if (live && Gone()) { stillTo = stillAlpha = 0f; EndFlight(); state = State.Idle; break; }
+                    if (stillAlpha >= 1f) OutOfTheMap();
+                    break;
+
+                case State.HandsOut:
+                    TickHandsOut(dt);
                     break;
 
                 case State.Rising:
@@ -214,7 +243,14 @@ namespace DualScreenBridge
                 case State.Hover:
                     TickTour();
                     if (Gone()) { EndFlight(); state = State.Idle; break; }
-                    if (Pressed() || Input.GetKeyDown(KeyCode.Escape) || Pad.Pressed(Pad.B)) { StartFall(false); break; }
+                    if (Pressed() || Input.GetKeyDown(KeyCode.Escape) || Pad.Pressed(Pad.B))
+                    {
+                        if (tourAt < 0 && byHands && stillRt != null) { stillTo = 1f; state = State.HandsClosing; }
+                        else if (tourAt < 0 && Opens == 0) state = State.HoverOut;
+                        else StartFall(false);
+                        break;
+                    }
+                    alpha = Mathf.Min(1f, alpha + dt / 0.25f);
                     Show(Hover(dt));
                     break;
 
@@ -283,7 +319,8 @@ namespace DualScreenBridge
                     {
                         switching = false; snapOn = false;
                         // Closed some way we did not catch: show where the map met the camera at once and come down from there.
-                        if (flyPref.Value && haveLastMeet && MakeCamera()) { cur = lastMeet; alpha = 1f; StartFall(true); }
+                        if (byHands && stillRt != null && geo != null) { stillAlpha = stillTo = 1f; OutOfTheMap(); }
+                        else if (Opens == 2 && haveLastMeet && MakeCamera()) { cur = lastMeet; alpha = 1f; StartFall(true); }
                         else state = State.Idle;
                         break;
                     }
@@ -376,14 +413,15 @@ namespace DualScreenBridge
             geo = null;
             DropBackdrop();
             live = false;
-            if (flyPref.Value || mapShowsPref.Value == 1)
+            byHands = Opens == 1; quick = false; stillAlpha = stillTo = 0f;
+            if (Opens != 0 || mapShowsPref.Value == 1)
             {
                 string why = null;
                 try { geo = MapGeo.Build(out why); } catch (Exception e) { why = (e.InnerException ?? e).Message; }
                 if (geo == null) MelonLogger.Msg("map key: no fly-away (" + why + ")");
             }
             live = geo != null && mapShowsPref.Value == 1 && geo.Kind != "dungeon";
-            if (geo != null && geo.World && (flyPref.Value || live) && FieldPhoto.ShouldMap())
+            if (geo != null && geo.World && (Opens != 0 || live) && FieldPhoto.ShouldMap())
             {
                 MelonLogger.Msg("map key: this land isn't mapped yet: the hero maps it first");
                 geo = null; live = false;
@@ -391,7 +429,7 @@ namespace DualScreenBridge
                 FieldPhoto.Say("New land: mapping it for the first time. This happens once.", 5f);
                 return;
             }
-            if (geo == null || !flyPref.Value && !live || !MakeCamera()) { geo = null; live = false; OpenGameMap(); return; }
+            if (geo == null || Opens == 0 && !live || !MakeCamera()) { geo = null; live = false; byHands = false; OpenGameMap(); return; }
             Transform h = GameApi.HeroTransform();
             if (h != null) heroH = HeroHeight(h);
             haveShown = exact = false;
@@ -429,7 +467,20 @@ namespace DualScreenBridge
             // 0.32.0 (cloudhaacker): also when the live map is asked for before the land is there. He draws until it is, or for a few seconds.
             waitLand = live && TownOnField.Kept.Waiting;
             bool firstTime = !geo.World && (scenesAgain || !PlaceMemory.Mapped(area));
-            if (firstTime || waitLand) { if (!geo.World) scenesAgain = false; mappingNew = firstTime; BeginMapping(area); }
+            if (Opens == 0)
+            {
+                // Standard with the live map: no flight and no scene, it fades in.
+                Track(0f);
+                Show(Hover(0f));
+                state = State.Hover; t = 1f; alpha = 0f; stamp = Time.unscaledTime;
+                return;
+            }
+            if (firstTime || waitLand || byHands)
+            {
+                if (!geo.World && firstTime) scenesAgain = false;
+                mappingNew = firstTime; quick = byHands && !firstTime && !waitLand;
+                BeginMapping(area);
+            }
             if (!live) OpenGameMap();   // the game builds its map while we fly
         }
 
@@ -439,20 +490,22 @@ namespace DualScreenBridge
         private const float MapPace = 1.45f, DrawTime = 1f, MapMost = 7f;
         private static CamPose riseFrom;
         private static bool scenesAgain;                    // Ctrl+F3, with MapCamera installed: to look at the scene again
-        private static bool holding, waitLand, mappingNew;
+        private static bool holding, waitLand, mappingNew, byHands, quick, skipped;
         private static float mapK, mapBegan, drawFrom;
         private static RenderTexture page;
         private static Material pageInk;
 
         private static void BeginMapping(string area)
         {
-            if (!geo.World) PlaceMemory.SetMapped(area);
+            if (!geo.World && !quick) PlaceMemory.SetMapped(area);
+            skipped = false;
             try
             {
                 HeroLook.Begin();
                 mapK = 0f; mapBegan = Time.unscaledTime; drawFrom = -1f; holding = true;
                 state = State.Mapping;
-                MelonLogger.Msg("map key: " + area + " " + (mappingNew ? "isn't mapped yet: the hero maps it first" : "is still loading: the hero draws until it is there"));
+                if (quick) MelonLogger.Msg("map key: over his shoulder at the map in his hands");
+                else MelonLogger.Msg("map key: " + area + " " + (mappingNew ? "isn't mapped yet: the hero maps it first" : "is still loading: the hero draws until it is there"));
             }
             catch (Exception e) { EndMapping(); MelonLogger.Msg("map key: no mapping scene: " + (e.InnerException ?? e).Message); }
         }
@@ -461,25 +514,140 @@ namespace DualScreenBridge
         private static bool TickMapping(float dt)
         {
             float now = Time.unscaledTime;
-            if (now - mapBegan > MapMost || now - mapBegan > 0.3f && (Pressed() || Input.GetKeyDown(KeyCode.Escape))) return false;
+            if (now - mapBegan > 0.3f && (Pressed() || Input.GetKeyDown(KeyCode.Escape))) skipped = true;
+            // Into the map itself only once there is one behind the picture.
+            bool up = !byHands || MapThere(now);
+            if (up && (skipped || now - mapBegan > MapMost)) return false;
             try
             {
-                mapK = Mathf.Min(HeroLook.There, mapK + dt * MapPace);
-                PlaceMemory.Picture pic = PlaceMemory.GetPicture(geo.PictureKey);
-                Texture draw = pic != null && (!live || geo.World) ? pic.Tex : TownOnField.PhotoOf(GameApi.MapNo());
+                mapK = Mathf.Min(HeroLook.There, mapK + dt * (quick ? HandsPace : MapPace));
+                Texture draw = PagePicture();
                 if ((draw != null || waitLand) && drawFrom < 0f && mapK >= HeroLook.There * 0.8f) drawFrom = now;
                 bool still = waitLand && TownOnField.Kept.Waiting;
                 float drawnSoFar = drawFrom < 0f ? 0f : (now - drawFrom) / DrawTime;
                 if (still) { drawFrom = drawFrom < 0f ? drawFrom : Mathf.Max(drawFrom, now - DrawTime * 0.7f); drawnSoFar = Mathf.Min(drawnSoFar, 0.7f); }      // the last part when it is there
+                if (quick && draw != null) drawnSoFar = 1f;             // he has this one already
                 DrawPage(draw, drawnSoFar);
                 float h = Screen.height * HandPose.V[6], w = h * 4f / 3f;
                 HeroLook.HoldStill();
                 HeroLook.Show(mapK, page, new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h), flyCam, gamePose);
                 RenderOurs(backdropGo != null && backdropGo.activeSelf);
                 cur = CamPose.Of(flyCam);
-                return mapK < HeroLook.There || drawFrom < 0f || still || now - drawFrom < DrawTime + 0.35f;
+                if (quick) return mapK < HeroLook.There || !up || draw == null && !live && now - mapBegan < 2.5f;
+                return !up || mapK < HeroLook.There || drawFrom < 0f || still || now - drawFrom < DrawTime + 0.35f;
             }
             catch (Exception e) { MelonLogger.Msg("map key: mapping scene: " + (e.InnerException ?? e).Message); return false; }
+        }
+
+        // ---- the hero's map (0.35.0, cloudhaacker's second way to open it): the same scene, short, on his finished map; from there straight
+        // into the map that opens, and on closing the same way out again. A still of the page lies over the change. ----
+        private const float StillFade = 0.35f;
+        private static float HandsPace { get { return 2.6f * 1.1f / Mathf.Clamp(secondsPref.Value, 0.5f, 2.5f); } }
+        private static RenderTexture stillRt;
+        private static float stillAlpha, stillTo;
+
+        // The game's map is up behind our picture (with Masterpiece Reborn's: and read, which also takes its picture for the page).
+        private static bool MapThere(float now)
+        {
+            if (live) return true;
+            if (!BridgeMod.RealMapOpen)
+            {
+                if (now <= openDeadline) return false;
+                MelonLogger.Msg("map key: the game did not open its map");
+                return true;
+            }
+            return readyFrames >= 5 || now - openStamp > 3f;
+        }
+
+        private static void IntoTheMap()
+        {
+            if (!live && !BridgeMod.RealMapOpen) { stillTo = 0f; EndFlight(); state = State.Idle; return; }
+            if (stillRt == null || stillRt.width != flyRt.width || stillRt.height != flyRt.height)
+            {
+                if (stillRt != null) { stillRt.Release(); UnityEngine.Object.Destroy(stillRt); }
+                stillRt = new RenderTexture(flyRt.width, flyRt.height, 0, RenderTextureFormat.ARGB32) { hideFlags = HideFlags.HideAndDontSave };
+            }
+            Graphics.Blit(flyRt, stillRt);
+            stillAlpha = 1f; stillTo = 0f;
+            EndMapping();
+            stamp = Time.unscaledTime;
+            MelonLogger.Msg(string.Format("map key: into the map {0:0.00} s after the press", Time.unscaledTime - openStamp));
+            if (live) { t = 1f; alpha = 1f; Show(Hover(0f)); state = State.Hover; return; }
+            object mr; bool world;
+            if (readyFrames > 0 && MrMap.Ready(out mr, out world) && world == geo.World) MrMap.Drive(mr, z0, MarkerXY(mr, world));
+            lastMeet = geo.Meet(shown); haveLastMeet = haveShown;
+            EndFlight();
+            state = State.Open;
+            ReleaseField();
+        }
+
+        // The page lies over the map again: behind it the game's map closes, and the camera goes back the way it came.
+        private static void OutOfTheMap()
+        {
+            try
+            {
+                if (flyCam == null && !MakeCamera()) throw new Exception("no camera");
+                if (!live) FieldBackOn();
+                HeroLook.Begin();
+                holding = true; mapK = HeroLook.There; stamp = Time.unscaledTime;
+                state = State.HandsOut;
+                DrawHandsOut();
+                alpha = 1f; stillTo = 0f;
+            }
+            catch (Exception e)
+            {
+                MelonLogger.Msg("map key: no way out over his shoulder: " + (e.InnerException ?? e).Message);
+                stillTo = 0f; EndFlight(); state = State.Idle;
+            }
+            if (!live && BridgeMod.RealMapOpen) CloseGameMap();
+        }
+
+        // What is on his page: the painted map; with the live map the town's photo from above. One of the two if the other is missing.
+        private static Texture PagePicture()
+        {
+            PlaceMemory.Picture pic = PlaceMemory.GetPicture(geo.PictureKey);
+            Texture painted = pic != null ? pic.Tex : null, photo = geo.Kind == "town" ? TownOnField.PhotoOf(GameApi.MapNo()) : null;
+            return live && !geo.World ? photo ?? painted : painted ?? photo;
+        }
+
+        private static void DrawHandsOut()
+        {
+            DrawPage(PagePicture(), 1f);
+            float h = Screen.height * HandPose.V[6], w = h * 4f / 3f;
+            HeroLook.HoldStill();
+            HeroLook.Show(mapK, page, new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h), flyCam, gamePose);
+            RenderOurs(false);
+            cur = CamPose.Of(flyCam);
+        }
+
+        private static void TickHandsOut(float dt)
+        {
+            try
+            {
+                string detail;
+                bool back = !BridgeMod.RealMapOpen && (live || GameApi.PlayerFree(out detail) || Time.unscaledTime - stamp > 6f);
+                if (live && Gone()) { stillTo = stillAlpha = 0f; EndFlight(); state = State.Idle; return; }
+                if (BridgeMod.RealMapOpen && Time.unscaledTime - stamp > 4f) { MelonLogger.Msg("map key: the map did not close"); EndFlight(); state = State.Open; return; }
+                if (back && !live && mapK > 0f) Pause(true);        // he stays put until the camera is home
+                mapK = Mathf.Max(0f, mapK - dt * HandsPace * 1.1f);
+                DrawHandsOut();
+                if (back && mapK <= 0f) { EndFlight(); state = State.Idle; }
+            }
+            catch (Exception e)
+            {
+                MelonLogger.Msg("map key: the way out over his shoulder: " + (e.InnerException ?? e).Message);
+                stillTo = stillAlpha = 0f; EndFlight(); state = State.Idle;
+            }
+        }
+
+        // Growing as it goes, so it looks like diving into the page, and out of it.
+        private static void DrawStill()
+        {
+            if (stillRt == null || stillAlpha <= 0f || Event.current.type != EventType.Repaint) return;
+            float s = state == State.HandsOut ? 1f : 1f + 0.35f * Ease(1f - stillAlpha), w = Screen.width * s, h = Screen.height * s;
+            GUI.color = new Color(1f, 1f, 1f, Ease(stillAlpha));
+            GUI.DrawTexture(new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h), stillRt, ScaleMode.StretchToFill, false);
+            GUI.color = Color.white;
         }
 
         // Bare paper on which the place appears piece by piece.
@@ -638,7 +806,8 @@ namespace DualScreenBridge
             {
                 float x = Pad.Axis(0) + (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow) ? 1f : 0f);
                 float y = Pad.Axis(1) + (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow) ? 1f : 0f);
-                float closer = Pad.Axis(5) - Pad.Axis(4) + (Input.GetKey(KeyCode.X) || Input.GetKey(KeyCode.Equals) ? 1f : 0f) - (Input.GetKey(KeyCode.Z) || Input.GetKey(KeyCode.Minus) ? 1f : 0f) + Input.mouseScrollDelta.y * 0.12f / Mathf.Max(0.004f, dt);
+                bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);      // with Ctrl: the emblems' size (LiveChests)
+                float closer = Pad.Axis(5) - Pad.Axis(4) + (Input.GetKey(KeyCode.X) || Input.GetKey(KeyCode.Equals) && !ctrl ? 1f : 0f) - (Input.GetKey(KeyCode.Z) || Input.GetKey(KeyCode.Minus) && !ctrl ? 1f : 0f) + Input.mouseScrollDelta.y * 0.12f / Mathf.Max(0.004f, dt);
                 // Turning and tipping (0.22.0): right stick, Q/E and R/F, or the mouse with its right button held.
                 float turn = Pad.Axis(2) + (Input.GetKey(KeyCode.E) ? 1f : 0f) - (Input.GetKey(KeyCode.Q) ? 1f : 0f), tip = Pad.Axis(3) + (Input.GetKey(KeyCode.F) ? 1f : 0f) - (Input.GetKey(KeyCode.R) ? 1f : 0f);
                 hoverTurnWant += turn * 90f * dt;
@@ -1332,7 +1501,13 @@ namespace DualScreenBridge
 
         private static void BeginClose()
         {
-            if (!flyPref.Value || geo == null || !MakeCamera()) { CloseGameMap(); return; }
+            if (byHands && geo != null && stillRt != null)
+            {
+                switching = false; snapOn = false; nextGatherPace = 1f;
+                stillTo = 1f; state = State.HandsClosing;
+                return;
+            }
+            if (Opens != 2 || geo == null || !MakeCamera()) { CloseGameMap(); return; }
             object mr; bool world;
             float pace = nextGatherPace; nextGatherPace = 1f;
             if (switching && swCloseAfter) return;
@@ -1482,7 +1657,7 @@ namespace DualScreenBridge
             switch (state)
             {
                 case State.Rising: case State.Falling: return Ease(t);
-                case State.Idle: case State.Open: case State.Mapping: return 0f;
+                case State.Idle: case State.Open: case State.Mapping: case State.HandsClosing: case State.HandsOut: case State.HoverOut: return 0f;
                 default: return 1f;
             }
         }
@@ -1490,12 +1665,18 @@ namespace DualScreenBridge
         // Chests show on the map itself only: never while the camera flies up to it or back down (the preview).
         internal static bool ChestsAllowed()
         {
-            return state != State.Rising && state != State.Meeting && state != State.Falling && state != State.Hover && state != State.Mapping;
+            return state != State.Rising && state != State.Meeting && state != State.Falling && state != State.Hover && state != State.Mapping && state != State.HoverOut && state != State.HandsOut;
         }
 
         public static void DrawOverlay()
         {
             GUI.depth = -2000;
+            DrawFlight();
+            DrawStill();
+        }
+
+        private static void DrawFlight()
+        {
             try { MiniChests.Draw(); } catch (Exception) { }
             try { TownOnField.Draw(); } catch (Exception) { }
             try { MapChests.Draw(); } catch (Exception) { }
@@ -1516,7 +1697,7 @@ namespace DualScreenBridge
             }
             GUI.color = Color.white;
             LiveChests.Draw();
-            if (state == State.Hover && tourAt < 0 || state == State.Mapping)
+            if (state == State.Hover && tourAt < 0 || state == State.Mapping && !quick)
             {
                 var style = new GUIStyle(GUI.skin.label) { fontSize = Mathf.Max(11, Screen.height / 55), alignment = TextAnchor.LowerCenter };
                 int landHere = 0, landAll = 0;
@@ -2026,9 +2207,9 @@ namespace DualScreenBridge
 
         private static bool BeforeMrClose()
         {
-            if (closeOwn || state != State.Open || !flyPref.Value || geo == null) return true;
+            if (closeOwn || state != State.Open || geo == null || Opens != 2 && !byHands) return true;
             BeginClose();
-            if (state != State.Gathering && state != State.FadingOut && !(switching && swCloseAfter)) return true;
+            if (state != State.Gathering && state != State.FadingOut && state != State.HandsClosing && !(switching && swCloseAfter)) return true;
             PlayCloseSound();
             return false;
         }
@@ -2049,9 +2230,9 @@ namespace DualScreenBridge
 
         private static bool BeforeClose(object __instance)
         {
-            if (closeOwn || state != State.Open || !flyPref.Value || BridgeMod.Map.Owns(__instance)) return true;
+            if (closeOwn || state != State.Open || Opens != 2 && !byHands || BridgeMod.Map.Owns(__instance)) return true;
             BeginClose();
-            return state != State.Gathering && state != State.FadingOut && !(switching && swCloseAfter);   // our closing runs first and closes the map itself
+            return state != State.Gathering && state != State.FadingOut && state != State.HandsClosing && !(switching && swCloseAfter);   // our closing runs first and closes the map itself
         }
 
         // The game's field camera. The game switches it off while its map is open (so Camera.allCameras no longer lists it),

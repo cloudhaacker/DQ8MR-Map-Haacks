@@ -40,24 +40,24 @@ namespace DualScreenBridge
         private static readonly string[] PageLabels = { "", "Opening the map", "Chests and shops", "Land and towns", "Saved maps and help" };
         private static readonly string[] PageHints =
         {
-            "", "The fly-away, the map button, speeds and colours.", "Chests on the full map and on the minimap, and the shops on the live map.",
+            "", "Standard, the hero's map or the fly-up; the map button, speeds and colours.", "Chests on the full map and on the minimap, and the shops on the live map.",
             "What the fly-away shows of the land: town photos, land round towns, and the field picture your game makes.",
             "Painted maps kept on disk, and the debug log for bug reports.",
         };
 
         private static readonly string[] Labels =
         {
-            "Fly-away", "Map button", "Select also hides the UI", "Flight speed", "Map zoom speed",
+            "Map opens with", "Map button", "Select also hides the UI", "Flight speed", "Map zoom speed",
             "Map colour fade", "Cave fade", "Chests on map", "Minimap chests", "Town photos", "Field picture", "Debug log", "Save painted maps", "Clear saved maps",
             "Map shows", "Land round towns", "Shops on live map",
         };
 
         private static readonly string[] Hints =
         {
-            "The camera flies up into the map and back down. Off: the map simply opens.",
+            "Standard: the map simply opens. Hero's map: a look over the hero's shoulder at the map in his hands, and into it. Fly-up: the camera flies up into the map. Each closes the same way.",
             "The controller button that opens and closes the map (the N key on the keyboard always works).",
             "On: Select also does Masterpiece Reborn's Hide/Show UI. Off: Select only opens the map.",
-            "How long the camera takes to fly up to the map, and back down to the hero.",
+            "How long the camera takes to get to the map and back: the fly-up, and the look over the hero's shoulder.",
             "How long the map takes to pull back to its normal view, and to close in again.",
             "How much the view takes on the map's parchment colour as the camera rises.",
             "In caves, how far the dark areas fade into the map's paper colour as the camera rises.",
@@ -80,6 +80,7 @@ namespace DualScreenBridge
         private static readonly string[] TintNames = { "Off", "Light", "Normal", "Strong" };
         private static readonly float[] Tints = { 0f, 0.15f, 0.3f, 0.5f };
         private static readonly string[] CaveNames = { "Off", "Light", "Normal" };
+        private static readonly string[] OpenNames = { "Standard", "Hero's map", "Fly-up" };
         private static readonly string[] ChestNames = { "Off", "Unopened", "All" };
         private static readonly string[] MiniChestNames = { "Game markers", "Map Haacks" };
         private static readonly float[] Caves = { 0f, 0.5f, 1f };
@@ -201,7 +202,7 @@ namespace DualScreenBridge
         {
             switch (row)
             {
-                case 0: return MapKey.flyPref.Value ? "On" : "Off";
+                case 0: return OpenNames[MapKey.Opens];
                 case 1: return Buttons[ButtonIndex()];
                 case 2: return MapKey.hideUiPref.Value ? "On" : "Off";
                 case 3: return Named(MapKey.secondsPref.Value, FlySeconds, SpeedNames, " s");
@@ -231,7 +232,7 @@ namespace DualScreenBridge
         {
             switch (row)
             {
-                case 0: MapKey.flyPref.Value = !MapKey.flyPref.Value; break;
+                case 0: MapKey.opensPref.Value = (MapKey.Opens + dx + 3) % 3; break;
                 case 1: MapKey.buttonPref.Value = Buttons[(ButtonIndex() + dx + Buttons.Length) % Buttons.Length]; break;
                 case 2: MapKey.hideUiPref.Value = !MapKey.hideUiPref.Value; break;
                 case 3: MapKey.secondsPref.Value = Step(MapKey.secondsPref.Value, FlySeconds, dx); break;
@@ -373,7 +374,7 @@ namespace DualScreenBridge
                     GUI.Label(r, label, focus ? _centerDark : _center);
                     continue;
                 }
-                bool dim = !MapKey.flyPref.Value && i >= 3 && i <= 6; // the flight's own settings do nothing while it is off
+                bool dim = i == 3 && MapKey.Opens == 0 || i >= 4 && i <= 6 && MapKey.Opens != 2; // the flight's own settings do nothing without it
                 GUI.Label(left, Labels[i], dim ? _leftOff : focus ? _leftDark : _left);
                 GUI.Label(right, i == PictureRow ? Value(i) : "<   " + Value(i) + "   >", focus ? _rightDark : _right);
             }
