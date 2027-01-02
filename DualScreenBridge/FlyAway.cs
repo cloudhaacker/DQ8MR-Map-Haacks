@@ -468,6 +468,17 @@ namespace DualScreenBridge
             return z > 0f ? z : (world ? 2.333333f : 1f);
         }
 
+        // What Masterpiece Reborn opens a town's or cave's map with (it keeps the last zoom there).
+        public static void SetTownZoom(float zoom) { try { if (Load()) type.GetField("_townZoom", All).SetValue(null, zoom); } catch (Exception) { } }
+
+        // The zoom that shows all of the picture, its top and bottom too (1 is as wide as the picture).
+        public static float Fit(object mr)
+        {
+            Camera cam = (Camera)F(mr, "_camera");
+            Bounds b = (Bounds)F(mr, "_bounds");
+            return b.size.y > 0f ? Mathf.Clamp(Mathf.Min(1f, b.size.x / (cam.aspect * b.size.y)), 0.5f, 12f) : 1f;
+        }
+
         // Sets the zoom and centre and points MR's camera there now (MR clamps the centre to the picture, as it always does).
         public static void Drive(object mr, float zoom, Vector2 center)
         {

@@ -2,7 +2,7 @@
 // Design wishes: cloudhaacker; art and code: Claude (AI).
 //
 // Eight little things of our own, each described by a few rounded shapes below and drawn once at the start, in the background: a bed for the
-// inn, coins for the bank, a shield for armour, crossed swords for weapons, a mug for the bar, a flask for items, a chapel, a well. Nothing in
+// inn, coins for the bank, a shield for armour, crossed swords for weapons, a mug for the bar, a wing for items, a chapel with a trident, a well. Nothing in
 // them is taken or traced from the game's icons. Plain C# (no Unity), so they can be looked at on a PC.
 using System;
 
@@ -75,7 +75,7 @@ namespace DualScreenBridge
                 case 2: Shield(p); break;
                 case 3: Swords(p); break;
                 case 4: Mug(p); break;
-                case 5: Flask(p); break;
+                case 5: Wing(p); break;
                 case 6: Chapel(p); break;
                 default: Well(p); break;
             }
@@ -169,15 +169,51 @@ namespace DualScreenBridge
             Add(Ball(p.X + 0.42f, p.Y - 1.12f, p.Z + 0.52f, 0.17f), Of.White);
         }
 
-        private static void Flask(V p)
+        // 0.37.0 (cloudhaacker: a wing says more than a bottle). Three rows of feathers fanned out from a folded arm.
+        private static void Feather(V p, float x, float y, float turn, float len, float wide, float z, Of what, Of end)
         {
-            Add(Max(Ball(p.X, p.Y - 0.70f, p.Z, 0.72f), -p.Y), Of.Glass);
-            Add(Tube(p.X, p.Y - 1.45f, p.Z, 0.24f, 0.24f, 0.03f), Of.Glass);
-            Add(Tube(p.X, p.Y - 1.62f, p.Z, 0.33f, 0.07f, 0.05f), Of.Steel);
-            Add(Tube(p.X, p.Y - 1.78f, p.Z, 0.20f, 0.14f, 0.05f), Of.Wood);
-            Add(Tube(p.X, p.Y - 1.27f, p.Z, 0.31f, 0.07f, 0.05f), Of.Gold);
-            // A label.
-            Add(Max(Ball(p.X, p.Y - 0.70f, p.Z, 0.75f), Max(Abs(p.Y - 0.66f) - 0.27f, Max(Abs(p.X) - 0.36f, p.Z))), Of.White);
+            float c = (float)Math.Cos(turn), s = (float)Math.Sin(turn), a = (p.X - x) * c + (p.Y - y) * s, b = -(p.X - x) * s + (p.Y - y) * c;
+            float k = Max(0f, Min(1f, a / len)), w = wide * (0.55f + 0.45f * (float)Math.Sin(Math.PI * (0.15f + 0.62f * k)));
+            b += 0.13f * len * k * k;                                             // bent a little, the tip downwards
+            float d = Len(Max(0f, Max(-a, a - len + w * 0.6f)), b) - w;
+            Add(Max(d, Abs(p.Z - z + 0.10f * b * b / (w * w)) - 0.055f) * 0.72f, k > 0.74f ? end : what);
+        }
+        private static void Row(V p, int count, float along, float longest, float shortest, float wide, float z, Of what, Of end)
+        {
+            // From the wing's tip back to the shoulder: first nearly level and long, then hanging down and short.
+            for (int i = 0; i < count; i++)
+            {
+                float t = i / (float)(count - 1), back = t * t * 0.35f + t * 0.65f;
+                float x = -0.42f - 0.62f * back, y = 1.62f - 0.95f * back * back;
+                Feather(p, x + along * (1f - back), y, 0.30f - 1.55f * (0.25f * t + 0.75f * t * t) - 0.25f * t, longest + (shortest - longest) * (0.55f * t + 0.45f * t * t), wide, z - 0.022f * i, what, end);
+            }
+        }
+        private static void Wing(V p)
+        {
+            Row(p, 7, 0.10f, 1.86f, 0.98f, 0.20f, 0.14f, Of.White, Of.Blue);
+            Row(p, 6, 0.06f, 1.16f, 0.66f, 0.18f, -0.04f, Of.White, Of.White);
+            Row(p, 5, 0.02f, 0.62f, 0.42f, 0.17f, -0.20f, Of.White, Of.White);
+            // The arm along the front edge.
+            for (int i = 0; i <= 16; i++) { float t = i / 16f, k = t * t * 0.35f + t * 0.65f; Add(Ball(p.X + 0.44f + 0.62f * k, p.Y - 1.62f + 0.95f * k * k, p.Z + 0.26f, 0.17f - 0.02f * t), Of.Gold); }
+        }
+
+        // On the steeple instead of a cross (0.37.0, cloudhaacker). Foot at the height 0; turned to the front, and big, so it reads when small.
+        private static void Trident(V q)
+        {
+            const float turn = 0.62f;                                             // as the whole chapel is turned
+            float c = (float)Math.Cos(turn), s = (float)Math.Sin(turn), x = q.X * c - q.Z * s, z = q.X * s + q.Z * c, y = q.Y;
+            const float r = 0.105f;
+            Add(Tube(x, y - 0.45f, z, r, 0.75f, 0.03f), Of.Gold);
+            float bow = Len(x, y - 0.78f) - 0.42f;                                // the arms: half a ring, open upwards
+            Add(Max(Len(bow, z) - r, y - 0.80f), Of.Gold);
+            Add(Tube(Abs(x) - 0.42f, y - 0.90f, z, r, 0.14f, 0.03f), Of.Gold);
+            Point(Abs(x) - 0.42f, y - 1.00f, z, 0.30f); Point(x, y - 1.16f, z, 0.42f);
+            Add(Ball(x, y - 0.36f, z, 0.15f), Of.Gold);
+        }
+        private static void Point(float x, float y, float z, float high)
+        {
+            float w = 0.23f * (1f - y / high);
+            Add(Max(Max(Len(x, z) - w, -y), y - high) * 0.7f, Of.Gold);
         }
 
         private static void Chapel(V p)
@@ -191,8 +227,7 @@ namespace DualScreenBridge
             // Its pointed roof: four sides.
             float ry = p.Y - 1.38f, side = Max(Abs(p.X), Abs(p.Z + 0.62f));
             Add(Max((side - 0.42f + ry * 0.70f) * 0.82f, -ry), Of.Blue);
-            Add(Box(p.X, p.Y - 2.06f, p.Z + 0.62f, 0.05f, 0.24f, 0.05f, 0.02f), Of.Gold);
-            Add(Box(p.X, p.Y - 2.12f, p.Z + 0.62f, 0.16f, 0.05f, 0.05f, 0.02f), Of.Gold);
+            Trident(new V(p.X, p.Y - 1.66f, p.Z + 0.62f));
             // Door and window.
             Add(Max(Max(Abs(p.X) - 0.16f, Abs(p.Z + 0.95f) - 0.05f), Max(p.Y - 0.42f, -p.Y)), Of.Wood);
             Add(Max(Len(p.X, p.Y - 0.42f) - 0.16f, Abs(p.Z + 0.95f) - 0.05f), Of.Wood);
@@ -219,15 +254,16 @@ namespace DualScreenBridge
         // Size x Size, rows from the top, RGBA. Seen like the chest: a little from above and from the side.
         public static byte[] Rgba(int kind)
         {
-            float turn = kind == 2 || kind == 3 ? 0.22f : kind == 1 ? 0.35f : kind == 5 ? 0.18f : kind == 6 ? 0.62f : kind == 7 ? 0.42f : 0.50f, tip = kind == 2 || kind == 3 ? 0.20f : 0.42f;
+            float turn = kind == 5 ? 0.16f : kind == 2 || kind == 3 ? 0.22f : kind == 1 ? 0.35f : kind == 6 ? 0.62f : kind == 7 ? 0.42f : 0.50f, tip = kind == 2 || kind == 3 || kind == 5 ? 0.20f : 0.42f;
             const float far = 7f;
-            float half = kind == 6 || kind == 7 ? 1.50f : kind == 2 ? 1.34f : kind == 5 ? 1.28f : kind == 3 ? 1.36f : kind == 4 ? 1.32f : 1.50f;
-            float high = kind == 6 ? 1.02f : kind == 7 ? 0.98f : kind == 2 ? 0.78f : kind == 5 ? 0.92f : kind == 3 ? 0.88f : kind == 4 ? 0.80f : kind == 1 ? 0.60f : 0.58f;
+            float half = kind == 6 ? 1.72f : kind == 7 ? 1.50f : kind == 2 ? 1.34f : kind == 5 ? 1.50f : kind == 3 ? 1.36f : kind == 4 ? 1.32f : 1.50f;
+            float high = kind == 6 ? 1.30f : kind == 7 ? 0.98f : kind == 2 ? 0.78f : kind == 5 ? 0.92f : kind == 3 ? 0.88f : kind == 4 ? 0.80f : kind == 1 ? 0.60f : 0.58f;
             V ahead = new V((float)(Math.Sin(turn) * Math.Cos(tip)), -(float)Math.Sin(tip), (float)(Math.Cos(turn) * Math.Cos(tip)));
             V right = new V((float)Math.Cos(turn), 0f, -(float)Math.Sin(turn));
             V up = new V(ahead.Y * right.Z - ahead.Z * right.Y, ahead.Z * right.X - ahead.X * right.Z, ahead.X * right.Y - ahead.Y * right.X);
             if (up.Y < 0f) up = up * -1f;
-            V sun = (right * -0.45f + up * 0.75f - ahead * 0.95f).Unit(), middle = new V(kind == 4 ? 0.14f : 0f, high, 0f);
+            float aside = kind == 4 ? 0.14f : kind == 5 ? 0.18f : 0f;
+            V sun = (right * -0.45f + up * 0.75f - ahead * 0.95f).Unit(), middle = new V(aside, high, 0f);
             V shine = (sun - ahead).Unit();
             int n = Size * Samples;
             float line = 0.040f * half;

@@ -9,8 +9,8 @@ Read this first when picking the project up in a new session.
 
 Read this block, then the sections "Map Haacks 0.27.0" and later near the end of this file (newest last, before "Later idea: no visible loading"). Older sections only when needed.
 
-- **Now:** Map Haacks 0.36.0 with MapCamera 0.7.3, built, not tested in game. To find out: the hero's light and shadow in the hands scene and the fly-up; whether the page holds the whole map and turns into it without a jump (painted and live, field and town); the live map's opening views; Alexandria from behind (the house's new back) and west of its fence; no pink in the sky.
-- **Settled by him:** flicker gone, chest size 1.0, hands scene in caves, shop emblems at the right places ("just about perfect"; wanted a white glow or stroke and a tad bigger, done in 0.35.0).
+- **Now:** Map Haacks 0.37.0 with MapCamera 0.7.3, built, not tested in game. To find out: the painted town whole in every way of opening; the hero's map on the field (whole world, then to him by itself); closing from the World view, from any zoom and from a moved live map; whether his hands stay still; the wing and the trident; the fence behind the house.
+- **Settled by him:** ground patches "working great", the house's back "looks great" (0.36.0); flicker gone, chest size 1.0, hands scene in caves, shop emblems at the right places ("just about perfect"; wanted a white glow or stroke and a tad bigger, done in 0.35.0).
 - **Next, in the agreed order:** (1) shop emblems: done; (2) how the map opens: built, see 0.35.0; (3) which map: Painted / HD / Live (ask about caves live then); (4) final checks for release: a second save, options page, readme, and switching on for everyone what now needs MapCamera installed (`MapKey.DevTools`): the kept land and the real towns. He asked whether players need both mods: no, only Map Haacks, once (4) is done. People ask under his videos when it comes out.
 - **His idea, tried out:** going over the field section by section for holes and filler, his painting saying what belongs there (see 0.36.0, "The grid").
 - **Later:** m03 and further towns (m03's place was fitted on the field's small model: measure it again on land that is in both files, as for m02); chest heights on other continents (see 0.32.0); two leftovers in m02 that need the locked town model cut (see 0.30.0); "Seamless Haacks".
@@ -1710,6 +1710,17 @@ His test of 0.35.0: the hero's lighting changes in the hands scene and perhaps t
 - **New offline renderer** (rc.c, rv.py, world.py): textures with vertex colours and the see-through layers; agrees well with his screenshots. Material names of a block's own file must come from that file (`fn` in m.py).
 
 **The grid** (`gridscan.py`, first try over the 11 sections at hand): one block of 200 m at a time, from above; no ground = magenta, filler = yellow. It finds the real ones, but roads lie over filler and water isn't counted as ground yet, so it must be taught those two first. Then: his painting (`field_marks.bin`) says grass, rock or sand, mend2's way fills it, he looks at one section in the game before the rest.
+
+## Map Haacks 0.37.0: always the whole map, back to it on closing, still hands, wing and trident (2027-01-01, built, untested in game)
+
+His test of 0.36.0: patches and the house's back great, hero's map option "almost perfect". Asked for the following.
+
+- **Whole town** (also caves): Masterpiece Reborn keeps the last zoom (`MapUi._townZoom`, 1 = as wide as the painting, which cuts its top and bottom). `SetTownZoom(WholeTown())` before every opening, `MrMap.Fit` once it is up (0.663 on 16:9). All ways of opening and the live town view follow from that. Saved paintings taken too close are dropped and taken again (`HoldsAll`).
+- **Field, painted, from his hands**: the page is a picture of the whole world view, taken fresh in frames 5 and 6 after the map is up (`TakeWorld`, kept in memory for the next time). The map opens on it, holds 0.9 s and goes to him in 1.6 s (`TickSettle`), to his last zoom, at least 2.33.
+- **Closing from his hands**: World view in a town first zooms into the town (`StartToTown`), then from any zoom back to the whole map (`StartHome`/`TickHome`), then he puts it away. Live the same (`StartHomeLive`/`HomeLive`): zoom, place, turn and tilt.
+- **Hands** (`FindStill`): position was fixed, but wrists and fingers followed the game's motion (idling, or the motion it starts when its map opens, `guidmap.SetMapMotion`). Now from time 0 of `dq_ctrl.GetStandMotion`, sampled once per scene and undone. The sheet is at most 0.40 high, so a square page is narrower and the hands come in with it.
+- **Emblems**: wing for items, trident on the chapel instead of a cross, both our own drawing. Coins are the bank.
+- **Fence** (`tools/offline/fence2.py`): the village's fence has only an inside and a gap behind the house; now an outside all round and three panels in the gap, with the town's own material.
 
 ### Ideas from him (2027-01-01), not started
 

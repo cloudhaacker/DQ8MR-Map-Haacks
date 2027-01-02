@@ -241,9 +241,17 @@ namespace DualScreenBridge
                 case State.Hover:
                     TickTour();
                     if (Gone()) { EndFlight(); state = State.Idle; break; }
+                    if (homing >= 0f)
+                    {
+                        homing = Mathf.Min(1f, homing + dt / homeTime);
+                        HomeLive(Ease(homing));
+                        Show(Hover(0f));
+                        if (homing >= 1f) { homing = -1f; stillTo = 1f; state = State.HandsClosing; }
+                        break;
+                    }
                     if (Pressed() || Input.GetKeyDown(KeyCode.Escape) || Pad.Pressed(Pad.B))
                     {
-                        if (tourAt < 0 && byHands && stillRt != null) { stillTo = 1f; state = State.HandsClosing; }
+                        if (tourAt < 0 && byHands && stillRt != null) { if (!StartHomeLive()) { stillTo = 1f; state = State.HandsClosing; } }
                         else if (tourAt < 0 && Opens == 0) state = State.HoverOut;
                         else StartFall(false);
                         break;
@@ -315,6 +323,7 @@ namespace DualScreenBridge
                     TickViews(dt);
                     if (!BridgeMod.RealMapOpen)
                     {
+                        settle = homing = -1f;
                         switching = false; snapOn = false;
                         // Closed some way we did not catch: show where the map met the camera at once and come down from there.
                         if (byHands && stillRt != null && geo != null) { stillAlpha = stillTo = 1f; OutOfTheMap(); }
@@ -322,6 +331,8 @@ namespace DualScreenBridge
                         else state = State.Idle;
                         break;
                     }
+                    if (homing >= 0f) { TickHome(dt); break; }
+                    if (settle >= 0f) TickSettle(dt);
                     if (Pressed() && !(switching && swCloseAfter)) BeginClose();
                     break;
 
@@ -420,6 +431,8 @@ namespace DualScreenBridge
                 if (geo == null) MelonLogger.Msg("map key: no fly-away (" + why + ")");
             }
             live = geo != null && mapShowsPref.Value == 1 && geo.Kind != "dungeon";
+            settle = homing = -1f;
+            MrMap.SetTownZoom(WholeTown());
             if (geo != null && geo.World && (Opens != 0 || live) && FieldPhoto.ShouldMap())
             {
                 MelonLogger.Msg("map key: this land isn't mapped yet: the hero maps it first");
@@ -440,6 +453,8 @@ namespace DualScreenBridge
             groundFromMemory = false;
             knownPlace = PlaceMemory.Get(geo.Key) != null;
             PlaceMemory.Picture pic = PlaceMemory.LoadNow(geo.PictureKey);
+            // 0.37.0: up to now this picture was taken a little too close and lacked the painting's top or bottom. The map opens behind us: again.
+            if (pic != null && !live && !geo.World && MrMap.Active() && !HoldsAll(pic)) { PlaceMemory.Forget(geo.PictureKey); pic = null; }
             // The live map has the land itself; the painted map only where there is none to show.
             bool land = live && (geo.World ? FieldPhoto.Made : TownOnField.LandReady);
             if (pic != null && !land && PictureCovers(pic))
@@ -557,7 +572,7 @@ namespace DualScreenBridge
                 MelonLogger.Msg("map key: the game did not open its map");
                 return true;
             }
-            return readyFrames >= 5 || now - openStamp > 3f;
+            return readyFrames >= (geo.World ? 8 : 5) || now - openStamp > 3f;
         }
 
         private static void IntoTheMap()
@@ -575,7 +590,11 @@ namespace DualScreenBridge
             MelonLogger.Msg(string.Format("map key: into the map {0:0.00} s after the press", Time.unscaledTime - openStamp));
             if (live) { t = 1f; alpha = 1f; Show(Hover(0f)); state = State.Hover; return; }
             object mr; bool world;
-            if (readyFrames > 0 && MrMap.Ready(out mr, out world) && world == geo.World) MrMap.Drive(mr, z0, MarkerXY(mr, world));
+            if (readyFrames > 0 && MrMap.Ready(out mr, out world) && world == geo.World)
+            {
+                if (world && worldShot != null) { MrMap.Drive(mr, zFull, cFull); settle = 0f; }
+                else MrMap.Drive(mr, z0, MarkerXY(mr, world));
+            }
             lastMeet = geo.Meet(shown); haveLastMeet = haveShown;
             EndFlight();
             state = State.Open;
@@ -608,6 +627,14 @@ namespace DualScreenBridge
         // holds all of the map and turns into it without a jump.
         private static Texture PagePicture(out Rect uv, out Rect at)
         {
+            if (!live && geo.World && MrMap.Active())
+            {
+                // 0.37.0 (cloudhaacker): on the field the whole world is on his page; the map shows it all and then goes to him by itself.
+                uv = new Rect(0f, 0f, 1f, 1f);
+                at = PaintedAt(1f);
+                if (worldShot != null) Crop(worldView, worldView, worldMin, worldMax, out uv, out at);
+                return worldShot;
+            }
             uv = new Rect(0f, 0f, 1f, 1f);
             at = new Rect(0f, 0f, Screen.width, Screen.height);
             if (live) { if (liveShot != null) return liveShot; }
@@ -620,15 +647,123 @@ namespace DualScreenBridge
                 return photo;
             }
             if (live) { uv = Middle(pic.Tex, at.width / at.height); return pic.Tex; }
-            MapView v = Guess(1f, true), h = pic.View;
             PlaceMemory.Memo m = PlaceMemory.Get(geo.Key);
+            Vector2 min = new Vector2(-1e6f, -1e6f), max = -min;
+            if (m != null && m.HasBounds) { min = m.BMin; max = m.BMax; }
+            if (!Crop(Guess(1f, true), pic.View, min, max, out uv, out at)) uv = Middle(pic.Tex, at.width / at.height);
+            return pic.Tex;
+        }
+
+        // Of the picture h, what the view v shows of the painting between min and max (uv), and where on the screen that is (at).
+        private static bool Crop(MapView v, MapView h, Vector2 min, Vector2 max, out Rect uv, out Rect at)
+        {
+            uv = new Rect(0f, 0f, 1f, 1f);
+            at = PaintedAt(4f / 3f);
             float x0 = Mathf.Max(v.C.x - v.HalfW, h.C.x - h.HalfW), x1 = Mathf.Min(v.C.x + v.HalfW, h.C.x + h.HalfW), y0 = Mathf.Max(v.C.y - v.HalfH, h.C.y - h.HalfH), y1 = Mathf.Min(v.C.y + v.HalfH, h.C.y + h.HalfH);
-            if (m != null && m.HasBounds) { x0 = Mathf.Max(x0, m.BMin.x); x1 = Mathf.Min(x1, m.BMax.x); y0 = Mathf.Max(y0, m.BMin.y); y1 = Mathf.Min(y1, m.BMax.y); }
-            if (x1 - x0 < v.HalfW * 0.1f || y1 - y0 < v.HalfH * 0.1f) { uv = Middle(pic.Tex, at.width / at.height); return pic.Tex; }
+            x0 = Mathf.Max(x0, min.x); x1 = Mathf.Min(x1, max.x); y0 = Mathf.Max(y0, min.y); y1 = Mathf.Min(y1, max.y);
+            if (x1 - x0 < v.HalfW * 0.1f || y1 - y0 < v.HalfH * 0.1f) return false;
             uv = Rect.MinMaxRect((x0 - h.C.x) / (2f * h.HalfW) + 0.5f, (y0 - h.C.y) / (2f * h.HalfH) + 0.5f, (x1 - h.C.x) / (2f * h.HalfW) + 0.5f, (y1 - h.C.y) / (2f * h.HalfH) + 0.5f);
             float tall = Screen.height * v.G, top = tall * (0.5f - (y1 - v.C.y) / (2f * v.HalfH)), low = tall * (0.5f - (y0 - v.C.y) / (2f * v.HalfH));
             at = Rect.MinMaxRect(Screen.width * (0.5f + (x0 - v.C.x) / (2f * v.HalfW)), top, Screen.width * (0.5f + (x1 - v.C.x) / (2f * v.HalfW)), low);
-            return pic.Tex;
+            return true;
+        }
+
+        // ---- 0.37.0 (cloudhaacker): always the whole town or cave, in every way of opening; from his hands on the field the whole world
+        // first, then to him by itself. Closing goes back to that view before he puts the map away. ----
+        private static RenderTexture worldShot;             // kept for the next time, and taken again each time
+        private static MapView worldView;
+        private static Vector2 worldMin, worldMax, cFull, homeC;
+        private static float zFull = 1f, settle = -1f, homing = -1f, homeZ, homeTime;
+        private static Vector3 homePan;
+        private static float homeTurn, homeTip, homeRise;
+        private const float SettleHold = 0.9f, SettleTime = 1.6f;
+
+        // The zoom at which the whole painting fits in the picture.
+        private static float WholeTown()
+        {
+            float w = 640f, h = 510f, aspect = Screen.width / Mathf.Max(1f, Screen.height * (1f - MapGeo.FooterShare()));
+            PlaceMemory.Memo m = geo != null && !geo.World ? PlaceMemory.Get(geo.Key) : null;
+            if (m != null && m.HasBounds) { w = m.BMax.x - m.BMin.x; h = m.BMax.y - m.BMin.y; aspect = m.KW / m.KH; }
+            return Mathf.Clamp(Mathf.Min(1f, w / (aspect * h)), 0.5f, 12f);
+        }
+
+        private static bool HoldsAll(PlaceMemory.Picture pic)
+        {
+            PlaceMemory.Memo m = PlaceMemory.Get(geo.Key);
+            if (m == null || !m.HasBounds) return true;
+            MapView v = pic.View;
+            return v.C.y + v.HalfH > m.BMax.y - 3f && v.C.y - v.HalfH < m.BMin.y + 3f && v.C.x + v.HalfW > m.BMax.x - 3f && v.C.x - v.HalfW < m.BMin.x + 3f;
+        }
+
+        private static void TakeWorld(object mr)
+        {
+            try
+            {
+                Texture pic = MrMap.Picture(mr);
+                if (pic == null || worldView.HalfW <= 0f || !MrMap.BoundsMu(mr, true, geo.HeroMu, out worldMin, out worldMax)) return;
+                if (worldShot != null && (worldShot.width != pic.width || worldShot.height != pic.height)) { worldShot.Release(); UnityEngine.Object.Destroy(worldShot); worldShot = null; }
+                if (worldShot == null) worldShot = new RenderTexture(pic.width, pic.height, 0, RenderTextureFormat.ARGB32) { hideFlags = HideFlags.HideAndDontSave };
+                Graphics.Blit(pic, worldShot);
+            }
+            catch (Exception e) { MelonLogger.Msg("map key: no picture of the whole world: " + (e.InnerException ?? e).Message); }
+        }
+
+        // From one view to another so that the spot in the middle neither runs ahead nor lags: it moves as the view's size does.
+        private static float Along(float za, float zb, float z, float k) { float d = 1f / zb - 1f / za; return Mathf.Abs(d) < 0.02f / za ? k : Mathf.Clamp01((1f / z - 1f / za) / d); }
+        private static void DriveBetween(object mr, float za, Vector2 ca, float zb, Vector2 cb, float k)
+        {
+            float z = Mathf.Exp(Mathf.Lerp(Mathf.Log(za), Mathf.Log(zb), k));
+            MrMap.Drive(mr, z, Vector2.Lerp(ca, cb, Along(za, zb, z, k)));
+        }
+
+        private static void TickSettle(float dt)
+        {
+            object mr; bool world;
+            if (switching || !MrMap.Ready(out mr, out world) || world != geo.World) { settle = -1f; return; }
+            settle += dt;
+            float k = Ease((settle - SettleHold) / SettleTime);
+            DriveBetween(mr, zFull, cFull, z0, MarkerXY(mr, world), k);
+            if (k >= 1f) settle = -1f;
+        }
+
+        private static bool StartHome(object mr)
+        {
+            if (!exact || geo.World && worldShot == null) return false;
+            homeZ = MrMap.Zoom(mr); homeC = MrMap.Center(mr);
+            Bounds b = MrMap.ArtBounds(mr);
+            if (!geo.World) { zFull = z0; cFull = new Vector2(b.center.x, b.center.y); }
+            if (Mathf.Abs(Mathf.Log(homeZ / zFull)) < 0.02f && (homeC - cFull).magnitude < b.size.x * 0.01f) return false;
+            homing = 0f; homeTime = ZoomTime(homeZ, zFull) * 0.9f;
+            MelonLogger.Msg(string.Format("map key: back to the whole map first, {0:0.00} -> {1:0.00}", homeZ, zFull));
+            return true;
+        }
+
+        private static void TickHome(float dt)
+        {
+            object mr; bool world;
+            bool there = MrMap.Ready(out mr, out world) && world == geo.World;
+            homing = Mathf.Min(1f, homing + dt / homeTime);
+            if (there) DriveBetween(mr, homeZ, homeC, zFull, cFull, Ease(homing));
+            if (there && homing < 1f) return;
+            homing = -1f; stillTo = 1f; state = State.HandsClosing;
+        }
+
+        private static bool StartHomeLive()
+        {
+            hoverTurn = Mathf.DeltaAngle(0f, hoverTurn);
+            homePan = hoverPan; homeZ = hoverZoom; homeTurn = hoverTurn; homeTip = hoverTip; homeRise = hoverRise;
+            float turned = Mathf.Max(Mathf.Abs(homeTurn), Mathf.Abs(homeTip));
+            if (Mathf.Abs(Mathf.Log(homeZ / hoverFirst)) < 0.02f && homePan.magnitude < 1f && turned < 1f) return false;
+            homing = 0f; homeTime = Mathf.Max(ZoomTime(homeZ, hoverFirst) * 0.9f, 0.4f + turned / 180f * 0.6f);
+            return true;
+        }
+
+        private static void HomeLive(float k)
+        {
+            hoverZoom = hoverWant = Mathf.Exp(Mathf.Lerp(Mathf.Log(homeZ), Mathf.Log(hoverFirst), k));
+            hoverPan = Vector3.Lerp(homePan, Vector3.zero, Along(1f / homeZ, 1f / hoverFirst, 1f / hoverZoom, k));
+            hoverTurn = hoverTurnWant = Mathf.Lerp(homeTurn, 0f, k); hoverTip = hoverTipWant = Mathf.Lerp(homeTip, 0f, k);
+            hoverRise = Mathf.Lerp(homeRise, 0f, k);
         }
 
         private static Rect PaintedAt(float shape)
@@ -930,7 +1065,8 @@ namespace DualScreenBridge
                 MapView v; float upm;
                 if (readyFrames == 0)
                 {
-                    z0 = MrMap.Zoom(mr);
+                    z0 = geo.World ? MrMap.Zoom(mr) : MrMap.Fit(mr);
+                    if (geo.World && byHands) { zFull = MrMap.Fit(mr); cFull = MrMap.ArtBounds(mr).center; z0 = Mathf.Max(z0, 2.333333f); }
                     if (MrMap.Read(mr, world, geo.HeroMu, out v, out upm)) unitsPerMu = upm;
                     // The field's painted art turns to a blur past about 2.5x its normal zoom, so the meeting never goes closer than that.
                     zs = geo.World ? Mathf.Max(z0, Mathf.Min(MrMap.ZoomFor(mr, groundHalf * geo.Dy, unitsPerMu), z0 * 2.5f)) : z0 * Mathf.Max(1f, zoomInPref.Value);
@@ -950,6 +1086,14 @@ namespace DualScreenBridge
                     goto Eased;
                 }
                 if (readyFrames == 4 && !groundFromMemory) { BuildBackdrop(mr, wideView); ShowArrow(); }
+                if (readyFrames == 5 && geo.World && byHands)
+                {
+                    MrMap.Drive(mr, zFull, cFull);
+                    if (!MrMap.Read(mr, world, geo.HeroMu, out worldView, out upm)) worldView = new MapView();
+                    target = haveShown ? shown : Guess();
+                    goto Eased;
+                }
+                if (readyFrames == 6 && geo.World && byHands) TakeWorld(mr);
                 MrMap.Drive(mr, zs, MarkerXY(mr, world));
                 if (MrMap.Read(mr, world, geo.HeroMu, out v, out upm))
                 {
@@ -1568,7 +1712,20 @@ namespace DualScreenBridge
         {
             if (byHands && geo != null && stillRt != null)
             {
-                switching = false; snapOn = false; nextGatherPace = 1f;
+                // 0.37.0: from the World view into the town first, and from any zoom back to the whole map; then he puts it away.
+                if (homing >= 0f || switching && swCloseAfter) return;
+                settle = -1f;
+                object mr1; bool w1, up = MrMap.Ready(out mr1, out w1);
+                if (up && w1 && !geo.World && SwitchOn())
+                {
+                    float z1 = switching ? swEff : MrMap.Zoom(mr1);
+                    switching = false;
+                    StartToTown(mr1, z1, true);
+                    return;
+                }
+                switching = false; nextGatherPace = 1f;
+                if (up && w1 == geo.World && StartHome(mr1)) return;
+                snapOn = false;
                 stillTo = 1f; state = State.HandsClosing;
                 return;
             }
@@ -1941,6 +2098,7 @@ namespace DualScreenBridge
 
         private static bool BeforeSelectView(object __instance, object[] __args)
         {
+            if (homing >= 0f && !switchOwn) return false;      // on its way out
             if (switchOwn || state != State.Open || !SwitchPlace()) return true;
             try
             {
@@ -2274,7 +2432,7 @@ namespace DualScreenBridge
         {
             if (closeOwn || state != State.Open || geo == null || Opens != 2 && !byHands) return true;
             BeginClose();
-            if (state != State.Gathering && state != State.FadingOut && state != State.HandsClosing && !(switching && swCloseAfter)) return true;
+            if (state != State.Gathering && state != State.FadingOut && state != State.HandsClosing && homing < 0f && !(switching && swCloseAfter)) return true;
             PlayCloseSound();
             return false;
         }
@@ -2297,7 +2455,7 @@ namespace DualScreenBridge
         {
             if (closeOwn || state != State.Open || Opens != 2 && !byHands || BridgeMod.Map.Owns(__instance)) return true;
             BeginClose();
-            return state != State.Gathering && state != State.FadingOut && state != State.HandsClosing && !(switching && swCloseAfter);   // our closing runs first and closes the map itself
+            return state != State.Gathering && state != State.FadingOut && state != State.HandsClosing && homing < 0f && !(switching && swCloseAfter);   // our closing runs first and closes the map itself
         }
 
         // The game's field camera. The game switches it off while its map is open (so Camera.allCameras no longer lists it),

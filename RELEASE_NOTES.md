@@ -2,6 +2,15 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.37.0 (test build)
+
+- Towns and caves always open with their whole map in view, painted or live.
+- Hero's map on the field: his page shows the whole world; the map opens on it and then goes to where you are by itself.
+- Closing the hero's map: whatever you zoomed or moved to, the map goes back to the whole view first, then he puts it away.
+- His hands stay at the sides of the map.
+- New emblems: a wing for the item shop, a trident on the church.
+- The fence of the second town goes on behind the big house and can be seen from outside.
+
 ## 0.36.0 (test build)
 
 - The hero keeps his lighting and his shadow while he looks at his map and during the fly-up.

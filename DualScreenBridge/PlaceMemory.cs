@@ -125,6 +125,14 @@ namespace DualScreenBridge
             }
         }
 
+        public static void Forget(string key)
+        {
+            Picture p;
+            if (key == null || !pictures.TryGetValue(key, out p)) return;
+            pictures.Remove(key);
+            if (p.Tex != null) UnityEngine.Object.Destroy(p.Tex);
+        }
+
         // ---- Saved pictures (opt-in: SaveMapPictures) -------------------------------------------------------------------------
         // Each picture is saved at full size (half size before 0.10.1), compressed, in UserData/DualScreenBridge/flyaway/<key>.map (about 1-2 MB each),
         // written on a worker thread so the flight never waits. On arriving in a place its saved picture is read in the

@@ -156,8 +156,9 @@ namespace DualScreenBridge
 
             lift = rise;                                    // Arms() brings his hands to it
 
+            wide = Mathf.Min(Widest, Tallest * at.width / Mathf.Max(1f, at.height));
             // The last spot, over the map, where it fills just the part of the screen it has afterwards.
-            float sh = Screen.height, sw = Screen.width, tall = Wide * sh / at.width, away = tall / 2f / Mathf.Tan(Lens / 2f * Mathf.Deg2Rad);
+            float sh = Screen.height, sw = Screen.width, tall = wide * sh / at.width, away = tall / 2f / Mathf.Tan(Lens / 2f * Mathf.Deg2Rad);
             Vector3 dir = Look();
             Quaternion down = Quaternion.LookRotation(dir, Vector3.up);
             Vector3 sheet = feet + Held() - dir * HandPose.V[0];
@@ -189,7 +190,7 @@ namespace DualScreenBridge
             held.layer = skin != null ? skin.gameObject.layer : hero.gameObject.layer;       // a layer the game's camera draws
             held.transform.rotation = down;
             held.transform.position = sheet - Vector3.up * (1f - rise) * Body * 0.35f;
-            held.transform.localScale = new Vector3(Wide, Wide * at.height / at.width, 1f);
+            held.transform.localScale = new Vector3(wide, wide * at.height / at.width, 1f);
         }
 
         private static void MakeSheet()
@@ -218,7 +219,8 @@ namespace DualScreenBridge
         // ---- his arms ----
         // The game's pose for this never shows on the field (0.18.2's log: both hands hanging at his sides), so his arms are moved
         // here, after the game has animated him: shoulder and elbow are turned so that his hands reach the sides of the map.
-        private const float Wide = 0.44f;                   // the map in his hands
+        private const float Widest = 0.44f, Tallest = 0.40f;      // the map in his hands
+        private static float wide = Widest;                 // a square one (the whole world) a little narrower, and his hands with it
         private const float Fore = 0.31f, High = 1.06f;      // his wrists: in front of him, above his feet
 
         private static Vector3 Look() { return (face * 0.25f - Vector3.up * 0.97f).normalized; }
@@ -229,15 +231,54 @@ namespace DualScreenBridge
         // Along the map, away from him.
         private static Vector3 Along() { return Vector3.Cross(Look(), Vector3.Cross(Vector3.up, face)).normalized; }
 
-        private sealed class Arm { public Transform Upper, Lower, Hand; public Quaternion UpperWas, LowerWas, HandWas, UpperSet, LowerSet, HandSet; public float Side; }
+        private sealed class Arm { public Transform Upper, Lower, Hand; public Quaternion UpperWas, LowerWas, HandWas, UpperSet, LowerSet, HandSet, UpperStill, LowerStill, HandStill; public float Side; }
         private static readonly List<Arm> arms = new List<Arm>();
+
+        // 0.37.0 (cloudhaacker: now and then his hands folded in). His wrists and fingers followed whatever the game was playing: his idling, or the
+        // motion it starts when its map opens. Now they come from one fixed moment, the start of his standing motion, looked up once per scene.
+        private sealed class Bone { public Transform T; public Quaternion Was, Set, Still; }
+        private static readonly List<Bone> small = new List<Bone>();       // everything from his hands on
+        private static bool stillKnown, stillSaid, stillTried;
+
+        private static void FindStill(Transform hero)
+        {
+            stillKnown = false;
+            small.Clear();
+            string how = "";
+            Transform[] all = hero.GetComponentsInChildren<Transform>(true);
+            var pos = new Vector3[all.Length]; var rot = new Quaternion[all.Length]; var size = new Vector3[all.Length];
+            for (int i = 0; i < all.Length; i++) { pos[i] = all[i].localPosition; rot[i] = all[i].localRotation; size[i] = all[i].localScale; }
+            try
+            {
+                Type chara = GameApi.Find("UnityCharacter");
+                Component c = hero.GetComponentInChildren(chara) ?? hero.GetComponentInParent(chara);
+                object scene = GameApi.Invoke(null, GameApi.Find("mloop"), "GetMainScene");
+                string stand = GameApi.Invoke(null, GameApi.Find("dq_ctrl"), "GetStandMotion", scene) as string;
+                var motion = c != null && stand != null ? GameApi.Invoke(c, null, "SearchAnimationState", stand) as AnimationState : null;
+                var anime = c != null ? GameApi.GetField(c, null, "modelAnime") as Animation : null;
+                if (motion != null && motion.clip != null && anime != null) { motion.clip.SampleAnimation(anime.gameObject, 0f); how = "from his standing motion"; }
+                else how = "as they are now (no standing motion found)";
+                foreach (Arm a in arms)
+                {
+                    a.UpperStill = a.Upper.localRotation; a.LowerStill = a.Lower.localRotation;
+                    foreach (Transform t in a.Hand.GetComponentsInChildren<Transform>(true)) if (t != a.Hand) small.Add(new Bone { T = t, Still = t.localRotation });
+                }
+                // Where that leaves his hands at the map, seen from the way he faces.
+                foreach (Arm a in arms) { Reach(a, hero, 1f); a.HandStill = Quaternion.Inverse(Quaternion.LookRotation(face)) * a.Hand.rotation; }
+                stillKnown = arms.Count > 0;
+            }
+            catch (Exception e) { how = "not held still: " + (e.InnerException ?? e).Message; }
+            finally { for (int i = 0; i < all.Length; i++) { all[i].localPosition = pos[i]; all[i].localRotation = rot[i]; all[i].localScale = size[i]; } }
+            if (!stillSaid) { stillSaid = true; MelonLogger.Msg("hero's map: his hands " + how); }
+        }
         private static bool lifted;
 
         // His bones only have numbers. By their places in 0.18.2's log: 2 shoulder, 3 elbow, 4 wrist, 5 to 7 fingers.
         private static void FindArms(Transform hero)
         {
             arms.Clear();
-            lifted = false;
+            small.Clear();
+            lifted = false; stillTried = stillKnown = false;
             var seen = new List<Transform>();
             string said = "";
             foreach (SkinnedMeshRenderer r in hero.GetComponentsInChildren<SkinnedMeshRenderer>())
@@ -271,6 +312,8 @@ namespace DualScreenBridge
                 if (a.Upper == null || a.Lower == null || a.Hand == null) continue;
                 a.UpperWas = Own(a.Upper, a.UpperWas, a.UpperSet); a.LowerWas = Own(a.Lower, a.LowerWas, a.LowerSet); a.HandWas = Own(a.Hand, a.HandWas, a.HandSet);
             }
+            if (!stillTried) { stillTried = true; FindStill(hero); }
+            foreach (Bone b in small) if (b.T != null) b.Was = Own(b.T, b.Was, b.Set);
             lifted = true;
             Vector3 right = Vector3.Cross(Vector3.up, face), along = Along(), up3 = -Look();
             float[] pose = HandPose.V;
@@ -278,21 +321,37 @@ namespace DualScreenBridge
             foreach (Arm a in arms)
             {
                 if (a.Upper == null || a.Lower == null || a.Hand == null) continue;
-                Vector3 s = a.Upper.position, e = a.Lower.position, h = a.Hand.position;
-                Vector3 goal = Vector3.Lerp(h, hero.position + face * Fore + Vector3.up * High + right * a.Side * pose[1] + along * pose[2], lift);
-                float up = (e - s).magnitude, low = (h - e).magnitude, far = Mathf.Clamp((goal - s).magnitude, Mathf.Abs(up - low) + 0.01f, up + low - 0.002f);
-                Vector3 to = (goal - s).normalized, bend = -Vector3.up * 0.8f + right * a.Side * 0.5f - face * 0.3f;      // the elbow: down and out
-                bend = (bend - to * Vector3.Dot(bend, to)).normalized;
-                float cos = Mathf.Clamp((up * up + far * far - low * low) / (2f * up * far), -1f, 1f);
-                Vector3 elbow = s + (to * cos + bend * Mathf.Sqrt(1f - cos * cos)) * up;
-                Vector3 way = Vector3.Slerp((e - s).normalized, (elbow - s).normalized, lift);
-                a.Upper.rotation = Quaternion.FromToRotation(e - s, way) * a.Upper.rotation;
-                a.Lower.rotation = Quaternion.FromToRotation(a.Hand.position - a.Lower.position, goal - a.Lower.position) * a.Lower.rotation;
+                if (stillKnown) { a.Upper.localRotation = Quaternion.Slerp(a.Upper.localRotation, a.UpperStill, lift); a.Lower.localRotation = Quaternion.Slerp(a.Lower.localRotation, a.LowerStill, lift); }
+                Vector3 goal = Reach(a, hero, lift);
+                if (stillKnown) a.Hand.rotation = Quaternion.Slerp(a.Hand.rotation, Quaternion.LookRotation(face) * a.HandStill, lift);
                 a.Hand.rotation = Quaternion.AngleAxis(-a.Side * pose[5] * lift, up3) * Quaternion.AngleAxis(-pose[4] * lift, right) * Quaternion.AngleAxis(a.Side * pose[3] * lift, along) * a.Hand.rotation;
                 a.UpperSet = a.Upper.localRotation; a.LowerSet = a.Lower.localRotation; a.HandSet = a.Hand.localRotation;
                 miss = Mathf.Max(miss, (a.Hand.position - goal).magnitude);
             }
+            foreach (Bone b in small)
+            {
+                if (b.T == null) continue;
+                if (stillKnown) b.T.localRotation = Quaternion.Slerp(b.T.localRotation, b.Still, lift);
+                b.Set = b.T.localRotation;
+            }
             if (lift >= 1f && !armsLogged) { armsLogged = true; MelonLogger.Msg("hero's map: hands at the map, off by " + miss.ToString("0.00")); }
+        }
+
+        // Shoulder and elbow so that this hand comes to its side of the map, k of the way. Returns where that is.
+        private static Vector3 Reach(Arm a, Transform hero, float k)
+        {
+            Vector3 right = Vector3.Cross(Vector3.up, face);
+            Vector3 s = a.Upper.position, e = a.Lower.position, h = a.Hand.position;
+            Vector3 goal = Vector3.Lerp(h, hero.position + face * Fore + Vector3.up * High + right * a.Side * (HandPose.V[1] - (Widest - wide) / 2f) + Along() * HandPose.V[2], k);
+            float up = (e - s).magnitude, low = (h - e).magnitude, far = Mathf.Clamp((goal - s).magnitude, Mathf.Abs(up - low) + 0.01f, up + low - 0.002f);
+            Vector3 to = (goal - s).normalized, bend = -Vector3.up * 0.8f + right * a.Side * 0.5f - face * 0.3f;      // the elbow: down and out
+            bend = (bend - to * Vector3.Dot(bend, to)).normalized;
+            float cos = Mathf.Clamp((up * up + far * far - low * low) / (2f * up * far), -1f, 1f);
+            Vector3 elbow = s + (to * cos + bend * Mathf.Sqrt(1f - cos * cos)) * up;
+            Vector3 way = Vector3.Slerp((e - s).normalized, (elbow - s).normalized, k);
+            a.Upper.rotation = Quaternion.FromToRotation(e - s, way) * a.Upper.rotation;
+            a.Lower.rotation = Quaternion.FromToRotation(a.Hand.position - a.Lower.position, goal - a.Lower.position) * a.Lower.rotation;
+            return goal;
         }
 
         private static Quaternion Own(Transform bone, Quaternion was, Quaternion set)
@@ -309,6 +368,7 @@ namespace DualScreenBridge
             lifted = false;
             foreach (Arm a in arms)
                 if (a.Upper != null && a.Lower != null && a.Hand != null) { a.Upper.localRotation = a.UpperWas; a.Lower.localRotation = a.LowerWas; a.Hand.localRotation = a.HandWas; }
+            foreach (Bone b in small) if (b.T != null) b.T.localRotation = b.Was;
         }
     }
 }
