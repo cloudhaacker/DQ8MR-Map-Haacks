@@ -125,7 +125,9 @@ namespace DualScreenBridge
             // Ground of our own where the village's has holes (patches.bin, written by tools/offline/patches.py; in the field's metres, with the
             // game's own grass and rock on it): the cliff's grass left of the village, the gaps along the fence, and a rock face under the edge where
             // the village's land runs out over the river (0.35.0, cloudhaacker). File: how many; each: material's name, how many corners and
-            // indices, each corner x y z u v tone, the indices.
+            // indices, each corner x y z u v and its colour (3 bytes), the indices.
+            // 0.36.0: with colours that run on from the ground around (tools/offline/mend2.py), and a back for the big house: its front set against
+            // its back, with the house's own materials ("piece/material").
             private static List<GameObject> patches;
             private static void Patch(Piece q)
             {
@@ -142,8 +144,8 @@ namespace DualScreenBridge
                             for (int i = 0; i < n; i++)
                             {
                                 at[i] = new Vector3(s.ReadSingle(), s.ReadSingle(), s.ReadSingle()); uv[i] = new Vector2(s.ReadSingle(), s.ReadSingle());
-                                float c = s.ReadSingle(); tone[i] = new Color(c, c, c, 1f);
                             }
+                            for (int i = 0; i < n; i++) { float a = s.ReadByte() / 255f, b = s.ReadByte() / 255f, c = s.ReadByte() / 255f; tone[i] = new Color(a, b, c, 1f); }
                             for (int i = 0; i < m; i++) of[i] = s.ReadUInt16();
                             var mesh = new Mesh { name = "MapHaacksPatch", vertices = at, uv = uv, colors = tone, triangles = of };
                             mesh.RecalculateNormals(); mesh.RecalculateBounds();
@@ -162,11 +164,27 @@ namespace DualScreenBridge
                 {
                     string name = go.name.Substring(go.name.IndexOf(' ') + 1);
                     Material mat = null;
-                    foreach (Material m in q.Mats) if (m != null && Plain(m.name) == name) { mat = m; break; }
+                    Material[] from = q.Mats;
+                    int cut = name.IndexOf('/');
+                    if (cut > 0) { from = Of(name.Substring(0, cut)); name = name.Substring(cut + 1); }
+                    foreach (Material m in from) if (m != null && Plain(m.name) == name) { mat = m; break; }
                     go.layer = q.Go.layer;
                     go.GetComponent<MeshRenderer>().sharedMaterial = mat;
                     go.SetActive(mat != null);
                 }
+            }
+
+            // The materials of a piece of the town itself.
+            private static string ofName; private static MeshRenderer ofPiece;
+            private static Material[] Of(string piece)
+            {
+                if (ofName != piece || ofPiece == null)
+                {
+                    ofName = piece; ofPiece = null;
+                    foreach (MeshRenderer r in UnityEngine.Object.FindObjectsOfType<MeshRenderer>()) if (r.name == piece) { ofPiece = r; break; }
+                    if (ofPiece == null) Say("no " + piece + " in the town: its patch stays out");
+                }
+                return ofPiece != null ? ofPiece.sharedMaterials : new Material[0];
             }
 
             private static void PatchesOn(bool on) { if (patches != null) foreach (GameObject go in patches) if (go != null && go.activeSelf != on && (!on || go.GetComponent<MeshRenderer>().sharedMaterial != null)) go.SetActive(on); }

@@ -2,6 +2,14 @@
 
 Map Haacks is made by cloudhaacker, who has the ideas, does the design and tests every release, and Claude (Anthropic's AI), who writes the code.
 
+## 0.36.0 (test build)
+
+- The hero keeps his lighting and his shadow while he looks at his map and during the fly-up.
+- The page in his hands shows the whole map, and turns into it without a jump.
+- The live map always opens the same way: a town just like its painted map, the field as a view of the country around you. R3 / C goes back to it.
+- The land by the second town: the ground outside its fence blends in, and the big house has a back.
+- No more pink patches low in the sky.
+
 ## 0.35.0 (test build)
 
 - New option "Map opens with": Standard (it simply opens), Hero's map (over the hero's shoulder, at the map in his hands, and into it) or Fly-up. Each closes the same way.

@@ -70,19 +70,26 @@ namespace DualScreenBridge
                 cam.layerCullDistances = new float[32];
                 cam.useOcclusionCulling = false;
                 cam.clearFlags = CameraClearFlags.SolidColor;
-                cam.backgroundColor = new Color(1f, 0f, 1f, 1f);
                 float yaw = main.transform.eulerAngles.y;
                 go.transform.position = main.transform.position;
                 go.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
                 RenderSettings.fog = false;
                 rt = RenderTexture.GetTemporary(PW, PH, 24, RenderTextureFormat.ARGB32);
-                cam.targetTexture = rt;
-                cam.Render();
-                cam.targetTexture = null;
-                RenderTexture.active = rt;
+                // 0.36.0: on black and on white. What differs is how much shows through: half-see-through clouds at the sky's edge had taken on
+                // the single colour behind them, pink patches low in the sky over Alexandria.
                 read = new Texture2D(PW, PH, TextureFormat.RGBA32, false);
-                read.ReadPixels(new Rect(0, 0, PW, PH), 0, 0);
-                Lay(read.GetPixels32());
+                var shots = new Color32[2][];
+                for (int i = 0; i < 2; i++)
+                {
+                    cam.backgroundColor = i == 0 ? Color.black : Color.white;
+                    cam.targetTexture = rt;
+                    cam.Render();
+                    cam.targetTexture = null;
+                    RenderTexture.active = rt;
+                    read.ReadPixels(new Rect(0, 0, PW, PH), 0, 0);
+                    shots[i] = read.GetPixels32();
+                }
+                Lay(Solid(shots[0], shots[1]));
                 if (!Ready) return;
                 ball.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
                 if (logs++ < 3) MelonLogger.Msg("sky: photographed from " + skies.Count + " pieces and laid all round, " + watch.ElapsedMilliseconds + " ms");
@@ -99,7 +106,20 @@ namespace DualScreenBridge
             }
         }
 
-        private static bool Empty(Color32 c) { return c.r > 245 && c.g < 10 && c.b > 245; }
+        private static bool Empty(Color32 c) { return c.a == 0; }
+
+        // The sky's own colour, without what was behind it; nothing where less than half of it is there.
+        private static Color32[] Solid(Color32[] dark, Color32[] bright)
+        {
+            for (int i = 0; i < dark.Length; i++)
+            {
+                Color32 a = dark[i], b = bright[i];
+                float there = 1f - Mathf.Clamp01((b.r - a.r + b.g - a.g + b.b - a.b) / 765f);
+                if (there < 0.5f) { dark[i] = new Color32(0, 0, 0, 0); continue; }
+                dark[i] = new Color32((byte)Mathf.Min(255f, a.r / there), (byte)Mathf.Min(255f, a.g / there), (byte)Mathf.Min(255f, a.b / there), 255);
+            }
+            return dark;
+        }
 
         private static void Lay(Color32[] photo)
         {

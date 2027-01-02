@@ -114,8 +114,6 @@ namespace DualScreenBridge
             townLandPref = cat.CreateEntry("LandRoundTowns", true, null, "The field picture your game made laid round the towns Map Haacks has placed, in their fly-up and while walking about in them. Needs the field picture", false, false, null);
             mapShowsPref = cat.CreateEntry("MapShows", 0, null, "What the map key opens on the field and in towns: 0 the painted map, 1 the live land seen from above (with chests and shops; caves always open the painted map)", false, false, null);
             savePicsPref = cat.CreateEntry("SaveMapPictures", true, null, "Keep each place's painted map on disk (about 1-2 MB per place, up to a few hundred MB for the whole game) so the fly-away is ready from the first press, even after a restart", false, false, null);
-            liveFieldPref = cat.CreateEntry("LiveMapZoomField", 1f, null, "How far out the live map was left on the field (1 = the height at which the painted map takes over). Map Haacks keeps this itself", true, false, null);
-            liveTownPref = cat.CreateEntry("LiveMapZoomTown", 1f, null, "How far out the live map was left in towns. Map Haacks keeps this itself", true, false, null);
             liveChestSizePref = cat.CreateEntry("LiveMapChestSize", 1f, null, "Size of the chests on the live map, 0.4 to 3", false, false, null);
             liveShopsPref = cat.CreateEntry("LiveMapShops", true, null, "Show the shops, inn, church and well of the towns you have been to on the live map", false, false, null);
             liveShopSizePref = cat.CreateEntry("LiveMapShopSize", 1f, null, "Size of the shops on the live map, 0.4 to 3", false, false, null);
@@ -412,6 +410,7 @@ namespace DualScreenBridge
             haveLastMeet = false;
             geo = null;
             DropBackdrop();
+            DropShot();
             live = false;
             byHands = Opens == 1; quick = false; stillAlpha = stillTo = 0f;
             if (Opens != 0 || mapShowsPref.Value == 1)
@@ -456,7 +455,7 @@ namespace DualScreenBridge
             {
                 // The game's map stays shut and the world goes on; only the hero stands still and no fight starts.
                 if (tourAt >= 0) EndTour();             // he closed the map in the middle of one
-                hoverPan = Vector3.zero; hoverTurn = hoverTurnWant = hoverTip = hoverTipWant = 0f; hoverZoom = hoverWant = LiveZoom(geo.World); hoverMap = GameApi.MapNo();
+                hoverPan = Vector3.zero; hoverTurn = hoverTurnWant = hoverTip = hoverTipWant = 0f; hoverSet = false; hoverMap = GameApi.MapNo();
                 KeyHold.Set(true);
                 FieldKeep.BlockFights();
                 FieldKeep.NoFights = true;
@@ -521,19 +520,21 @@ namespace DualScreenBridge
             try
             {
                 mapK = Mathf.Min(HeroLook.There, mapK + dt * (quick ? HandsPace : MapPace));
-                Texture draw = PagePicture();
+                TakeShot();
+                Rect uv, at;
+                Texture draw = PagePicture(out uv, out at);
+                if (live && liveShot == null && shotFrames < 60 && !(waitLand && TownOnField.Kept.Waiting)) draw = null;      // it comes in a moment
                 if ((draw != null || waitLand) && drawFrom < 0f && mapK >= HeroLook.There * 0.8f) drawFrom = now;
                 bool still = waitLand && TownOnField.Kept.Waiting;
                 float drawnSoFar = drawFrom < 0f ? 0f : (now - drawFrom) / DrawTime;
                 if (still) { drawFrom = drawFrom < 0f ? drawFrom : Mathf.Max(drawFrom, now - DrawTime * 0.7f); drawnSoFar = Mathf.Min(drawnSoFar, 0.7f); }      // the last part when it is there
                 if (quick && draw != null) drawnSoFar = 1f;             // he has this one already
-                DrawPage(draw, drawnSoFar);
-                float h = Screen.height * HandPose.V[6], w = h * 4f / 3f;
+                DrawPage(draw, uv, at.width / at.height, drawnSoFar);
                 HeroLook.HoldStill();
-                HeroLook.Show(mapK, page, new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h), flyCam, gamePose);
+                HeroLook.Show(mapK, page, at, flyCam, gamePose);
                 RenderOurs(backdropGo != null && backdropGo.activeSelf);
                 cur = CamPose.Of(flyCam);
-                if (quick) return mapK < HeroLook.There || !up || draw == null && !live && now - mapBegan < 2.5f;
+                if (quick) return mapK < HeroLook.There || !up || draw == null && now - mapBegan < 2.5f;
                 return !up || mapK < HeroLook.There || drawFrom < 0f || still || now - drawFrom < DrawTime + 0.35f;
             }
             catch (Exception e) { MelonLogger.Msg("map key: mapping scene: " + (e.InnerException ?? e).Message); return false; }
@@ -603,19 +604,73 @@ namespace DualScreenBridge
         }
 
         // What is on his page: the painted map; with the live map the town's photo from above. One of the two if the other is missing.
-        private static Texture PagePicture()
+        // 0.36.0: with uv, the part of it that the map will show when it has settled, and at, where that will be on the screen, so that the page
+        // holds all of the map and turns into it without a jump.
+        private static Texture PagePicture(out Rect uv, out Rect at)
         {
+            uv = new Rect(0f, 0f, 1f, 1f);
+            at = new Rect(0f, 0f, Screen.width, Screen.height);
+            if (live) { if (liveShot != null) return liveShot; }
+            else at = PaintedAt(geo.Painted ? 640f / 510f : 4f / 3f);
             PlaceMemory.Picture pic = PlaceMemory.GetPicture(geo.PictureKey);
-            Texture painted = pic != null ? pic.Tex : null, photo = geo.Kind == "town" ? TownOnField.PhotoOf(GameApi.MapNo()) : null;
-            return live && !geo.World ? photo ?? painted : painted ?? photo;
+            if (pic == null || pic.Tex == null)
+            {
+                Texture photo = geo.Kind == "town" ? TownOnField.PhotoOf(GameApi.MapNo()) : null;
+                if (photo != null) uv = Middle(photo, at.width / at.height);
+                return photo;
+            }
+            if (live) { uv = Middle(pic.Tex, at.width / at.height); return pic.Tex; }
+            MapView v = Guess(1f, true), h = pic.View;
+            PlaceMemory.Memo m = PlaceMemory.Get(geo.Key);
+            float x0 = Mathf.Max(v.C.x - v.HalfW, h.C.x - h.HalfW), x1 = Mathf.Min(v.C.x + v.HalfW, h.C.x + h.HalfW), y0 = Mathf.Max(v.C.y - v.HalfH, h.C.y - h.HalfH), y1 = Mathf.Min(v.C.y + v.HalfH, h.C.y + h.HalfH);
+            if (m != null && m.HasBounds) { x0 = Mathf.Max(x0, m.BMin.x); x1 = Mathf.Min(x1, m.BMax.x); y0 = Mathf.Max(y0, m.BMin.y); y1 = Mathf.Min(y1, m.BMax.y); }
+            if (x1 - x0 < v.HalfW * 0.1f || y1 - y0 < v.HalfH * 0.1f) { uv = Middle(pic.Tex, at.width / at.height); return pic.Tex; }
+            uv = Rect.MinMaxRect((x0 - h.C.x) / (2f * h.HalfW) + 0.5f, (y0 - h.C.y) / (2f * h.HalfH) + 0.5f, (x1 - h.C.x) / (2f * h.HalfW) + 0.5f, (y1 - h.C.y) / (2f * h.HalfH) + 0.5f);
+            float tall = Screen.height * v.G, top = tall * (0.5f - (y1 - v.C.y) / (2f * v.HalfH)), low = tall * (0.5f - (y0 - v.C.y) / (2f * v.HalfH));
+            at = Rect.MinMaxRect(Screen.width * (0.5f + (x0 - v.C.x) / (2f * v.HalfW)), top, Screen.width * (0.5f + (x1 - v.C.x) / (2f * v.HalfW)), low);
+            return pic.Tex;
+        }
+
+        private static Rect PaintedAt(float shape)
+        {
+            float h = Screen.height * (1f - MapGeo.FooterShare()), w = Mathf.Min(h * shape, Screen.width);
+            return new Rect((Screen.width - w) / 2f, (h - w / shape) / 2f, w, w / shape);
+        }
+
+        // The middle of a picture, in this shape.
+        private static Rect Middle(Texture t, float shape)
+        {
+            float own = t.width / (float)t.height, w = Mathf.Min(1f, shape / own), h = Mathf.Min(1f, own / shape);
+            return new Rect((1f - w) / 2f, (1f - h) / 2f, w, h);
+        }
+
+        // The live map exactly as it opens, photographed once while the camera is still on its way to his hands.
+        private static RenderTexture liveShot;
+        private static int shotFrames;
+        private static void DropShot() { if (liveShot != null) { liveShot.Release(); UnityEngine.Object.Destroy(liveShot); liveShot = null; } shotFrames = 0; }
+        private static void TakeShot()
+        {
+            if (!live || liveShot != null || waitLand && TownOnField.Kept.Waiting || ++shotFrames < 5) return;      // the land is laid out first
+            State was = state;
+            try
+            {
+                hoverRise = 0f;
+                CamPose p = Hover(0f);
+                state = State.Hover;
+                Show(p);
+                liveShot = new RenderTexture(flyRt.width, flyRt.height, 0, RenderTextureFormat.ARGB32) { hideFlags = HideFlags.HideAndDontSave };
+                Graphics.Blit(flyRt, liveShot);
+            }
+            finally { state = was; }
         }
 
         private static void DrawHandsOut()
         {
-            DrawPage(PagePicture(), 1f);
-            float h = Screen.height * HandPose.V[6], w = h * 4f / 3f;
+            Rect uv, at;
+            Texture draw = PagePicture(out uv, out at);
+            DrawPage(draw, uv, at.width / at.height, 1f);
             HeroLook.HoldStill();
-            HeroLook.Show(mapK, page, new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h), flyCam, gamePose);
+            HeroLook.Show(mapK, page, at, flyCam, gamePose);
             RenderOurs(false);
             cur = CamPose.Of(flyCam);
         }
@@ -640,23 +695,23 @@ namespace DualScreenBridge
             }
         }
 
-        // Growing as it goes, so it looks like diving into the page, and out of it.
+        // 0.36.0: the page ends exactly where the map lies, so the one turns into the other.
         private static void DrawStill()
         {
             if (stillRt == null || stillAlpha <= 0f || Event.current.type != EventType.Repaint) return;
-            float s = state == State.HandsOut ? 1f : 1f + 0.35f * Ease(1f - stillAlpha), w = Screen.width * s, h = Screen.height * s;
             GUI.color = new Color(1f, 1f, 1f, Ease(stillAlpha));
-            GUI.DrawTexture(new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h), stillRt, ScaleMode.StretchToFill, false);
+            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), stillRt, ScaleMode.StretchToFill, false);
             GUI.color = Color.white;
         }
 
         // Bare paper on which the place appears piece by piece.
-        private static void DrawPage(Texture draw, float done)
+        private static void DrawPage(Texture draw, Rect uv, float shape, float done)
         {
-            if (page == null || !page.IsCreated())
+            int tall = Mathf.Clamp(Mathf.RoundToInt(1920f / shape), 480, 1920);
+            if (page == null || !page.IsCreated() || Mathf.Abs(page.height - tall) > 2)
             {
-                if (page != null) UnityEngine.Object.Destroy(page);
-                page = new RenderTexture(1440, 1080, 0, RenderTextureFormat.ARGB32) { hideFlags = HideFlags.HideAndDontSave };
+                if (page != null) { page.Release(); UnityEngine.Object.Destroy(page); }
+                page = new RenderTexture(1920, tall, 0, RenderTextureFormat.ARGB32) { hideFlags = HideFlags.HideAndDontSave };
                 page.Create();
             }
             if (pageInk == null) pageInk = new Material(Shader.Find("Sprites/Default")) { hideFlags = HideFlags.HideAndDontSave };
@@ -667,9 +722,7 @@ namespace DualScreenBridge
             {
                 GL.Clear(false, true, new Color(0.87f, 0.77f, 0.56f, 1f));
                 if (draw == null || done <= 0f) return;
-                GL.LoadPixelMatrix(0, 4, 0, 3);
-                // A 4:3 piece out of the picture's middle; a tall photo fits by its height.
-                float shape = draw.width / (float)draw.height * 3f / 4f, uw = shape > 1f ? 1f / shape : 1f, pw = shape > 1f ? 1f : shape;
+                GL.LoadPixelMatrix(0, 1, 0, 1);
                 const int Across = 8, Down = 6;
                 pageInk.mainTexture = draw;
                 pageInk.SetPass(0);
@@ -681,10 +734,10 @@ namespace DualScreenBridge
                         if (a <= 0f) continue;
                         float x0 = i / (float)Across, x1 = (i + 1f) / Across, y0 = j / (float)Down, y1 = (j + 1f) / Down;
                         GL.Color(new Color(1f, 1f, 1f, a));
-                        GL.TexCoord2(0.5f + (x0 - 0.5f) * uw, y0); GL.Vertex3(2f + (x0 - 0.5f) * 4f * pw, y0 * 3f, 0f);
-                        GL.TexCoord2(0.5f + (x0 - 0.5f) * uw, y1); GL.Vertex3(2f + (x0 - 0.5f) * 4f * pw, y1 * 3f, 0f);
-                        GL.TexCoord2(0.5f + (x1 - 0.5f) * uw, y1); GL.Vertex3(2f + (x1 - 0.5f) * 4f * pw, y1 * 3f, 0f);
-                        GL.TexCoord2(0.5f + (x1 - 0.5f) * uw, y0); GL.Vertex3(2f + (x1 - 0.5f) * 4f * pw, y0 * 3f, 0f);
+                        GL.TexCoord2(uv.x + x0 * uv.width, uv.y + y0 * uv.height); GL.Vertex3(x0, y0, 0f);
+                        GL.TexCoord2(uv.x + x0 * uv.width, uv.y + y1 * uv.height); GL.Vertex3(x0, y1, 0f);
+                        GL.TexCoord2(uv.x + x1 * uv.width, uv.y + y1 * uv.height); GL.Vertex3(x1, y1, 0f);
+                        GL.TexCoord2(uv.x + x1 * uv.width, uv.y + y0 * uv.height); GL.Vertex3(x1, y0, 0f);
                     }
                 GL.End();
             }
@@ -761,7 +814,7 @@ namespace DualScreenBridge
             float[] s = tourSpots[tourAt];
             if (town) TownOnField.Kept.SetMode((int)s[0]);
             hoverPan = Vector3.zero;
-            hoverZoom = hoverWant = s[1]; hoverTurn = hoverTurnWant = s[2]; hoverTip = hoverTipWant = s[3];
+            hoverSet = true; hoverZoom = hoverWant = s[1]; hoverTurn = hoverTurnWant = s[2]; hoverTip = hoverTipWant = s[3];
             tourShot = false; tourNext = now + 0.8f;
         }
 
@@ -771,16 +824,14 @@ namespace DualScreenBridge
             tourAt = -1;
             TownOnField.Kept.SetMode(tourMode);
             hoverPan = Vector3.zero;
-            hoverZoom = hoverWant = LiveZoom(geo != null && geo.World); hoverTurn = hoverTurnWant = hoverTip = hoverTipWant = 0f;
+            hoverSet = false; hoverTurn = hoverTurnWant = hoverTip = hoverTipWant = 0f;
         }
 
-        // 0.26.0 (cloudhaacker): the live map opens at the height where the painted map would take over, and after that where he left it,
-        // the field and towns each for themselves, also after a restart. R3 / C goes back to the first.
-        private const float WholeContinent = 1600f;
-        private static bool zoomChanged;
-        private static float LiveZoom(bool field) { return Mathf.Clamp((field ? liveFieldPref : liveTownPref).Value, 0.02f, 100f); }
-        private static void KeepZoom(bool field, float zoom) { (field ? liveFieldPref : liveTownPref).Value = zoom; zoomChanged = true; }
-        private static void SaveZoom() { if (!zoomChanged) return; zoomChanged = false; try { MelonPreferences.Save(); } catch (Exception) { } }
+        // 0.36.0 (cloudhaacker): the live map always opens the same way, whatever he did with it last time: a town exactly as its painted map
+        // shows it, the field as a view of the country around him. R3 / C goes back to that.
+        private const float WholeContinent = 1600f, Around = 260f;      // half the picture's height on the ground, in metres
+        private static bool hoverSet;
+        private static float hoverFirst = 1f;
 
         // 0.27.0 (agreed with cloudhaacker): free up close, more and more from above the further out, where a flat look shows the field's
         // flaws (trees standing in the air, filled spots, the edge of the sea). half: half the picture's height on the ground, in metres.
@@ -798,6 +849,12 @@ namespace DualScreenBridge
             Vector3 way = p.Rot * new Vector3(p.M02 / p.M00, p.M12 / p.M11, 1f);
             float along = way.y < -0.05f ? (geo.Hero.y - p.Pos.y) / way.y : 100f;
             Vector3 mid = p.Pos + way * along;
+            if (!hoverSet)
+            {
+                hoverSet = true;
+                hoverFirst = geo.World ? Mathf.Clamp(Around * p.M11 / Mathf.Max(1f, along), 0.05f, 50f) : 1f;
+                hoverZoom = hoverWant = hoverFirst;
+            }
             Vector3 right = p.Rot * Vector3.right, up = p.Rot * Vector3.up;
             right.y = up.y = 0f;
             right.Normalize(); up.Normalize();
@@ -818,14 +875,12 @@ namespace DualScreenBridge
                 if (tipped != 0f) hoverTipWant = Mathf.Clamp(Mathf.Max(hoverTipWant, flattest) + tipped, flattest, steepest);
                 // 0.26.0: out to the whole continent from the field and from a town alike (half the picture's height, in metres).
                 float most = Mathf.Max(2f, WholeContinent * p.M11 / Mathf.Max(1f, along));
-                hoverWant = Mathf.Clamp(hoverWant * Mathf.Exp(-closer * 1.1f * dt), Mathf.Max(5f * p.M11, 24f) / Mathf.Max(1f, along), geo.World || TownOnField.Kept.WantsAll ? most : 1.7f);       // a town alone: no further out than its picture holds
-                bool zoomed = Mathf.Abs(closer) > 0.05f;
+                hoverWant = Mathf.Clamp(hoverWant * Mathf.Exp(-closer * 1.1f * dt), Mathf.Max(5f * p.M11, 24f) / Mathf.Max(1f, along), geo.World || TownOnField.Kept.WantsAll ? most : 1.05f);       // a town alone: no further out than its picture holds
                 if (Input.GetKeyDown(KeyCode.C) || Pad.Pressed(Pad.R3) && ButtonIndex() != Pad.R3)
                 {
-                    hoverPan = Vector3.zero; hoverWant = 1f; zoomed = true; hoverTipWant = 0f;
+                    hoverPan = Vector3.zero; hoverWant = hoverFirst; hoverTipWant = 0f;
                     hoverTurnWant = Mathf.Round(hoverTurnWant / 360f) * 360f;
                 }
-                if (zoomed && tourAt < 0) KeepZoom(geo.World, hoverWant);
                 float ease = 1f - Mathf.Exp(-dt * 9f);
                 hoverZoom = Mathf.Exp(Mathf.Lerp(Mathf.Log(hoverZoom), Mathf.Log(hoverWant), ease));
                 hoverTurn = Mathf.Lerp(hoverTurn, hoverTurnWant, ease); hoverTip = Mathf.Lerp(hoverTip, tourAt < 0 ? Mathf.Clamp(hoverTipWant, flattest, Mathf.Max(flattest, steepest)) : hoverTipWant, ease);
@@ -927,15 +982,22 @@ namespace DualScreenBridge
             shown.G = Mathf.Lerp(shown.G, target.G, a);
         }
 
-        private static MapView Guess()
+        // How much closer than its normal view the map is met in towns and caves; the live map isn't met, it is the normal view (0.36.0).
+        private static float Closer { get { return live ? 1f : Mathf.Max(1f, zoomInPref.Value); } }
+
+        private static MapView Guess() { return Guess(Closer, false); }
+
+        // normal: what the map shows when it has settled, for the page in his hands.
+        private static MapView Guess(float closer, bool normal)
         {
             float groundHalf = Mathf.Max(10f, heightPref.Value) * heroH * 0.5f;
-            float zoom = geo.World ? MrMap.DefaultZoom(true) : MrMap.DefaultZoom(false) * Mathf.Max(1f, zoomInPref.Value);
+            float zoom = geo.World ? MrMap.DefaultZoom(true) : MrMap.DefaultZoom(false) * closer;
             PlaceMemory.Memo m = PlaceMemory.Get(geo.Key);
             if (m == null) return geo.Guess(zoom, groundHalf);
             // Known place: the same sums Masterpiece Reborn's map will do, so this is its exact view.
             float z0g = MrMap.DefaultZoom(geo.World);
-            float zsg = geo.World ? Mathf.Max(z0g, Mathf.Min(m.KH / Mathf.Max(1e-3f, groundHalf * geo.Dy), z0g * 2.5f)) : z0g * Mathf.Max(1f, zoomInPref.Value);
+            float zsg = geo.World ? Mathf.Max(z0g, Mathf.Min(m.KH / Mathf.Max(1e-3f, groundHalf * geo.Dy), z0g * 2.5f)) : z0g * closer;
+            if (normal) zsg = exact ? z0 : z0g;
             zsg = Mathf.Clamp(zsg, 0.5f, 12f);
             var v = new MapView { HalfW = m.KW / zsg, HalfH = m.KH / zsg, G = m.G, C = geo.HeroMu };
             if (m.HasBounds)
@@ -967,6 +1029,7 @@ namespace DualScreenBridge
             }
             flyCam.CopyFrom(main);
             ownClear = main.clearFlags;
+            CharaLight.Shadows(main, flyCam);
             flyCam.rect = new Rect(0, 0, 1, 1);
             flyCam.orthographic = false;
             flyCam.layerCullDistances = new float[32];
@@ -1454,9 +1517,11 @@ namespace DualScreenBridge
             // The game leaves out trees that look small; from high up that is all of them (0.22.0).
             float bias = QualitySettings.lodBias;
             QualitySettings.lodBias = 1000f;
+            CharaLight.On();
             try { flyCam.Render(); }
             finally
             {
+                CharaLight.Off();
                 QualitySettings.lodBias = bias;
                 if (fog)
                 {
@@ -1625,7 +1690,7 @@ namespace DualScreenBridge
         private static void EndFlight()
         {
             EndMapping();
-            if (live) { live = false; KeyHold.Set(false); SaveZoom(); }
+            if (live) { live = false; KeyHold.Set(false); }
             ShowArrow();
             if (backdropGo != null) backdropGo.SetActive(false);   // kept for the closing flight; replaced at the next opening
             alpha = 0f;
@@ -1647,7 +1712,7 @@ namespace DualScreenBridge
         }
 
         private static readonly Color Parchment = new Color(0.85f, 0.74f, 0.52f, 1f);
-        internal static MelonPreferences_Entry<float> tintPref, caveFogPref, viewZoomPref, townWorldPref, liveFieldPref, liveTownPref;
+        internal static MelonPreferences_Entry<float> tintPref, caveFogPref, viewZoomPref, townWorldPref;
         internal static MelonPreferences_Entry<bool> savePicsPref, clearSavedPref;
         internal static MelonPreferences_Entry<int> chestsPref, miniChestStylePref;
         internal static MelonPreferences_Entry<float> miniChestSizePref;
